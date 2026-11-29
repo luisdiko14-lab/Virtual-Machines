@@ -12,7 +12,7 @@
         <Border Width="46" Height="46" CornerRadius="15" Background="#FF657FEB" Margin="0,0,13,0"><TextBlock Text="◈" FontSize="27" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold"/></Border>
         <StackPanel><TextBlock Text="Virtual Machines" FontSize="23" FontWeight="Bold"/><TextBlock Text="ANDROID DEVICE MANAGER  ·  PHASE 1" FontSize="10" Foreground="#FF9BA8BD" FontWeight="SemiBold" Margin="1,3,0,0"/></StackPanel>
       </StackPanel>
-      <Border Grid.Column="1" Background="#FF1B2D2A" BorderBrush="#FF315B50" BorderThickness="1" CornerRadius="14" Padding="13,9" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#FF55D6A0" Margin="0,0,8,0"/><TextBlock Text="ANDROID 14 · API 34" FontSize="11" Foreground="#FF9BE8C7" FontWeight="SemiBold"/></StackPanel></Border>
+      <Border Grid.Column="1" Background="#FF1B2D2A" BorderBrush="#FF315B50" BorderThickness="1" CornerRadius="14" Padding="13,9" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#FF55D6A0" Margin="0,0,8,0"/><TextBlock x:Name="VersionBadge" Text="ANDROID 12 · API 31" FontSize="11" Foreground="#FF9BE8C7" FontWeight="SemiBold"/></StackPanel></Border>
     </Grid>
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="0.85*"/></Grid.ColumnDefinitions>
@@ -23,7 +23,7 @@
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="Your Android device" FontSize="13" Foreground="#FF9BA8BD"/>
             <TextBlock Text="Pixel 8 Pro" FontSize="30" FontWeight="SemiBold" Margin="0,4,0,3"/>
-            <TextBlock Text="Android 14  ·  Google APIs  ·  x86_64" FontSize="12" Foreground="#FF9BA8BD"/>
+            <TextBlock x:Name="DeviceDescription" Text="Android 12 · Google APIs · x86_64" FontSize="12" Foreground="#FF9BA8BD"/>
             <StackPanel Orientation="Horizontal" Margin="0,15,0,0">
               <Border Background="#FF29334A" CornerRadius="9" Padding="10,6" Margin="0,0,7,0"><TextBlock Text="6 GB RAM" FontSize="11"/></Border>
               <Border Background="#FF29334A" CornerRadius="9" Padding="10,6" Margin="0,0,7,0"><TextBlock Text="4 CPU cores" FontSize="11"/></Border>
@@ -36,7 +36,7 @@
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <Border Width="34" Height="9" CornerRadius="5" Background="#FF080B12" HorizontalAlignment="Center" Margin="0,7,0,0"/>
                 <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
-                  <TextBlock Text="14" FontSize="42" FontWeight="Light" HorizontalAlignment="Center"/>
+                  <TextBlock x:Name="AndroidVersionNumber" Text="12" FontSize="42" FontWeight="Light" HorizontalAlignment="Center"/>
                   <TextBlock Text="ANDROID" FontSize="8" FontWeight="Bold" Foreground="#FFBFCBFA" HorizontalAlignment="Center"/>
                 </StackPanel>
               </Grid>
@@ -48,9 +48,12 @@
         <Border Style="{StaticResource Card}" Margin="0,0,0,14">
           <StackPanel>
             <TextBlock Text="Device controls" FontSize="17" FontWeight="SemiBold"/>
-            <TextBlock Text="Install the Android components once, then create and launch your virtual phone." Foreground="#FF9BA8BD" FontSize="12" TextWrapping="Wrap" Margin="0,7,0,16"/>
+            <TextBlock Text="Choose the virtual phone hardware and Android version, then install and launch it." Foreground="#FF9BA8BD" FontSize="12" TextWrapping="Wrap" Margin="0,7,0,12"/>
+            <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="Android version" Foreground="#FF9BA8BD" FontSize="11" Margin="0,0,0,5"/><ComboBox x:Name="AndroidVersionBox" SelectedIndex="2" SelectionChanged="Configuration_Changed" Height="32"><ComboBoxItem Content="Android 10" Tag="29"/><ComboBoxItem Content="Android 11" Tag="30"/><ComboBoxItem Content="Android 12" Tag="31"/><ComboBoxItem Content="Android 13" Tag="33"/><ComboBoxItem Content="Android 14" Tag="34"/></ComboBox></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="RAM" Foreground="#FF9BA8BD" FontSize="11" Margin="0,0,0,5"/><ComboBox x:Name="RamBox" SelectedIndex="2" SelectionChanged="Configuration_Changed" Height="32"><ComboBoxItem Content="2 GB" Tag="2048"/><ComboBoxItem Content="3 GB" Tag="3072"/><ComboBoxItem Content="4 GB" Tag="4096"/><ComboBoxItem Content="6 GB" Tag="6144"/><ComboBoxItem Content="8 GB" Tag="8192"/></ComboBox></StackPanel></Grid>
+            <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="CPU cores" Foreground="#FF9BA8BD" FontSize="11" Margin="0,0,0,5"/><ComboBox x:Name="CpuBox" SelectedIndex="2" SelectionChanged="Configuration_Changed" Height="32"><ComboBoxItem Content="1 core" Tag="1"/><ComboBoxItem Content="2 cores" Tag="2"/><ComboBoxItem Content="4 cores" Tag="4"/><ComboBoxItem Content="6 cores" Tag="6"/><ComboBoxItem Content="8 cores" Tag="8"/></ComboBox></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="Resolution" Foreground="#FF9BA8BD" FontSize="11" Margin="0,0,0,5"/><ComboBox x:Name="ResolutionBox" SelectedIndex="0" SelectionChanged="Configuration_Changed" Height="32"><ComboBoxItem Content="Pixel 8 Pro · 1344×2992" Tag="1344x2992x480"/><ComboBoxItem Content="1080p · 1080×2400" Tag="1080x2400x420"/><ComboBoxItem Content="720p · 720×1280" Tag="720x1280x320"/><ComboBoxItem Content="480p · 480×800" Tag="480x800x240"/></ComboBox></StackPanel></Grid>
+            <StackPanel Margin="0,0,0,14"><TextBlock Text="Graphics acceleration" Foreground="#FF9BA8BD" FontSize="11" Margin="0,0,0,5"/><ComboBox x:Name="GraphicsBox" SelectedIndex="0" SelectionChanged="Configuration_Changed" Height="32"><ComboBoxItem Content="Automatic (recommended)" Tag="auto"/><ComboBoxItem Content="Hardware (host GPU)" Tag="host"/><ComboBoxItem Content="Software rendering" Tag="swiftshader_indirect"/></ComboBox></StackPanel>
             <Button x:Name="InstallButton" Style="{StaticResource PrimaryButton}" Content="↓   Install Android components" HorizontalContentAlignment="Center" Click="InstallButton_Click" Margin="0,0,0,9"/>
-            <Button x:Name="CreateButton" Content="＋   Create / repair Pixel 8 Pro" Click="CreateButton_Click" Margin="0,0,0,9"/>
+            <Button x:Name="CreateButton" Content="＋   Create / repair virtual device" Click="CreateButton_Click" Margin="0,0,0,9"/>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
               <Button x:Name="StartButton" Grid.Column="0" Content="▶   Start device" Click="StartButton_Click"/>
