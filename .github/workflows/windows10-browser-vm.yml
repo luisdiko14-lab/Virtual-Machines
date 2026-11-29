@@ -168,6 +168,7 @@ jobs:
           if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windows10; then
             git -C "$STORE" checkout -q -B vm-snapshots-windows10 FETCH_HEAD
             if compgen -G "$STORE/windows10-disk.zip.part-*" >/dev/null; then
+              mkdir -p "$RUNNER_TEMP/win10-restore"
               cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
               unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
               test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
