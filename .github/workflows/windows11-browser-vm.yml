@@ -535,6 +535,10 @@ jobs:
             echo "Windows disk is unavailable; guest log extraction skipped." | tee "$OUT/extraction-status.txt"
             exit 0
           fi
+          if [[ -s /tmp/win-qemu.pid ]] && kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null; then
+            echo "QEMU is still running; refusing to inspect a live disk. Snapshot step may not have shut it down." | tee "$OUT/extraction-status.txt"
+            exit 0
+          fi
           sudo modprobe nbd max_part=8 || { echo "Could not load nbd module." | tee "$OUT/extraction-status.txt"; exit 0; }
           sudo qemu-nbd --read-only --connect=/dev/nbd0 "$DISK" || { echo "Could not attach Windows disk read-only." | tee "$OUT/extraction-status.txt"; exit 0; }
           cleanup_guest_disk() {
