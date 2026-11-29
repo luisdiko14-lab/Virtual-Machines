@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       windows_iso_url:
-        description: Windows 11 Pro x64 ISO (Internet Archive direct download)
+        description: Microsoft Windows 11 English x64 ISO (temporary signed URL; may expire)
         type: string
         required: true
-        default: 'https://archive.org/download/windows-11-pro-x-64-bit-iso/windows%2011%20pro%20x64%20bit%20iso.iso'
+        default: 'https://software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_en-us_26300_9457.iso?t=073a22fe-b338-4b4e-8def-80b2b0e1ab91&P1=1796063716&P2=602&P3=2&P4=jsBxJcEIrFsLXgtfX3w2iHsZdl3vrMFWTHAYLiDzgv%2bJhYFHpL5VXpPjeQcAHqiCfPVpMLGYRFjLkPU4%2bajwvy7ft6fu8AZHaeU%2fe2%2fXEi%2bb515fCHFHH7iYPHJkmiDKK9C6j9uBpV8hFDVcViXHrQwMi2IUpw60a6dq%2fqv%2fB%2ftvC2joa4RjnkDMoRU3m1cKesLnosu0w9gAJZgFCZRq1b415jW0LZUys%2f%2f91s2755Zb5b%2bkfsnyx1h4uiWOWniTIwPX7YtjdQ3PcIRpxJHnxLZPVT7c7AeznFUEVUAa4oKEgK5qgWzSIwBplE2UyP5rtUHDupzzetMWICg8PJUehg%3d%3d'
       edition:
         description: Windows edition
         type: choice
