@@ -1,0 +1,174 @@
+name: Launch ChromiumOS Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      chromiumos_version:
+        description: ChromiumOS prebuilt VM build (from the official public image archive)
+        type: string
+        required: true
+        default: "R144-16481.0.0"
+      ram_mb:
+        description: Guest RAM (MB)
+        type: choice
+        required: true
+        default: "8192"
+        options: ["4096", "6144", "8192"]
+      disk_gb:
+        description: Virtual disk capacity (GB)
+        type: choice
+        required: true
+        default: "32"
+        options: ["32", "64", "100"]
+      cpu_cores:
+        description: Virtual CPU cores
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      session_minutes:
+        description: Browser session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240", "300"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: chromiumos-browser-vm
+  cancel-in-progress: false
+
+jobs:
+  vm:
+    name: ChromiumOS · Chromebook-style browser VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      CROS_VERSION: ${{ inputs.chromiumos_version || 'R144-16481.0.0' }}
+      RAM_MB: ${{ inputs.ram_mb || '8192' }}
+      DISK_GB: ${{ inputs.disk_gb || '32' }}
+      CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+      SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+    steps:
+      - name: Validate configuration
+        run: |
+          set -euo pipefail
+          [[ "$CROS_VERSION" =~ ^R[0-9]+-[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid ChromiumOS build identifier"; exit 1; }
+          [[ "$RAM_MB" =~ ^(4096|6144|8192)$ ]]
+          [[ "$DISK_GB" =~ ^(32|64|100)$ ]]
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]]
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ }}
+          TOTAL=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          (( RAM_MB <= TOTAL-4096 )) || { echo "::error::Selected RAM leaves less than 4 GB for Linux"; exit 1; }
+          (( CPU_CORES <= $(nproc) )) || { echo "::error::CPU setting exceeds runner capacity"; exit 1; }
+
+      - name: Install QEMU and archive tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils xz-utils tar novnc websockify curl git zip unzip
+          [[ -e /dev/kvm ]] || { echo "::error::KVM is unavailable"; exit 1; }
+          sudo chmod 0666 /dev/kvm
+
+      - name: Restore ChromiumOS disk or download official prebuilt image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/chromiumos"
+          STORE="$RUNNER_TEMP/chromiumos-store"
+          mkdir -p "$WORK" "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-chromiumos; then
+            git -C "$STORE" checkout -q -B snapshot FETCH_HEAD
+            if compgen -G "$STORE/chromiumos-disk.zip.part-*" >/dev/null; then
+              cat "$STORE"/chromiumos-disk.zip.part-* > "$WORK/disk.zip"
+              unzip -q "$WORK/disk.zip" -d "$WORK/restore"
+              cp "$WORK/restore/chromiumos.qcow2" "$WORK/chromiumos.qcow2"
+              touch "$RUNNER_TEMP/chromiumos-restored"
+            fi
+          fi
+          if [[ ! -s "$WORK/chromiumos.qcow2" ]]; then
+            ARCHIVE="$WORK/chromiumos_test_image.tar.xz"
+            URL="https://storage.googleapis.com/chromiumos-image-archive/amd64-generic-vm-public/$CROS_VERSION/chromiumos_test_image.tar.xz"
+            curl --fail --location --retry 4 --connect-timeout 30 --max-time 2400 "$URL" -o "$ARCHIVE"
+            tar -xJf "$ARCHIVE" -C "$WORK"
+            RAW="$WORK/chromiumos_test_image.bin"
+            [[ -s "$RAW" ]] || { echo "::error::Official archive did not contain chromiumos_test_image.bin"; find "$WORK" -maxdepth 2 -type f; exit 1; }
+            qemu-img convert -p -f raw -O qcow2 "$RAW" "$WORK/chromiumos.qcow2"
+            rm -f "$RAW" "$ARCHIVE"
+          fi
+          CURRENT=$(qemu-img info --output=json "$WORK/chromiumos.qcow2" | jq -r '."virtual-size"')
+          REQUESTED=$((DISK_GB*1024*1024*1024))
+          if (( REQUESTED > CURRENT )); then qemu-img resize "$WORK/chromiumos.qcow2" "${DISK_GB}G"; fi
+          qemu-img check "$WORK/chromiumos.qcow2"
+
+      - name: Start ChromiumOS VM
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/chromiumos"
+          qemu-system-x86_64 -name ChromiumOS -machine pc,accel=kvm -cpu host,+ssse3,+sse4.1,+sse4.2,+aes,+pclmulqdq,+popcnt -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/chromiumos.qcow2,format=qcow2,if=ide,index=0" -boot order=c -device virtio-rng-pci -vga std -display none -vnc 127.0.0.1:0 -device qemu-xhci -device usb-tablet -device virtio-keyboard-pci -netdev user,id=net0 -device virtio-net,netdev=net0 -rtc base=utc >/tmp/chromiumos-qemu.log 2>&1 &
+          echo $! >/tmp/chromiumos-qemu.pid
+          for i in $(seq 1 90); do kill -0 "$(cat /tmp/chromiumos-qemu.pid)" 2>/dev/null || { cat /tmp/chromiumos-qemu.log; exit 1; }; if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then exit 0; fi; sleep 2; done
+          echo "::error::QEMU VNC did not start"; cat /tmp/chromiumos-qemu.log; exit 1
+
+      - name: Start noVNC and Cloudflare tunnel
+        run: |
+          set -euo pipefail
+          HTML=$(find /usr/share -type f -name vnc.html -print -quit)
+          websockify --web="$(dirname "$HTML")" 6080 127.0.0.1:5900 >/tmp/chromiumos-websockify.log 2>&1 &
+          echo $! >/tmp/chromiumos-websockify.pid
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
+          curl -fsSLO https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i cloudflared-linux-amd64.deb
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >/tmp/chromiumos-cloudflared.log 2>&1 &
+          echo $! >/tmp/chromiumos-cloudflared.pid
+          URL=""
+          for i in $(seq 1 90); do URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/chromiumos-cloudflared.log | head -1 || true); [[ -n "$URL" ]] && break; sleep 2; done
+          [[ -n "$URL" ]] || { cat /tmp/chromiumos-cloudflared.log; exit 1; }
+          echo "ChromiumOS browser desktop: $URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "::notice title=ChromiumOS browser VM::$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+
+      - name: Keep ChromiumOS session alive
+        run: |
+          set -euo pipefail
+          for ((i=1;i<=SESSION_MINUTES;i++)); do
+            for f in /tmp/chromiumos-qemu.pid /tmp/chromiumos-websockify.pid /tmp/chromiumos-cloudflared.pid; do kill -0 "$(cat "$f")" || { echo "::error::VM service stopped"; exit 1; }; done
+            sleep 60
+          done
+
+      - name: Save ChromiumOS disk snapshot
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/chromiumos"
+          [[ -s "$WORK/chromiumos.qcow2" ]] || exit 0
+          if [[ -f /tmp/chromiumos-qemu.pid ]] && kill -0 "$(cat /tmp/chromiumos-qemu.pid)" 2>/dev/null; then kill "$(cat /tmp/chromiumos-qemu.pid)" || true; sleep 4; fi
+          mkdir -p "$RUNNER_TEMP/chromiumos-save"
+          cd "$WORK"
+          zip -q -1 "$RUNNER_TEMP/chromiumos-save/chromiumos-disk.zip" chromiumos.qcow2
+          cd "$RUNNER_TEMP/chromiumos-save"
+          split -b 90m -d -a 3 chromiumos-disk.zip chromiumos-disk.zip.part-
+          rm chromiumos-disk.zip
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan snapshot
+          git add chromiumos-disk.zip.part-*
+          git commit -m "Save ChromiumOS VM disk snapshot"
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          git push --force origin HEAD:vm-snapshots-chromiumos
+
+      - name: Upload ChromiumOS diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: chromiumos-vm-diagnostics
+          path: /tmp/chromiumos-*.log
+          if-no-files-found: ignore
+          retention-days: 3
