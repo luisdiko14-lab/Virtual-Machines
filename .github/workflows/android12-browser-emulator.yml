@@ -11,7 +11,7 @@ on:
         description: Emulator RAM (runner has 16 GB total)
         type: choice
         required: true
-        default: "4096"
+        default: "6144"
         options: ["2048", "3072", "4096", "6144", "8192"]
       cpu_cores:
         description: Emulator CPU cores (runner has 4 vCPUs)
@@ -55,7 +55,7 @@ jobs:
       - name: Validate selected runner resources
         shell: bash
         env:
-          RAM_MB: ${{ inputs.ram_mb || '4096' }}
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
@@ -125,7 +125,7 @@ jobs:
       - name: Create and configure Android 14 virtual device
         shell: bash
         env:
-          RAM_MB: ${{ inputs.ram_mb || '4096' }}
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
@@ -167,10 +167,26 @@ jobs:
           EOF
           echo "Configured Android 14 API 34 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
           grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.lcd.density|hw.gpu.mode)=' "$AVD_CONFIG"
+      - name: Enable and verify KVM hardware acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::error::This GitHub runner does not expose /dev/kvm. Android 14 x86_64 requires hardware acceleration with this emulator version."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          echo "KVM is readable and writable; hardware acceleration is enabled."
+
       - name: Start virtual display and Android emulator
         shell: bash
         env:
-          RAM_MB: ${{ inputs.ram_mb || '4096' }}
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
@@ -189,7 +205,7 @@ jobs:
           x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
           echo $! >/tmp/x11vnc.pid
           adb start-server
-          emulator -avd VM_Android14_API34 -accel auto -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-audio -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          emulator -avd VM_Android14_API34 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
           echo $! >/tmp/emulator.pid
           if ! timeout 180 adb wait-for-device; then
             echo "ADB did not detect the emulator within 3 minutes"
