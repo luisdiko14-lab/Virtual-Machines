@@ -56,10 +56,10 @@ public sealed class AndroidSdkService
         {
             Report("Creating Pixel 8 Pro Android 14 virtual device…");
             var package = "system-images;android-34;google_apis;x86_64";
-            var result = await ProcessRunner.RunAsync(AvdManager, $"--sdk_root=\"{SdkRoot}\" create avd -n {AvdName} -k \"{package}\" -d pixel_8_pro --force", standardInput: "no\n", cancellationToken: cancellationToken);
+            var result = await ProcessRunner.RunAsync(AvdManager, $"create avd -n {AvdName} -k \"{package}\" -d pixel_8_pro --force", standardInput: "no\n", cancellationToken: cancellationToken);
             if (!result.Success)
             {
-                result = await ProcessRunner.RunAsync(AvdManager, $"--sdk_root=\"{SdkRoot}\" create avd -n {AvdName} -k \"{package}\" --force", standardInput: "no\n", cancellationToken: cancellationToken);
+                result = await ProcessRunner.RunAsync(AvdManager, $"create avd -n {AvdName} -k \"{package}\" --force", standardInput: "no\n", cancellationToken: cancellationToken);
                 if (!result.Success) throw new InvalidOperationException("Could not create Android Virtual Device. " + result.Error + result.Output);
             }
         }
@@ -88,7 +88,7 @@ public sealed class AndroidSdkService
             ["hw.sensors.proximity"] = "yes", ["hw.camera.back"] = "virtualscene",
             ["hw.camera.front"] = "emulated", ["disk.dataPartition.size"] = "8G",
             ["fastboot.forceColdBoot"] = "no", ["fastboot.forceFastBoot"] = "yes",
-            [" PlayStore.enabled"] = "false"
+            ["PlayStore.enabled"] = "false"
         };
         foreach (var pair in settings) values[pair.Key] = pair.Value;
         File.WriteAllLines(config, values.Select(p => p.Key + "=" + p.Value), Encoding.UTF8);
@@ -96,8 +96,9 @@ public sealed class AndroidSdkService
         Directory.CreateDirectory(Path.GetDirectoryName(ini)!);
         if (!File.Exists(ini)) File.WriteAllText(ini, "avd.ini.encoding=UTF-8\npath=" + AvdPath + "\npath.rel=avd/" + AvdName + ".avd\ntarget=android-34\n");
     }
-    public async Task StartEmulatorAsync(CancellationToken cancellationToken = default)
+    public Task StartEmulatorAsync(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(EmulatorExe)) throw new FileNotFoundException("Android Emulator is not installed.");
         var start = new System.Diagnostics.ProcessStartInfo(EmulatorExe, $"-avd {AvdName} -gpu auto -accel auto -no-boot-anim")
         { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(EmulatorExe)! };
@@ -105,7 +106,7 @@ public sealed class AndroidSdkService
         start.Environment["ANDROID_SDK_ROOT"] = SdkRoot;
         System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Windows could not start the Android Emulator.");
         Report("Android Emulator launched. First boot can take several minutes.");
-        await Task.CompletedTask;
+        return Task.CompletedTask;
     }
     public async Task StopEmulatorAsync(CancellationToken cancellationToken = default)
     {
