@@ -286,6 +286,17 @@ jobs:
               tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
               SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
               echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              # Windows installation media pauses at this prompt before starting
+              # Windows PE. A VM has no physical keyboard, so press Enter through
+              # the QEMU monitor once when the prompt is detected.
+              if grep -Eiq 'Press any key to boot from CD or DVD' /tmp/win-screen.txt; then
+                if [[ ! -f /tmp/win11-boot-prompt-answered ]]; then
+                  echo "Windows ISO boot prompt detected; sending Enter through QEMU monitor."
+                  printf 'sendkey ret\\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+                  touch /tmp/win11-boot-prompt-answered
+                  sleep 5
+                fi
+              fi
               if grep -Eiq 'Recycle Bin|Type here to search|Search the web and Windows|Cloud User' /tmp/win-screen.txt; then
                 READY=1
                 break
