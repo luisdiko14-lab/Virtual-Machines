@@ -224,16 +224,38 @@ jobs:
           set -euo pipefail
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
           sudo dpkg -i /tmp/cloudflared.deb
-          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >/tmp/win-cloudflared.log 2>&1 &
-          echo $! >/tmp/win-cloudflared.pid
           URL=""
-          for attempt in $(seq 1 90); do
-            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/win-cloudflared.log | head -1 || true)"
-            [[ -n "$URL" ]] && break
-            kill -0 "$(cat /tmp/win-cloudflared.pid)" 2>/dev/null || { cat /tmp/win-cloudflared.log; exit 1; }
-            sleep 2
+          for tunnel_attempt in 1 2 3 4; do
+            LOG="/tmp/win-cloudflared-attempt-${tunnel_attempt}.log"
+            echo "Requesting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/4)..."
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            TUNNEL_PID=$!
+            echo "$TUNNEL_PID" >/tmp/win-cloudflared.pid
+            for attempt in $(seq 1 45); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              [[ -n "$URL" ]] && break
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ -n "$URL" ]]; then
+              echo "Cloudflare issued tunnel URL: $URL"
+              break
+            fi
+            cat "$LOG"
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            wait "$TUNNEL_PID" 2>/dev/null || true
+            if grep -qE 'status 429|Too Many Requests|Tunnelstore request failed' "$LOG"; then
+              if (( tunnel_attempt < 4 )); then
+                COOLDOWN=$((tunnel_attempt * 20))
+                echo "Cloudflare rate-limited Quick Tunnel creation; retrying in ${COOLDOWN}s."
+                sleep "$COOLDOWN"
+              fi
+            else
+              echo "::error::Cloudflare Quick Tunnel exited without issuing a URL."
+              exit 1
+            fi
           done
-          [[ -n "$URL" ]] || { echo "::error::Cloudflare did not issue a tunnel URL."; cat /tmp/win-cloudflared.log; exit 1; }
+          [[ -n "$URL" ]] || { echo "::error::Cloudflare Quick Tunnel remained rate-limited after 4 attempts. Wait before rerunning, or configure an account-backed named tunnel."; exit 1; }
           PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
           echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           echo "Waiting for public tunnel DNS/HTTP..."
@@ -243,7 +265,7 @@ jobs:
             echo "Tunnel route not ready (attempt $attempt/60)"
             sleep 3
           done
-          [[ "$READY" == "1" ]] || { echo "::error::Cloudflare public route did not become reachable."; cat /tmp/win-cloudflared.log; exit 1; }
+          [[ "$READY" == "1" ]] || { echo "::error::Cloudflare public route did not become reachable."; cat /tmp/win-cloudflared-attempt-*.log; exit 1; }
           echo "::notice title=Windows 10 browser VM::Open $PUBLIC_URL"
           echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
           echo "Windows installation is unattended and may take several minutes on first boot."
