@@ -1,6 +1,6 @@
 # Virtual Machines
 
-A browser-accessible Android 12 (API 31) emulator hosted temporarily on a GitHub Actions Linux runner and exposed through a protected Cloudflare Quick Tunnel.
+A browser-accessible Android 12 (API 31) emulator hosted temporarily on a GitHub Actions Linux runner and exposed through a public Cloudflare Quick Tunnel.
 
 ## Launch the browser emulator
 
@@ -12,9 +12,8 @@ A browser-accessible Android 12 (API 31) emulator hosted temporarily on a GitHub
    - Resolution: 480p, 720p, 1080p or Pixel-style 1344 × 2992.
    - Graphics: SwiftShader (recommended) or automatic.
    - Session: 30 minutes up to 5 hours.
-   - Enter the email address that should be allowed to access the session.
 4. Start the workflow and wait for the Android 12 emulator to boot.
-5. Open the **Protected browser URL** from the workflow log. Cloudflare sends a one-time PIN to the email address entered in the workflow. Open the noVNC page and enter the PIN.
+5. Open the **PUBLIC_BROWSER_URL** from the workflow log. The noVNC page opens directly without email verification or a PIN.
 
 The browser connects to the actual Android Emulator desktop through noVNC. This is not an Android look-alike or a browser-only simulation.
 
@@ -26,7 +25,7 @@ GitHub-hosted jobs are temporary and have a maximum six-hour execution limit. Th
 
 ## Cloudflare access and privacy
 
-The workflow creates a temporary Cloudflare Quick Tunnel and requires email one-time-PIN verification for the configured address. The random `trycloudflare.com` address changes on each session and stops working when the workflow ends. Do not share the link or verification PIN with anyone else. Quick Tunnels are intended for temporary testing, not production uptime. See [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+The workflow creates a temporary **public** Cloudflare Quick Tunnel. There is no Cloudflare Access login, email allow-list, or one-time PIN: anyone who has the random `trycloudflare.com` URL can open and control the emulator while the session is running. Treat the URL as a bearer secret and share it only with people you trust. The URL changes each session and stops working when the workflow ends. Quick Tunnels are intended for temporary testing, not production uptime. See [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
 
 ## Local Windows manager
 
