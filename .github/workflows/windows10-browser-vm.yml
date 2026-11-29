@@ -4,9 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       windows_iso_url:
-        description: Direct HTTPS Windows 10 x64 ISO URL from Microsoft
+        description: Microsoft Windows 10 22H2 English x64 ISO (temporary signed URL; may expire)
         type: string
         required: true
+        default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=767e810d-12d8-4978-8f43-8f6c98e09527&P1=1796047996&P2=602&P3=2&P4=x%2bSB5YWoatvYPxp5w9O2uJhH0FLyORQfG8cmvIsAZVulRMLunwxSq3npd58cxLHaCAaUECSRB%2bJwkyQ%2bL9h6oY3r2RZQxSJQYk5iElGA8sd%2frgr4KlAM5sWz%2fdpV6%2fqVwONLSx9ThuQ5k1jz7vg1Nzjew4f4YYXceLga7K1pA8KRBb6MV0j3dxAJq13AYSLGBAcAy7z11zInQ0j77TPf5hgN5xQrea9LlfteiFL7%2bK7Gfn2O9yPjL2lKrqvbBcfKp5P7UFt9%2bWemWwM5frcC%2fASchwrbxQ1GTJQXAulZckf7mHiSuasD61R3dvv5Q5YComgk0RTvyqAZNTaPj1gjRQ%3d%3d'
       edition:
         description: Windows edition
         type: choice
