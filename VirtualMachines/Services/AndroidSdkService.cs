@@ -3,9 +3,21 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Text;
 namespace VirtualMachines.Services;
+
+public sealed record EmulatorConfiguration(
+    int AndroidVersion, int RamMb, int CpuCores, int Width, int Height, int Density, string GraphicsMode)
+{
+    public string AndroidName => AndroidVersion switch
+    {
+        29 => "Android 10", 30 => "Android 11", 31 => "Android 12",
+        33 => "Android 13", 34 => "Android 14", _ => $"Android API {AndroidVersion}"
+    };
+    public string ImagePackage => $"system-images;android-{AndroidVersion};google_apis;x86_64";
+    public string AvdName => $"VM_API{AndroidVersion}_{RamMb}_{CpuCores}_{Width}x{Height}";
+}
+
 public sealed class AndroidSdkService
 {
-    public const string AvdName = "VM_Pixel8Pro_API34";
     public static string SdkRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VirtualMachines", "AndroidSdk");
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(20) };
     private const string CommandLineToolsUrl = "https://dl.google.com/android/repository/commandlinetools-win-13114758_latest.zip";
@@ -25,9 +37,12 @@ public sealed class AndroidSdkService
     public string AvdManager => Path.Combine(SdkRoot, "cmdline-tools", "latest", "bin", "avdmanager.bat");
     public string EmulatorExe => Path.Combine(SdkRoot, "emulator", "emulator.exe");
     public string AdbExe => Path.Combine(SdkRoot, "platform-tools", "adb.exe");
-    public string AvdPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".android", "avd", AvdName + ".avd");
-    public bool IsAvdCreated => File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".android", "avd", AvdName + ".ini"));
-    public async Task InstallAsync(CancellationToken cancellationToken = default)
+    private static string AvdDirectory(EmulatorConfiguration config) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".android", "avd");
+    private static string AvdPath(EmulatorConfiguration config) => Path.Combine(AvdDirectory(config), config.AvdName + ".avd");
+    public bool IsAvdCreated(EmulatorConfiguration config) => File.Exists(Path.Combine(AvdDirectory(config), config.AvdName + ".ini"));
+
+    public async Task InstallAsync(EmulatorConfiguration config, CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(SdkRoot);
         if (!File.Exists(SdkManager))
@@ -51,14 +66,18 @@ public sealed class AndroidSdkService
         }
         await EnsureJavaAsync(cancellationToken);
         Report("Accepting Android SDK licenses…");
-        var licenses = await ProcessRunner.RunAsync(SdkManager, $"--sdk_root=\"{SdkRoot}\" --licenses", standardInput: string.Concat(Enumerable.Repeat("y\n", 100)), cancellationToken: cancellationToken);
+        var licenses = await ProcessRunner.RunAsync(SdkManager, $"--sdk_root=\"{SdkRoot}\" --licenses",
+            standardInput: string.Concat(Enumerable.Repeat("y\n", 100)), cancellationToken: cancellationToken);
         if (!licenses.Success && !licenses.Output.Contains("All SDK package licenses accepted", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Could not accept Android SDK licenses. " + licenses.Error + licenses.Output);
-        Report("Installing Android Emulator, ADB and Android 14 Google APIs image (this is a large download)…");
-        var install = await ProcessRunner.RunAsync(SdkManager, $"--sdk_root=\"{SdkRoot}\" --install \"platform-tools\" \"emulator\" \"platforms;android-34\" \"system-images;android-34;google_apis;x86_64\"", standardInput: string.Concat(Enumerable.Repeat("y\n", 100)), cancellationToken: cancellationToken);
+        Report($"Installing Android Emulator, ADB and {config.AndroidName} Google APIs image…");
+        var install = await ProcessRunner.RunAsync(SdkManager,
+            $"--sdk_root=\"{SdkRoot}\" --install \"platform-tools\" \"emulator\" \"platforms;android-{config.AndroidVersion}\" \"{config.ImagePackage}\"",
+            standardInput: string.Concat(Enumerable.Repeat("y\n", 100)), cancellationToken: cancellationToken);
         if (!install.Success) throw new InvalidOperationException("Android SDK installation failed. " + install.Error + install.Output);
         Report("Android SDK installation completed.");
     }
+
     private async Task EnsureJavaAsync(CancellationToken cancellationToken)
     {
         if (!string.IsNullOrWhiteSpace(JavaHome) && File.Exists(Path.Combine(JavaHome, "bin", "java.exe"))) return;
@@ -82,41 +101,47 @@ public sealed class AndroidSdkService
         JavaHome = destination;
         Report("Java 17 runtime installed.");
     }
-    public async Task CreateAvdAsync(CancellationToken cancellationToken = default)
+
+    public async Task CreateAvdAsync(EmulatorConfiguration config, CancellationToken cancellationToken = default)
     {
         if (!File.Exists(AvdManager)) throw new FileNotFoundException("Android SDK tools are not installed.");
-        if (!IsAvdCreated)
+        if (!IsAvdCreated(config))
         {
-            Report("Creating Pixel 8 Pro Android 14 virtual device…");
-            var package = "system-images;android-34;google_apis;x86_64";
-            var result = await ProcessRunner.RunAsync(AvdManager, $"create avd -n {AvdName} -k \"{package}\" -d pixel_8_pro --force", standardInput: "no\n", cancellationToken: cancellationToken);
+            Report($"Creating {config.AndroidName} virtual device…");
+            var result = await ProcessRunner.RunAsync(AvdManager,
+                $"create avd -n {config.AvdName} -k \"{config.ImagePackage}\" -d pixel_2 --force",
+                standardInput: "no\n", cancellationToken: cancellationToken);
             if (!result.Success)
             {
-                result = await ProcessRunner.RunAsync(AvdManager, $"create avd -n {AvdName} -k \"{package}\" --force", standardInput: "no\n", cancellationToken: cancellationToken);
+                result = await ProcessRunner.RunAsync(AvdManager,
+                    $"create avd -n {config.AvdName} -k \"{config.ImagePackage}\" --force",
+                    standardInput: "no\n", cancellationToken: cancellationToken);
                 if (!result.Success) throw new InvalidOperationException("Could not create Android Virtual Device. " + result.Error + result.Output);
             }
         }
-        WriteHardwareProfile();
-        Report("Pixel 8 Pro profile configured: Android 14, 6 GB RAM, 4 CPU cores.");
+        WriteHardwareProfile(config);
+        Report($"{config.AndroidName} device configured: {config.RamMb} MB RAM, {config.CpuCores} CPU cores, {config.Width}×{config.Height}.");
     }
-    private void WriteHardwareProfile()
+
+    private void WriteHardwareProfile(EmulatorConfiguration config)
     {
-        Directory.CreateDirectory(AvdPath);
-        var config = Path.Combine(AvdPath, "config.ini");
+        var avdPath = AvdPath(config);
+        Directory.CreateDirectory(avdPath);
+        var configFile = Path.Combine(avdPath, "config.ini");
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (File.Exists(config))
-            foreach (var line in File.ReadAllLines(config))
+        if (File.Exists(configFile))
+            foreach (var line in File.ReadAllLines(configFile))
             {
                 var split = line.Split('=', 2);
                 if (split.Length == 2) values[split[0].Trim()] = split[1].Trim();
             }
         var settings = new Dictionary<string, string>
         {
-            ["AvdId"] = AvdName, ["avd.ini.displayname"] = "Pixel 8 Pro (Android 14)",
-            ["hw.device.name"] = "pixel_8_pro", ["hw.device.manufacturer"] = "Google",
-            ["hw.lcd.width"] = "1344", ["hw.lcd.height"] = "2992", ["hw.lcd.density"] = "480",
-            ["hw.ramSize"] = "6144", ["hw.cpu.ncore"] = "4", ["vm.heapSize"] = "512",
-            ["hw.gpu.enabled"] = "yes", ["hw.gpu.mode"] = "auto",
+            ["AvdId"] = config.AvdName, ["avd.ini.displayname"] = $"{config.AndroidName} Virtual Device",
+            ["hw.device.name"] = "pixel_2", ["hw.device.manufacturer"] = "Google",
+            ["hw.lcd.width"] = config.Width.ToString(), ["hw.lcd.height"] = config.Height.ToString(), ["hw.lcd.density"] = config.Density.ToString(),
+            ["hw.ramSize"] = config.RamMb.ToString(), ["hw.cpu.ncore"] = config.CpuCores.ToString(), ["vm.heapSize"] = "512",
+            ["hw.gpu.enabled"] = "yes", ["hw.gpu.mode"] = config.GraphicsMode,
             ["hw.keyboard"] = "yes", ["hw.sensors.orientation"] = "yes",
             ["hw.sensors.proximity"] = "yes", ["hw.camera.back"] = "virtualscene",
             ["hw.camera.front"] = "emulated", ["disk.dataPartition.size"] = "8G",
@@ -124,25 +149,28 @@ public sealed class AndroidSdkService
             ["PlayStore.enabled"] = "false"
         };
         foreach (var pair in settings) values[pair.Key] = pair.Value;
-        File.WriteAllLines(config, values.Select(p => p.Key + "=" + p.Value), Encoding.UTF8);
-        var ini = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".android", "avd", AvdName + ".ini");
+        File.WriteAllLines(configFile, values.Select(p => p.Key + "=" + p.Value), Encoding.UTF8);
+        var ini = Path.Combine(AvdDirectory(config), config.AvdName + ".ini");
         Directory.CreateDirectory(Path.GetDirectoryName(ini)!);
-        if (!File.Exists(ini)) File.WriteAllText(ini, "avd.ini.encoding=UTF-8\npath=" + AvdPath + "\npath.rel=avd/" + AvdName + ".avd\ntarget=android-34\n");
+        File.WriteAllText(ini, "avd.ini.encoding=UTF-8\npath=" + avdPath + "\npath.rel=avd/" + config.AvdName + ".avd\ntarget=android-" + config.AndroidVersion + "\n");
     }
-    public Task StartEmulatorAsync(CancellationToken cancellationToken = default)
+
+    public Task StartEmulatorAsync(EmulatorConfiguration config, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(EmulatorExe)) throw new FileNotFoundException("Android Emulator is not installed.");
-        var start = new System.Diagnostics.ProcessStartInfo(EmulatorExe, $"-avd {AvdName} -gpu auto -accel auto -no-boot-anim")
+        var start = new System.Diagnostics.ProcessStartInfo(EmulatorExe,
+            $"-avd {config.AvdName} -gpu {config.GraphicsMode} -accel auto -no-boot-anim")
         { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(EmulatorExe)! };
         start.Environment["ANDROID_HOME"] = SdkRoot;
         start.Environment["ANDROID_SDK_ROOT"] = SdkRoot;
         var launched = System.Diagnostics.Process.Start(start);
         if (launched is null) throw new InvalidOperationException("Windows could not start the Android Emulator.");
         launched.Dispose();
-        Report("Android Emulator launched. First boot can take several minutes.");
+        Report($"{config.AndroidName} emulator launched. First boot can take several minutes.");
         return Task.CompletedTask;
     }
+
     public async Task StopEmulatorAsync(CancellationToken cancellationToken = default)
     {
         if (!File.Exists(AdbExe)) return;
@@ -155,6 +183,7 @@ public sealed class AndroidSdkService
         }
         Report("Stop command sent.");
     }
+
     public async Task<string> GetDeviceStatusAsync(CancellationToken cancellationToken = default)
     {
         if (!File.Exists(AdbExe)) return "SDK not installed";
@@ -162,6 +191,7 @@ public sealed class AndroidSdkService
         var device = result.Output.Split('\n').FirstOrDefault(x => x.StartsWith("emulator-", StringComparison.Ordinal) && x.Contains("\tdevice"));
         return device is null ? "Not running" : "Connected · " + device.Split('\t')[0];
     }
+
     public async Task InstallApkAsync(string apkPath, CancellationToken cancellationToken = default)
     {
         var devices = await ProcessRunner.RunAsync(AdbExe, "devices", cancellationToken: cancellationToken);
