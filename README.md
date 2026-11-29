@@ -1,6 +1,6 @@
 # Virtual Machines
 
-A free, temporary browser-based virtual machine project. It contains Android 14, Android 15 and Android 16 emulator workflows, a Windows 10 Pro QEMU/KVM workflow, and the existing local WPF Android device manager.
+A free, temporary browser-based virtual machine project. It contains Android 14, Android 15 and Android 16 emulator workflows, Windows 10 and Windows 11 Pro QEMU/KVM browser VM workflows, and the existing local WPF Android device manager.
 
 ## Windows 10 browser VM
 
@@ -24,11 +24,21 @@ Default configuration:
 5. Wait for the runner to download the ISO, create the VM and start QEMU. Open `PUBLIC_WINDOWS_URL` from the workflow log.
 6. Windows setup is configured to install Windows 10 Pro and create a temporary local `CloudUser` account. First boot and installation can take several minutes.
 
-The workflow uses the official Microsoft ISO you supply. Windows activation is not bypassed; activate Windows with a valid licence. The VM's qcow2 disk is saved as an encrypted GitHub Actions artifact after the session and restored on the next launch. Only the newest snapshot is retained; snapshots expire after 90 days.
+The workflow uses the official Microsoft ISO you supply. Windows activation is not bypassed; activate Windows with a valid licence. The VM's qcow2 disk is saved as a ZIP snapshot on the vm-snapshots-windows10 Git branch after the session and restored on the next launch.
 
 Touch taps and drags are delivered as pointer/mouse input through QEMU's USB tablet and noVNC. This is touch-friendly remote control, not guaranteed native multi-touch or pinch support. Use noVNC's fullscreen control in the browser when desired. The selected resolution is a target setting; the Windows display driver may need to be adjusted from inside Windows if it chooses a different initial mode.
 
 The Cloudflare Quick Tunnel is public. Anyone with the random URL can control the VM; treat it like a password. The workflow does not add an access login or PIN. The VM is temporary, not a permanent server.
+
+## Windows 11 browser VM
+
+Open [the Windows 11 setup page](windows11.html) for the touch-friendly configuration UI, or open **Actions → Launch Windows 11 Browser VM** directly.
+
+It uses the supplied official Microsoft Windows 11 x64 ISO and installs Windows 11 Pro on a UEFI/GPT virtual disk. The workflow includes the compatibility bypasses needed for a QEMU VM without a physical TPM or Secure Boot device. It otherwise follows the Windows 10 browser VM flow: configurable RAM, CPU, resolution, disk size, session duration, USB tablet pointer controls, noVNC, and a temporary Cloudflare browser URL.
+
+Paste a current direct Microsoft ISO URL into windows_iso_url. Signed Microsoft download URLs expire, so the sample default may need replacing with a newly generated link. Windows activation is not bypassed; use a valid licence.
+
+Windows 11 saves its qcow2 disk and UEFI firmware variables together in a ZIP snapshot on vm-snapshots-windows11, restoring both on the next launch.
 
 ## Android browser emulator
 
@@ -59,13 +69,14 @@ Open **Actions → Launch Android 16 Browser Emulator → Run workflow**. It pro
 - **Google Play services only** (`google_apis`): Google Play services without the Play Store app.
 - **AOSP / no Google** (`default`): plain Android Open Source Project image without Google apps or services.
 
-The workflow creates an Android 16 x86_64 emulator and publishes its noVNC desktop through a temporary Cloudflare Quick Tunnel. After the first session, encrypted AVD user data is restored on later launches, preserving apps, settings and setup progress. Android 14 and Android 15 remain separate launchers.
+The workflow creates an Android 16 x86_64 emulator and publishes its noVNC desktop through a temporary Cloudflare Quick Tunnel. After the first session, AVD user data is restored from the Git-backed ZIP snapshot on later launches, preserving apps, settings and setup progress. Android 14 and Android 15 remain separate launchers.
 
 ## Persistent VM snapshots
 
-Windows 10 and Android 16 save their VM data as ZIP archives when each workflow session ends, then push the archive to a dedicated Git branch:
+Windows 10, Windows 11 and Android 16 save their VM data as ZIP archives when each workflow session ends, then push the archive to a dedicated Git branch:
 - Android 16: `vm-snapshots-android16`
 - Windows 10: `vm-snapshots-windows10`
+- Windows 11: `vm-snapshots-windows11`
 
 The next run downloads and extracts the latest ZIP before starting the VM. Large ZIP archives are split into 90 MiB Git files to stay below GitHub's 100 MiB per-file limit. Each save replaces the snapshot branch contents so it contains only the latest snapshot version, rather than accumulating every snapshot in branch history.
 
