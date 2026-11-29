@@ -46,6 +46,7 @@ on:
 
 
 permissions:
+  actions: write
   contents: read
 
 concurrency:
@@ -67,7 +68,7 @@ jobs:
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
         run: |
           set -euo pipefail
-          [[ "$RAM_MB" =~ ^(2048|3072|4096|6144|8192)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
+          [[ "$RAM_MB" =~ ^(2048|3072|4096|6144|8000|8192)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Unsupported CPU selection"; exit 1; }
           [[ "$RESOLUTION" =~ ^(480x800x240|720x1280x320|1080x1920x420|1344x2992x480)$ ]] || { echo "Unsupported resolution"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]] || { echo "Unsupported session duration"; exit 1; }
@@ -178,15 +179,12 @@ jobs:
             exit 1
           fi
           cat >> "$AVD_CONFIG" <<EOF
-          hw.ramSize=$RAM_MB
-          hw.cpu.ncore=$CPU_CORES
-          hw.lcd.width=$WIDTH
-          hw.lcd.height=$HEIGHT
-          hw.lcd.density=$DENSITY
-          hw.gpu.enabled=yes
-          hw.gpu.mode=$GRAPHICS
-          hw.keyboard=yes
-          disk.dataPartition.size=4G
+          # Keep selected hardware settings even when restoring an older AVD.
+          for setting in "hw.ramSize=$RAM_MB" "hw.cpu.ncore=$CPU_CORES" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=$GRAPHICS" "hw.keyboard=yes"; do
+            key="${setting%%=*}"
+            grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
+          done
+          grep -q '^disk.dataPartition.size=' "$AVD_CONFIG" || echo 'disk.dataPartition.size=4G' >> "$AVD_CONFIG"
           EOF
           if [[ "$GOOGLE_VARIANT" == "play_store" ]]; then
             grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=true/' "$AVD_CONFIG" || echo 'PlayStore.enabled=true' >> "$AVD_CONFIG"
@@ -195,6 +193,45 @@ jobs:
           fi
           echo "Configured Android 16 API 36 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
           grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.lcd.density|hw.gpu.mode)=' "$AVD_CONFIG"
+      - name: Find latest saved Android 16 snapshot
+        id: previous_snapshot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ARTIFACT_ID="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "android16-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0].id // ""')"
+          RUN_ID=""
+          if [[ -n "$ARTIFACT_ID" ]]; then
+            RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '.workflow_run.id')"
+          fi
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Latest saved Android snapshot run: ${RUN_ID:-none}"
+
+      - name: Download latest Android 16 snapshot
+        if: steps.previous_snapshot.outputs.run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: android16-vm-snapshot
+          path: ${{ runner.temp }}/android16-restore
+          run-id: ${{ steps.previous_snapshot.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Restore Android 16 user data
+        shell: bash
+        run: |
+          set -euo pipefail
+          SNAPSHOT="$RUNNER_TEMP/android16-restore/android16-avd.tar.gz"
+          if [[ -s "$SNAPSHOT" ]]; then
+            echo "Restoring saved Android 16 AVD data..."
+            tar -xzf "$SNAPSHOT" -C "$ANDROID_AVD_HOME"
+            touch "$RUNNER_TEMP/android16-snapshot-restored"
+            echo "Previous Android 16 user data restored."
+          else
+            echo "No previous Android snapshot found; starting a fresh device."
+          fi
+
       - name: Enable and verify KVM hardware acceleration
         shell: bash
         run: |
@@ -233,7 +270,7 @@ jobs:
           x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
           echo $! >/tmp/x11vnc.pid
           adb start-server
-          emulator -avd VM_Android16_API36 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          emulator -avd VM_Android16_API36 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
           echo $! >/tmp/emulator.pid
           if ! timeout 180 adb wait-for-device; then
             echo "ADB did not detect the emulator within 3 minutes"
@@ -259,32 +296,36 @@ jobs:
           fi
           adb shell settings put system accelerometer_rotation 0 || true
 
-          # This AVD is newly created for every workflow run. Explicitly leave
-          # Android unprovisioned so the real first-boot Setup Wizard is shown.
-          echo "Preparing the real Android first-run setup experience..."
-          adb shell settings put global device_provisioned 0
-          adb shell settings put secure user_setup_complete 0
-          adb shell settings put secure tv_user_setup_complete 0 || true
-          adb reboot
-          timeout 180 adb wait-for-device
-          SETUP_BOOTED=0
-          for attempt in $(seq 1 180); do
-            SETUP_BOOT_STATE=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
-            if [[ "$SETUP_BOOT_STATE" == "1" ]]; then SETUP_BOOTED=1; break; fi
-            sleep 2
-          done
-          if [[ "$SETUP_BOOTED" != "1" ]]; then
-            echo "Android did not finish rebooting into its first-run setup state"
-            adb logcat -d -t 300 2>/dev/null | tail -120 || true
-            exit 1
+          if [[ ! -f "$RUNNER_TEMP/android16-snapshot-restored" ]]; then
+            # This AVD is newly created for every workflow run. Explicitly leave
+            # Android unprovisioned so the real first-boot Setup Wizard is shown.
+            echo "Preparing the real Android first-run setup experience..."
+            adb shell settings put global device_provisioned 0
+            adb shell settings put secure user_setup_complete 0
+            adb shell settings put secure tv_user_setup_complete 0 || true
+            adb reboot
+            timeout 180 adb wait-for-device
+            SETUP_BOOTED=0
+            for attempt in $(seq 1 180); do
+              SETUP_BOOT_STATE=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              if [[ "$SETUP_BOOT_STATE" == "1" ]]; then SETUP_BOOTED=1; break; fi
+              sleep 2
+            done
+            if [[ "$SETUP_BOOTED" != "1" ]]; then
+              echo "Android did not finish rebooting into its first-run setup state"
+              adb logcat -d -t 300 2>/dev/null | tail -120 || true
+              exit 1
+            fi
+            echo "Android 16 is rebooted with device_provisioned=0 and user_setup_complete=0."
+            adb shell settings get global device_provisioned
+            adb shell settings get secure user_setup_complete
+            adb shell am start -a android.intent.action.MAIN -c android.intent.category.SETUP_WIZARD || true
+            sleep 5
+            adb shell dumpsys activity activities | grep -iE 'setupwizard|setup_wizard' | tail -20 || true
+            echo "Android 16 first-run setup state prepared."
+            else
+            echo "Existing Android user data restored; preserving setup completion and device state."
           fi
-          echo "Android 16 is rebooted with device_provisioned=0 and user_setup_complete=0."
-          adb shell settings get global device_provisioned
-          adb shell settings get secure user_setup_complete
-          adb shell am start -a android.intent.action.MAIN -c android.intent.category.SETUP_WIZARD || true
-          sleep 5
-          adb shell dumpsys activity activities | grep -iE 'setupwizard|setup_wizard' | tail -20 || true
-          echo "Android 16 first-run setup state prepared."
       - name: Start noVNC browser gateway
         shell: bash
         run: |
@@ -394,6 +435,48 @@ jobs:
             fi
           done
           echo "Requested session duration completed."
+      - name: Save Android 16 VM snapshot
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          AVD_NAME=VM_Android16_API36
+          if [[ -d "$ANDROID_AVD_HOME/${AVD_NAME}.avd" ]]; then
+            adb emu kill >/dev/null 2>&1 || true
+            for attempt in $(seq 1 30); do
+              kill -0 "$(cat /tmp/emulator.pid 2>/dev/null || echo 0)" 2>/dev/null || break
+              sleep 2
+            done
+            tar -czf "$RUNNER_TEMP/android16-avd.tar.gz" -C "$ANDROID_AVD_HOME" "${AVD_NAME}.avd" "${AVD_NAME}.ini"
+            echo "Saved Android 16 virtual device data."
+          else
+            echo "No Android AVD directory exists; skipping snapshot."
+          fi
+
+      - name: Upload Android 16 VM snapshot
+        id: upload_snapshot
+        if: always() && hashFiles('${{ runner.temp }}/android16-avd.tar.gz') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: android16-vm-snapshot
+          path: ${{ runner.temp }}/android16-avd.tar.gz
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Keep only the newest Android 16 snapshot
+        if: always() && steps.upload_snapshot.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "android16-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id' |
+          while read -r artifact_id; do
+            [[ -n "$artifact_id" ]] || continue
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id"
+            echo "Deleted older Android snapshot artifact $artifact_id"
+          done
+
       - name: Save emulator diagnostics
         if: always()
         uses: actions/upload-artifact@v7
