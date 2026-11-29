@@ -90,6 +90,7 @@ jobs:
       - name: Restore persistent Android disk or create a new one
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           DISK_GB: ${{ inputs.disk_gb || '16' }}
         run: |
           set -euo pipefail
@@ -97,7 +98,7 @@ jobs:
           STORE="$RUNNER_TEMP/android23-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
-          git -C "$STORE" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -C "$STORE" remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
           if git -C "$STORE" fetch --depth=1 origin vm-snapshots-android23; then
             git -C "$STORE" checkout -q -B vm-snapshots-android23 FETCH_HEAD
             if compgen -G "$STORE/android23-disk.qcow2.part-*" >/dev/null; then
@@ -114,9 +115,11 @@ jobs:
             qemu-img create -f qcow2 "$WORK/android23-disk.qcow2" "${DISK_GB}G"
           else
             CURRENT_GB=$(qemu-img info --output=json "$WORK/android23-disk.qcow2" | jq -r '."virtual-size" / 1024 / 1024 / 1024 | floor')
-            if (( CURRENT_GB != DISK_GB )); then
-              echo "Resizing existing virtual disk capacity to ${DISK_GB} GB (data is preserved)."
+            if (( DISK_GB > CURRENT_GB )); then
+              echo "Growing existing virtual disk capacity to ${DISK_GB} GB (data is preserved)."
               qemu-img resize "$WORK/android23-disk.qcow2" "${DISK_GB}G"
+            elif (( DISK_GB < CURRENT_GB )); then
+              echo "::warning::The saved disk is larger than the selected size. Keeping its existing ${CURRENT_GB} GB capacity to avoid destructive shrinking."
             fi
           fi
           echo "Disk capacity: $(qemu-img info "$WORK/android23-disk.qcow2" | awk -F': ' '/virtual size/ {print $2}')"
