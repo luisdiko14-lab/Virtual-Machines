@@ -175,6 +175,7 @@ jobs:
               unzip -q "$RUNNER_TEMP/windows11-disk.zip" -d "$RUNNER_TEMP/win11-restore"
               test -s "$RUNNER_TEMP/win11-restore/windows11.qcow2"
               if [[ -s "$RUNNER_TEMP/win11-restore/windows11-uninitialized-recovery.qcow2" ]]; then
+                mkdir -p "$RUNNER_TEMP/win11"
                 cp "$RUNNER_TEMP/win11-restore/windows11-uninitialized-recovery.qcow2" "$RUNNER_TEMP/win11/windows11-uninitialized-recovery.qcow2"
               fi
               touch "$RUNNER_TEMP/windows11-snapshot-restored"
