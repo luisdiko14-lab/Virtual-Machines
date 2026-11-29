@@ -316,6 +316,18 @@ jobs:
             sleep 2
           done
           [[ "$READY" == "1" ]] || { echo "::error::QEMU VNC did not start."; cat /tmp/win-qemu.log; exit 1; }
+          # Windows setup's "Press any key" DVD prompt expires quickly. Answer it
+          # immediately after QEMU starts, before Cloudflare tunnel setup and OCR.
+          if [[ ! -f "$RUNNER_TEMP/windows11-snapshot-restored" ]]; then
+            echo "Sending early Enter keypresses to catch the Windows ISO boot prompt..."
+            for key_attempt in $(seq 1 14); do
+              if [[ -S /tmp/win-monitor.sock ]]; then
+                printf 'sendkey ret 100\\n' | socat -T 3 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+              fi
+              sleep 1
+            done
+            echo "Early Windows ISO boot-key window completed."
+          fi
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
           websockify --web="$(dirname "$NOVNC_HTML")" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
