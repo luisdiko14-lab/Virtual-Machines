@@ -226,7 +226,8 @@ jobs:
           SAVE="$RUNNER_TEMP/kali-snapshot-save"
           mkdir -p "$SAVE"
           cd "$SAVE"
-          zip -q -1 "kali-disk.zip" "$WORK/kali.qcow2"
+          cd "$WORK"
+          zip -q -1 "kali-disk.zip" "kali.qcow2"
           split -b 90m -d -a 3 "kali-disk.zip" "kali-disk.zip.part-"
           rm "kali-disk.zip"
           git init -q
