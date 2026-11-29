@@ -281,9 +281,24 @@ jobs:
           PUBLIC_BROWSER_URL="${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
           echo "ANDROID_BROWSER_URL=$PUBLIC_BROWSER_URL" >> "$GITHUB_ENV"
           echo "Checking public browser URL responds through Cloudflare..."
-          if ! curl --fail --location --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 --max-time 15 "$URL/vnc.html" -o /dev/null; then
-            echo "The tunnel URL was issued but its public HTTP route did not become reachable"
+          # Quick Tunnel DNS can take longer to propagate than the tunnel process
+          # takes to print its URL. Retry DNS and transient edge errors for up to
+          # three minutes before declaring the session unavailable.
+          PUBLIC_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --max-time 20 "$URL/vnc.html" -o /dev/null; then
+              PUBLIC_READY=1
+              break
+            fi
+            echo "Public route not ready yet (attempt $attempt/60); waiting for DNS/edge propagation..."
+            sleep 3
+          done
+          if [[ "$PUBLIC_READY" != "1" ]]; then
+            echo "The tunnel URL was issued, but DNS/HTTP did not become reachable after 3 minutes."
+            echo "Cloudflare tunnel diagnostics:"
             cat /tmp/cloudflared.log
+            echo "DNS diagnostics:"
+            getent ahosts "$(printf '%s' "$URL" | sed 's#https://##')" || true
             exit 1
           fi
           echo "::notice title=Android 14 public browser emulator::Open $PUBLIC_BROWSER_URL"
