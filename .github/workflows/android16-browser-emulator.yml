@@ -46,8 +46,7 @@ on:
 
 
 permissions:
-  actions: write
-  contents: read
+  contents: write
 
 concurrency:
   group: android16-browser-emulator
@@ -196,68 +195,40 @@ jobs:
           fi
           echo "Configured Android 16 API 36 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
           grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.lcd.density|hw.gpu.mode)=' "$AVD_CONFIG"
-      - name: Find latest saved Android 16 snapshot
-        id: previous_snapshot
+      - name: Restore Android 16 snapshot from Git
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
         run: |
           set -euo pipefail
-          if [[ -z "$VM_SNAPSHOT_KEY" ]]; then
-            echo "VM_SNAPSHOT_KEY is not configured; encrypted snapshot restore is disabled."
-            echo "run_id=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          ARTIFACT_INFO="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "android16-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0] | if . == null then "" else "\(.id)|\(.workflow_run.id)" end')"
-          RUN_ID=""
-          if [[ -n "$ARTIFACT_INFO" ]]; then
-            IFS='|' read -r ARTIFACT_ID RUN_ID <<< "$ARTIFACT_INFO"
-          fi
-          echo "Latest saved Android snapshot run: ${RUN_ID:-none}"
-
-      - name: Download latest Android 16 snapshot
-        if: steps.previous_snapshot.outputs.run_id != ''
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: android16-vm-snapshot
-          path: ${{ runner.temp }}/android16-restore
-          run-id: ${{ steps.previous_snapshot.outputs.run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Restore Android 16 user data
-        shell: bash
-        env:
-          RAM_MB: ${{ inputs.ram_mb || '6144' }}
-          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
-          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
-          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
-          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
-        run: |
-          set -euo pipefail
-          ENCRYPTED="$RUNNER_TEMP/android16-restore/android16-avd.tar.gz.gpg"
-          SNAPSHOT="$RUNNER_TEMP/android16-restore/android16-avd.tar.gz"
-          if [[ -s "$ENCRYPTED" && -n "$VM_SNAPSHOT_KEY" ]]; then
-            gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --decrypt --output "$SNAPSHOT" "$ENCRYPTED"
-          fi
-          SNAPSHOT_FLAVOR=""
-          if [[ -s "$SNAPSHOT" ]]; then
-            SNAPSHOT_FLAVOR="$(tar -xOf "$SNAPSHOT" android16-image-flavor.txt 2>/dev/null || true)"
-          fi
-          if [[ -s "$SNAPSHOT" && "$SNAPSHOT_FLAVOR" == "$ANDROID_IMAGE_FLAVOR" ]]; then
-            echo "Restoring saved Android 16 AVD data ($SNAPSHOT_FLAVOR)..."
-            tar -xzf "$SNAPSHOT" -C "$ANDROID_AVD_HOME" --exclude=android16-image-flavor.txt
-            touch "$RUNNER_TEMP/android16-snapshot-restored"
-            IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
-            AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android16_API36.avd/config.ini"
-            for setting in "hw.ramSize=$RAM_MB" "hw.cpu.ncore=$CPU_CORES" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=$GRAPHICS" "hw.keyboard=yes"; do
-              key="${setting%%=*}"
-              grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
-            done
-            echo "Previous Android 16 user data restored with selected hardware settings."
+          STORE="$RUNNER_TEMP/android16-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-android16; then
+            git -C "$STORE" checkout -q -B vm-snapshots-android16 FETCH_HEAD
+            if compgen -G "$STORE/android16-avd.zip.part-*" >/dev/null; then
+              cat "$STORE"/android16-avd.zip.part-* > "$RUNNER_TEMP/android16-avd.zip"
+              unzip -q "$RUNNER_TEMP/android16-avd.zip" -d "$ANDROID_AVD_HOME"
+              if [[ -f "$ANDROID_AVD_HOME/android16-image-flavor.txt" ]] && [[ "$(cat "$ANDROID_AVD_HOME/android16-image-flavor.txt")" == "$ANDROID_IMAGE_FLAVOR" ]]; then
+                touch "$RUNNER_TEMP/android16-snapshot-restored"
+                rm -f "$ANDROID_AVD_HOME/android16-image-flavor.txt"
+                IFS=x read -r WIDTH HEIGHT DENSITY <<< "${RESOLUTION:-720x1280x320}"
+                AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android16_API36.avd/config.ini"
+                for setting in "hw.ramSize=${RAM_MB:-6144}" "hw.cpu.ncore=${CPU_CORES:-2}" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=${GRAPHICS:-swiftshader_indirect}" "hw.keyboard=yes"; do
+                  key="${setting%%=*}"
+                  grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
+                done
+                echo "Restored the previous Android 16 device and user data."
+              else
+                echo "Snapshot image flavor differs; starting a clean Android device."
+                rm -rf "$ANDROID_AVD_HOME/VM_Android16_API36.avd" "$ANDROID_AVD_HOME/VM_Android16_API36.ini"
+              fi
+            else
+              echo "Snapshot branch exists but contains no Android snapshot."
+            fi
           else
-            echo "No compatible Android snapshot found; starting a fresh device."
+            echo "No previous Android snapshot yet; first run will create one."
           fi
 
       - name: Enable and verify KVM hardware acceleration
@@ -463,62 +434,45 @@ jobs:
             fi
           done
           echo "Requested session duration completed."
-      - name: Save Android 16 VM snapshot
-        id: save_snapshot
+      - name: Save and push Android 16 ZIP snapshot
         if: always()
-        shell: bash
-        env:
-          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
-        run: |
-          set -euo pipefail
-          AVD_NAME=VM_Android16_API36
-          if [[ -d "$ANDROID_AVD_HOME/${AVD_NAME}.avd" ]]; then
-            adb emu kill >/dev/null 2>&1 || true
-            for attempt in $(seq 1 30); do
-              kill -0 "$(cat /tmp/emulator.pid 2>/dev/null || echo 0)" 2>/dev/null || break
-              sleep 2
-            done
-            if [[ -n "$VM_SNAPSHOT_KEY" ]]; then
-              printf '%s\n' "$ANDROID_IMAGE_FLAVOR" > "$RUNNER_TEMP/android16-image-flavor.txt"
-              tar -czf "$RUNNER_TEMP/android16-avd.tar.gz" -C "$ANDROID_AVD_HOME" "${AVD_NAME}.avd" "${AVD_NAME}.ini" -C "$RUNNER_TEMP" android16-image-flavor.txt
-              gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --symmetric --cipher-algo AES256 --compress-algo none --output "$RUNNER_TEMP/android16-avd.tar.gz.gpg" "$RUNNER_TEMP/android16-avd.tar.gz"
-              rm -f "$RUNNER_TEMP/android16-avd.tar.gz"
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              echo "Saved encrypted Android 16 snapshot ($ANDROID_IMAGE_FLAVOR)."
-            else
-              echo "ready=false" >> "$GITHUB_OUTPUT"
-              echo "::warning::VM_SNAPSHOT_KEY is not configured; Android snapshot was not uploaded."
-            fi
-
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "No Android AVD directory exists; skipping snapshot."
-          fi
-
-      - name: Upload Android 16 VM snapshot
-        id: upload_snapshot
-        if: always() && steps.save_snapshot.outputs.ready == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: android16-vm-snapshot
-          path: ${{ runner.temp }}/android16-avd.tar.gz.gpg
-          if-no-files-found: ignore
-          retention-days: 90
-
-      - name: Keep only the newest Android 16 snapshot
-        if: always() && steps.upload_snapshot.outcome == 'success'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "android16-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id' |
-          while read -r artifact_id; do
-            [[ -n "$artifact_id" ]] || continue
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id"
-            echo "Deleted older Android snapshot artifact $artifact_id"
+          AVD_NAME=VM_Android16_API36
+          AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
+          if [[ ! -d "$AVD_DIR" ]]; then
+            echo "No Android AVD exists; snapshot push skipped."
+            exit 0
+          fi
+          adb emu kill >/dev/null 2>&1 || true
+          for attempt in $(seq 1 30); do
+            PID="$(cat /tmp/emulator.pid 2>/dev/null || true)"
+            [[ -z "$PID" ]] || ! kill -0 "$PID" 2>/dev/null && break
+            sleep 2
           done
-
+          printf '%s\n' "$ANDROID_IMAGE_FLAVOR" > "$RUNNER_TEMP/android16-image-flavor.txt"
+          zip -qr "$RUNNER_TEMP/android16-avd.zip" "$AVD_DIR" "$ANDROID_AVD_HOME/${AVD_NAME}.ini" "$RUNNER_TEMP/android16-image-flavor.txt"
+          STORE="$RUNNER_TEMP/android16-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-android16; then
+            git -C "$STORE" checkout -q -B vm-snapshots-android16 FETCH_HEAD
+          else
+            git -C "$STORE" checkout -q --orphan vm-snapshots-android16
+          fi
+          find "$STORE" -maxdepth 1 -type f -name 'android16-avd.zip.part-*' -delete
+          split -b 90m -d -a 3 "$RUNNER_TEMP/android16-avd.zip" "$STORE/android16-avd.zip.part-"
+          git -C "$STORE" config user.name "github-actions[bot]"
+          git -C "$STORE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$STORE" add -A
+          git -C "$STORE" commit -m "Save Android 16 VM snapshot"
+          git -C "$STORE" push origin HEAD:vm-snapshots-android16 --force
+          echo "Android 16 ZIP snapshot pushed to vm-snapshots-android16."
+      
       - name: Save emulator diagnostics
         if: always()
         uses: actions/upload-artifact@v7
