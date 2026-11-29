@@ -248,7 +248,7 @@ jobs:
           fi
           if [[ -s "$SNAPSHOT" && "$SNAPSHOT_FLAVOR" == "$ANDROID_IMAGE_FLAVOR" ]]; then
             echo "Restoring saved Android 16 AVD data ($SNAPSHOT_FLAVOR)..."
-            tar -xzf "$SNAPSHOT" -C "$ANDROID_AVD_HOME"
+            tar -xzf "$SNAPSHOT" -C "$ANDROID_AVD_HOME" --exclude=android16-image-flavor.txt
             touch "$RUNNER_TEMP/android16-snapshot-restored"
             IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
             AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android16_API36.avd/config.ini"
