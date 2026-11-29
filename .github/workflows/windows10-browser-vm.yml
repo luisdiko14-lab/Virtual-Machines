@@ -169,10 +169,276 @@ jobs:
             echo "run_id=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          ARTIFACT_ID="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "windows10-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0].id // ""')"
+          ARTIFACT_INFO="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "windows10-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0] | if . == null then "" else "\(.id)\t\(.workflow_run.id)" end')"
           RUN_ID=""
-          if [[ -n "$ARTIFACT_ID" ]]; then
-            RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '.workflow_run.id')"
+          if [[ -n "$ARTIFACT_INFO" ]]; then
+            IFS=          echo "Latest saved Windows snapshot run: ${RUN_ID:-none}"
+
+      - name: Download latest Windows 10 snapshot
+        if: steps.previous_snapshot.outputs.run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: windows10-vm-snapshot
+          path: ${{ runner.temp }}/win10-restore
+          run-id: ${{ steps.previous_snapshot.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Create VM disk and unattended Windows setup media
+        shell: bash
+        env:
+          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win10"
+          ENCRYPTED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2.gpg"
+          RESTORED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
+          if [[ -s "$ENCRYPTED_DISK" && -n "$VM_SNAPSHOT_KEY" ]]; then
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --decrypt --output "$RESTORED_DISK" "$ENCRYPTED_DISK"
+          fi
+          if [[ -s "$RESTORED_DISK" ]]; then
+            echo "Restoring the previous Windows 10 system disk..."
+            cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
+            CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows10.qcow2" | jq -r '."virtual-size"')"
+            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+            if (( REQUESTED_BYTES > CURRENT_BYTES )); then
+              qemu-img resize "$WORK/windows10.qcow2" "${DISK_GB}G"
+            fi
+            echo "Previous Windows installation and user files restored."
+          else
+            qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
+            echo "No saved Windows disk found; creating a fresh installation."
+          fi
+          cat > "$WORK/autounattend.xml" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <unattend xmlns="urn:schemas-microsoft-com:unattend">
+            <settings pass="windowsPE">
+              <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
+              </component>
+              <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>2</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
+                <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
+                <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization><ProductKey><Key></Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
+              </component>
+            </settings>
+            <settings pass="specialize">
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN10-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
+            </settings>
+            <settings pass="oobeSystem">
+              <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><NetworkLocation>Work</NetworkLocation><ProtectYourPC>3</ProtectYourPC></OOBE>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Name>CloudUser</Name><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+                <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
+              </component>
+            </settings>
+          </unattend>
+          EOF
+          mkdir -p "$WORK/answer"
+          cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
+          genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
+          echo "Created ${DISK_GB}GB sparse VM disk and Windows unattended setup answer media."
+
+      - name: Start Windows 10 VM and noVNC gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win10"
+          QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
+          qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
+          echo $! >/tmp/win-qemu.pid
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { cat /tmp/win-qemu.log; exit 1; }
+            if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then READY=1; break; fi
+            sleep 2
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::QEMU VNC did not start."; cat /tmp/win-qemu.log; exit 1; }
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
+          websockify --web="$(dirname "$NOVNC_HTML")" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
+          echo $! >/tmp/win-websockify.pid
+          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null
+          sudo umount /mnt/win10iso || true
+          rm -f "$WORK/windows10.iso"
+          echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
+
+      - name: Wait for unattended Windows 10 installation and desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Windows Setup is running unattended. Waiting for the installed Windows desktop (up to 45 minutes)..."
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
+            rm -f /tmp/win-screen.ppm /tmp/win-screen.txt
+            if [[ -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            fi
+            if [[ -s /tmp/win-screen.ppm ]]; then
+              tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
+              SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
+              echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              if grep -Eiq 'Recycle Bin|Type here to search|Search the web and Windows|Cloud User' /tmp/win-screen.txt; then
+                READY=1
+                break
+              fi
+            else
+              echo "Waiting for Windows display output ($attempt/90)..."
+            fi
+            sleep 30
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::Windows 10 did not reach its desktop within 45 minutes. The browser link will not be published."; echo "Last QEMU log:"; tail -100 /tmp/win-qemu.log || true; exit 1; }
+          echo "::notice title=Windows 10 installation complete::The unattended installation reached the Windows desktop."
+          echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
+          echo "Windows 10 installation confirmed by desktop OCR."
+
+      - name: Publish temporary browser desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          URL=""
+          for tunnel_attempt in 1 2 3 4; do
+            LOG="/tmp/win-cloudflared-attempt-${tunnel_attempt}.log"
+            echo "Requesting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/4)..."
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            TUNNEL_PID=$!
+            echo "$TUNNEL_PID" >/tmp/win-cloudflared.pid
+            for attempt in $(seq 1 45); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              [[ -n "$URL" ]] && break
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ -n "$URL" ]]; then
+              echo "Cloudflare issued tunnel URL: $URL"
+              break
+            fi
+            cat "$LOG"
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            wait "$TUNNEL_PID" 2>/dev/null || true
+            if grep -qE 'status 429|Too Many Requests|Tunnelstore request failed' "$LOG"; then
+              if (( tunnel_attempt < 4 )); then
+                COOLDOWN=$((tunnel_attempt * 20))
+                echo "Cloudflare rate-limited Quick Tunnel creation; retrying in ${COOLDOWN}s."
+                sleep "$COOLDOWN"
+              fi
+            else
+              echo "::error::Cloudflare Quick Tunnel exited without issuing a URL."
+              exit 1
+            fi
+          done
+          [[ -n "$URL" ]] || { echo "::error::Cloudflare Quick Tunnel remained rate-limited after 4 attempts. Wait before rerunning, or configure an account-backed named tunnel."; exit 1; }
+          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          echo "Waiting for public tunnel DNS/HTTP..."
+          READY=0
+          for attempt in $(seq 1 60); do
+            if curl -fsSL --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            echo "Tunnel route not ready (attempt $attempt/60)"
+            sleep 3
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::Cloudflare public route did not become reachable."; cat /tmp/win-cloudflared-attempt-*.log; exit 1; }
+          echo "::notice title=Windows 10 browser VM::Open $PUBLIC_URL"
+          echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
+          echo "Windows installation is unattended and may take several minutes on first boot."
+          echo "Anyone with this public URL can control the VM. Treat it as a password."
+
+      - name: Keep Windows session alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Windows 10 session available for up to $SESSION_MINUTES minutes."
+          echo "Browser: $PUBLIC_WINDOWS_URL"
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null
+              echo "Session healthy: $minute / $SESSION_MINUTES minutes"
+            fi
+          done
+          echo "Requested Windows session duration completed."
+
+      - name: Save Windows 10 VM snapshot
+        id: save_snapshot
+        if: always()
+        shell: bash
+        env:
+          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
+        run: |
+          set -euo pipefail
+          DISK="$RUNNER_TEMP/win10/windows10.qcow2"
+          if [[ -s "$DISK" ]]; then
+            if [[ -S /tmp/win-monitor.sock ]] && kill -0 "$(cat /tmp/win-qemu.pid 2>/dev/null || echo 0)" 2>/dev/null; then
+              printf 'quit\n' | socat -T 15 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+              for attempt in $(seq 1 60); do
+                kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || break
+                sleep 1
+              done
+              if kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null; then
+                echo "QEMU did not exit after monitor quit; stopping it to release the disk."
+                kill -TERM "$(cat /tmp/win-qemu.pid)" || true
+                sleep 5
+              fi
+            fi
+            if [[ -n "$VM_SNAPSHOT_KEY" ]]; then
+              gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --symmetric --cipher-algo AES256 --compress-algo none --output "$RUNNER_TEMP/windows10-snapshot.qcow2.gpg" "$DISK"
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              echo "Saved encrypted Windows 10 disk snapshot."
+            else
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::warning::VM_SNAPSHOT_KEY is missing; Windows snapshot was not uploaded."
+            fi
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "No Windows virtual disk exists; skipping snapshot."
+          fi
+
+      - name: Upload Windows 10 VM snapshot
+        id: upload_snapshot
+        if: always() && steps.save_snapshot.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-vm-snapshot
+          path: ${{ runner.temp }}/windows10-snapshot.qcow2.gpg
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Keep only the newest Windows 10 snapshot
+        if: always() && steps.upload_snapshot.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "windows10-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id' |
+          while read -r artifact_id; do
+            [[ -n "$artifact_id" ]] || continue
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id"
+            echo "Deleted older Windows snapshot artifact $artifact_id"
+          done
+
+      - name: Upload Windows VM diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows10-vm-diagnostics
+          path: |
+            /tmp/win-qemu.log
+            /tmp/win-websockify.log
+            /tmp/win-cloudflared.log
+            ${{ runner.temp }}/win10/autounattend.xml
+          if-no-files-found: ignore
+          retention-days: 2
+\t' read -r ARTIFACT_ID RUN_ID <<< "$ARTIFACT_INFO"
           fi
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
           echo "Latest saved Windows snapshot run: ${RUN_ID:-none}"
