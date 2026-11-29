@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RAM_MB" =~ ^(4096|6144|8192)$ ]] || { echo "Invalid RAM setting"; exit 1; }
+          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
           [[ "$DISK_GB" =~ ^(40|64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
