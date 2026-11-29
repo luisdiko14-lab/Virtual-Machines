@@ -1,0 +1,171 @@
+name: Launch Windows Server 2003 SP2 x64 Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_server_2003_iso_url:
+        description: HTTPS URL to your legally obtained Windows Server 2003 ISO (Microsoft Windows Server 2003 SP2 x64 installation media)
+        type: string
+        required: false
+        default: "https://download.microsoft.com/download/8/1/d/81d1f546-f951-45c5-964d-56bdbd758ba4/w2k3sp2_3959_usa_x64fre_spcd.iso"
+      ram_mb:
+        description: Guest RAM (MB)
+        type: choice
+        required: true
+        default: "2048"
+        options: ["512", "1024", "2048", "3072"]
+      disk_gb:
+        description: Virtual disk capacity (GB)
+        type: choice
+        required: true
+        default: "20"
+        options: ["10", "20", "40"]
+      cpu_cores:
+        description: Virtual CPU cores
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      session_minutes:
+        description: Browser session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windowsserver2003-browser-vm
+  cancel-in-progress: false
+
+jobs:
+  vm:
+    name: Windows Server 2003 SP2 x64 · Browser VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      ISO_URL: ${{ inputs.windows_server_2003_iso_url || 'https://download.microsoft.com/download/8/1/d/81d1f546-f951-45c5-964d-56bdbd758ba4/w2k3sp2_3959_usa_x64fre_spcd.iso' }}
+      RAM_MB: ${{ inputs.ram_mb || '2048' }}
+      DISK_GB: ${{ inputs.disk_gb || '20' }}
+      CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+      SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+    steps:
+      - name: Validate configuration
+        run: |
+          set -euo pipefail
+          [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide an HTTPS URL to your own Windows Server 2003 ISO"; exit 1; }
+          [[ "$RAM_MB" =~ ^(512|1024|2048|3072)$ ]]
+          [[ "$DISK_GB" =~ ^(10|20|40)$ ]]
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]]
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]]
+          TOTAL=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          (( RAM_MB <= TOTAL-4096 )) || { echo "::error::Not enough host RAM"; exit 1; }
+          (( CPU_CORES <= $(nproc) )) || { echo "::error::Too many virtual CPUs"; exit 1; }
+
+      - name: Install QEMU and browser gateway
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils novnc websockify curl git zip unzip
+          [[ -e /dev/kvm ]] || { echo "::error::KVM is unavailable"; exit 1; }
+          sudo chmod 0666 /dev/kvm
+
+      - name: Download Windows Server 2003 SP2 x64 ISO
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/windowsserver2003"
+          curl --fail --location --retry 4 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$RUNNER_TEMP/windowsserver2003/windowsserver2003.iso"
+          SIZE=$(stat -c%s "$RUNNER_TEMP/windowsserver2003/windowsserver2003.iso")
+          (( SIZE > 300000000 )) || { echo "::error::ISO is too small"; exit 1; }
+          file "$RUNNER_TEMP/windowsserver2003/windowsserver2003.iso"
+
+      - name: Restore or create Windows Server 2003 disk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/windowsserver2003"
+          STORE="$RUNNER_TEMP/windowsserver2003-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windowsserver2003; then
+            git -C "$STORE" checkout -q -B snapshot FETCH_HEAD
+            if compgen -G "$STORE/windowsserver2003-disk.zip.part-*" >/dev/null; then
+              cat "$STORE"/windowsserver2003-disk.zip.part-* > "$WORK/disk.zip"
+              unzip -q "$WORK/disk.zip" -d "$WORK/restore"
+              cp "$WORK/restore/windowsserver2003.qcow2" "$WORK/windowsserver2003.qcow2"
+              touch "$RUNNER_TEMP/windowsserver2003-restored"
+            fi
+          fi
+          if [[ ! -s "$WORK/windowsserver2003.qcow2" ]]; then qemu-img create -f qcow2 "$WORK/windowsserver2003.qcow2" "${DISK_GB}G"; fi
+
+      - name: Start Windows Server 2003 VM
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/windowsserver2003"
+          if [[ -f "$RUNNER_TEMP/windowsserver2003-restored" ]]; then BOOT=(-boot order=c); else BOOT=(-cdrom "$WORK/windowsserver2003.iso" -boot order=dc,menu=on); fi
+          qemu-system-x86_64 -name WindowsServer2003 -machine pc,accel=kvm -cpu qemu64 -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windowsserver2003.qcow2,format=qcow2,if=ide" "${BOOT[@]}" -vga cirrus -display none -vnc 127.0.0.1:0 -device qemu-xhci,id=usb -device usb-tablet -netdev user,id=net0 -device rtl8139,netdev=net0 -rtc base=localtime >/tmp/windowsserver2003-qemu.log 2>&1 &
+          echo $! >/tmp/windowsserver2003-qemu.pid
+          for i in $(seq 1 60); do kill -0 "$(cat /tmp/windowsserver2003-qemu.pid)" 2>/dev/null || { cat /tmp/windowsserver2003-qemu.log; exit 1; }; if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then exit 0; fi; sleep 2; done
+          echo "::error::QEMU VNC did not start"; cat /tmp/windowsserver2003-qemu.log; exit 1
+
+      - name: Start noVNC and Cloudflare tunnel
+        run: |
+          set -euo pipefail
+          HTML=$(find /usr/share -type f -name vnc.html -print -quit)
+          websockify --web="$(dirname "$HTML")" 6080 127.0.0.1:5900 >/tmp/windowsserver2003-websockify.log 2>&1 &
+          echo $! >/tmp/windowsserver2003-websockify.pid
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
+          curl -fsSLO https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i cloudflared-linux-amd64.deb
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >/tmp/windowsserver2003-cloudflared.log 2>&1 &
+          echo $! >/tmp/windowsserver2003-cloudflared.pid
+          URL=""
+          for i in $(seq 1 90); do URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/windowsserver2003-cloudflared.log | head -1 || true); [[ -n "$URL" ]] && break; sleep 2; done
+          [[ -n "$URL" ]] || { cat /tmp/windowsserver2003-cloudflared.log; exit 1; }
+          echo "Windows Server 2003 browser desktop: $URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "::notice title=Windows Server 2003 browser VM::$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+
+      - name: Keep Windows Server 2003 session alive
+        run: |
+          set -euo pipefail
+          for ((i=1;i<=SESSION_MINUTES;i++)); do
+            for f in /tmp/windowsserver2003-qemu.pid /tmp/windowsserver2003-websockify.pid /tmp/windowsserver2003-cloudflared.pid; do kill -0 "$(cat "$f")" || { echo "::error::VM service stopped"; exit 1; }; done
+            sleep 60
+          done
+
+      - name: Save Windows Server 2003 disk snapshot
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/windowsserver2003"
+          [[ -s "$WORK/windowsserver2003.qcow2" ]] || exit 0
+          if [[ -f /tmp/windowsserver2003-qemu.pid ]] && kill -0 "$(cat /tmp/windowsserver2003-qemu.pid)" 2>/dev/null; then kill "$(cat /tmp/windowsserver2003-qemu.pid)" || true; sleep 4; fi
+          mkdir -p "$RUNNER_TEMP/windowsserver2003-save"
+          cd "$WORK"
+          zip -q -1 "$RUNNER_TEMP/windowsserver2003-save/windowsserver2003-disk.zip" windowsserver2003.qcow2
+          cd "$RUNNER_TEMP/windowsserver2003-save"
+          split -b 90m -d -a 3 windowsserver2003-disk.zip windowsserver2003-disk.zip.part-
+          rm windowsserver2003-disk.zip
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan snapshot
+          git add windowsserver2003-disk.zip.part-*
+          git commit -m "Save Windows Server 2003 VM disk snapshot"
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          git push --force origin HEAD:vm-snapshots-windowsserver2003
+
+      - name: Upload Windows Server 2003 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windowsserver2003-vm-diagnostics
+          path: /tmp/windowsserver2003-*.log
+          if-no-files-found: ignore
+          retention-days: 3
