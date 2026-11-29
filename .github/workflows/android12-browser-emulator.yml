@@ -87,13 +87,16 @@ jobs:
           java-version: "17"
 
       - name: Install Android 12 SDK and emulator image
-        uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            emulator
-            platforms;android-31
-            system-images;android-31;google_apis;x86_64
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          fi
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platform-tools" "emulator" "platforms;android-31" "system-images;android-31;google_apis;x86_64"
 
       - name: Create and configure Android 12 virtual device
         shell: bash
