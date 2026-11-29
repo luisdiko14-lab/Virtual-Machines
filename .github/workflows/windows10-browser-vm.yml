@@ -56,6 +56,7 @@ on:
         default: true
 
 permissions:
+  actions: write
   contents: read
 
 concurrency:
@@ -155,12 +156,50 @@ jobs:
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
           echo "Windows 10 Pro image index: $IMAGE_INDEX"
 
+      - name: Find latest saved Windows 10 snapshot
+        id: previous_snapshot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ARTIFACT_ID="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "windows10-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0].id // ""')"
+          RUN_ID=""
+          if [[ -n "$ARTIFACT_ID" ]]; then
+            RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '.workflow_run.id')"
+          fi
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Latest saved Windows snapshot run: ${RUN_ID:-none}"
+
+      - name: Download latest Windows 10 snapshot
+        if: steps.previous_snapshot.outputs.run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: windows10-vm-snapshot
+          path: ${{ runner.temp }}/win10-restore
+          run-id: ${{ steps.previous_snapshot.outputs.run_id }}
+          github-token: ${{ github.token }}
+
       - name: Create VM disk and unattended Windows setup media
         shell: bash
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
-          qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
+          RESTORED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
+          if [[ -s "$RESTORED_DISK" ]]; then
+            echo "Restoring the previous Windows 10 system disk..."
+            cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
+            CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows10.qcow2" | jq -r '."virtual-size"')"
+            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+            if (( REQUESTED_BYTES > CURRENT_BYTES )); then
+              qemu-img resize "$WORK/windows10.qcow2" "${DISK_GB}G"
+            fi
+            echo "Previous Windows installation and user files restored."
+          else
+            qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
+            echo "No saved Windows disk found; creating a fresh installation."
+          fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <unattend xmlns="urn:schemas-microsoft-com:unattend">
@@ -318,6 +357,55 @@ jobs:
             fi
           done
           echo "Requested Windows session duration completed."
+
+      - name: Save Windows 10 VM snapshot
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          DISK="$RUNNER_TEMP/win10/windows10.qcow2"
+          if [[ -s "$DISK" ]]; then
+            if [[ -S /tmp/win-monitor.sock ]] && kill -0 "$(cat /tmp/win-qemu.pid 2>/dev/null || echo 0)" 2>/dev/null; then
+              printf 'quit\n' | socat -T 15 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+              for attempt in $(seq 1 60); do
+                kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || break
+                sleep 1
+              done
+              if kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null; then
+                echo "QEMU did not exit after monitor quit; stopping it to release the disk."
+                kill -TERM "$(cat /tmp/win-qemu.pid)" || true
+                sleep 5
+              fi
+            fi
+            cp "$DISK" "$RUNNER_TEMP/windows10-snapshot.qcow2"
+            echo "Windows 10 disk snapshot prepared."
+          else
+            echo "No Windows virtual disk exists; skipping snapshot."
+          fi
+
+      - name: Upload Windows 10 VM snapshot
+        id: upload_snapshot
+        if: always() && hashFiles('${{ runner.temp }}/windows10-snapshot.qcow2') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-vm-snapshot
+          path: ${{ runner.temp }}/windows10-snapshot.qcow2
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Keep only the newest Windows 10 snapshot
+        if: always() && steps.upload_snapshot.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "windows10-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[1:] | .[].id' |
+          while read -r artifact_id; do
+            [[ -n "$artifact_id" ]] || continue
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id"
+            echo "Deleted older Windows snapshot artifact $artifact_id"
+          done
 
       - name: Upload Windows VM diagnostics
         if: always()
