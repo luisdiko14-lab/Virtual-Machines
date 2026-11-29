@@ -37,10 +37,7 @@ on:
         required: true
         default: "60"
         options: ["30", "60", "120", "240", "300"]
-      allowed_email:
-        description: Email address allowed to open the Cloudflare link (receives a one-time PIN)
-        type: string
-        required: true
+
 
 permissions:
   contents: read
@@ -62,14 +59,12 @@ jobs:
           CPU_CORES: ${{ inputs.cpu_cores }}
           RESOLUTION: ${{ inputs.resolution }}
           SESSION_MINUTES: ${{ inputs.session_minutes }}
-          ALLOWED_EMAIL: ${{ inputs.allowed_email }}
         run: |
           set -euo pipefail
           [[ "$RAM_MB" =~ ^(2048|3072|4096|6144|8192)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Unsupported CPU selection"; exit 1; }
           [[ "$RESOLUTION" =~ ^(480x800x240|720x1280x320|1080x1920x420|1344x2992x480)$ ]] || { echo "Unsupported resolution"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]] || { echo "Unsupported session duration"; exit 1; }
-          [[ "$ALLOWED_EMAIL" == *@*.* ]] || { echo "Enter a valid email address for Cloudflare email verification"; exit 1; }
           echo "Selected emulator RAM: $RAM_MB MB"
           echo "Selected emulator CPU cores: $CPU_CORES"
           echo "Selected resolution: $RESOLUTION"
@@ -164,23 +159,23 @@ jobs:
           sleep 3
           curl --fail --silent http://localhost:6080/vnc.html >/dev/null
 
-      - name: Start protected Cloudflare Quick Tunnel
+      - name: Start public Cloudflare Quick Tunnel
         shell: bash
-        env:
-          ALLOWED_EMAIL: ${{ inputs.allowed_email }}
         run: |
           set -euo pipefail
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
           sudo dpkg -i /tmp/cloudflared.deb
-          nohup cloudflared tunnel --no-autoupdate --url http://localhost:6080 --allowed-mail "$ALLOWED_EMAIL" >/tmp/cloudflared.log 2>&1 &
+          # Quick Tunnels are public by design: no Access application, email allow-list,
+          # OTP, or Cloudflare account login is configured here.
+          nohup cloudflared tunnel --no-autoupdate --url http://localhost:6080 >/tmp/cloudflared.log 2>&1 &
           echo $! >/tmp/cloudflared.pid
           for attempt in $(seq 1 60); do
-            URL=$(grep -Eo 'https://[-a-z0-9]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)
+            URL=$(grep -Eo 'https://[-a-z0-9]+\\.trycloudflare\\.com' /tmp/cloudflared.log | head -1 || true)
             if [[ -n "$URL" ]]; then
               echo "ANDROID_BROWSER_URL=${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify" >> "$GITHUB_ENV"
-              echo "::notice title=Android 12 browser emulator::Open ${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
-              echo "Protected browser URL: ${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
-              echo "Cloudflare will send a one-time PIN to the configured email address."
+              echo "::notice title=Android 12 public browser emulator::Open ${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
+              echo "PUBLIC_BROWSER_URL: ${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
+              echo "No email verification is configured. Anyone with this URL can access the emulator."
               exit 0
             fi
             sleep 2
