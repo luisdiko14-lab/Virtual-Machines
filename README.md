@@ -1,38 +1,43 @@
 # Virtual Machines
 
-A Windows 11 desktop manager for real Android virtual devices. Phase 1 targets Android 14 (API 34), Google APIs, x86_64, and a Pixel 8 Pro-style profile. The application manages Google's official Android SDK, Emulator and ADB; it does not fake or simulate Android in a web view.
+A browser-accessible Android 12 (API 31) emulator hosted temporarily on a GitHub Actions Linux runner and exposed through a protected Cloudflare Quick Tunnel.
 
-## Phase 1 configuration
-- Windows 11 x64 host; Android 14 / API 34 Google APIs x86_64 image.
-- Pixel 8 Pro-style AVD profile: 6 GB RAM, 4 CPU cores, 1344 × 2992 display, automatic GPU mode.
-- Separate, resizable Google Android Emulator window; persistent virtual device storage.
-- ADB device status and APK installation.
-- SDK installed under `%LOCALAPPDATA%\\VirtualMachines\\AndroidSdk`.
+## Launch the browser emulator
 
-## Requirements
-Windows 11 x64, CPU virtualization (Intel VT-x or AMD-V), internet connection, and several GB of free disk space. The self-contained Windows publish includes the .NET runtime. Windows Hypervisor Platform (WHPX) is recommended for hardware acceleration. The app does not enable Windows features or reboot the PC automatically.
+1. Open **Actions** in this repository.
+2. Select **Launch Android 12 Browser Emulator**.
+3. Click **Run workflow** and choose the emulator resources:
+   - RAM: 2, 3, 4, 6 or 8 GB.
+   - CPU: 1, 2 or 4 virtual cores.
+   - Resolution: 480p, 720p, 1080p or Pixel-style 1344 × 2992.
+   - Graphics: SwiftShader (recommended) or automatic.
+   - Session: 30 minutes up to 5 hours.
+   - Enter the email address that should be allowed to access the session.
+4. Start the workflow and wait for the Android 12 emulator to boot.
+5. Open the **Protected browser URL** from the workflow log. Cloudflare sends a one-time PIN to the email address entered in the workflow. Open the noVNC page and enter the PIN.
 
-## Build
-Run `scripts\\install.ps1` in PowerShell, or:
+The browser connects to the actual Android Emulator desktop through noVNC. This is not an Android look-alike or a browser-only simulation.
 
-```powershell
-dotnet publish .\\VirtualMachines\\VirtualMachines.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\\dist
-```
+## GitHub runner limits
 
-For development: `dotnet run --project .\\VirtualMachines\\VirtualMachines.csproj`.
+The repository is public and uses GitHub's standard Ubuntu hosted runner (4 vCPU, 16 GB RAM, 14 GB SSD). The workflow validates the requested resources against the runner's detected capacity and reserves memory for Linux, the desktop and the VNC gateway. The emulator can use up to 8 GB RAM and 4 vCPUs. The selected display size and graphics renderer are applied to the Android Virtual Device before boot.
 
-## First run
-1. Click **Install Android components** to download Google's official command-line tools, platform-tools, emulator, Android 14 platform and Google APIs system image.
-2. Click **Create / repair Pixel 8 Pro**.
-3. Click **Start device**. First boot may take several minutes.
-4. Wait for ADB to report a connected emulator, then install APK files.
+GitHub-hosted jobs are temporary and have a maximum six-hour execution limit. The workflow's session duration is selectable up to five hours to leave time for setup and shutdown. Cancelling the workflow ends the emulator and Cloudflare Tunnel. The free standard hosted runner allowance is available for public repositories, but the session is not a permanent 24/7 server. See [GitHub-hosted runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).
 
-The Google APIs system image is not a Play Store image. Play Store support is a separate image/device-profile choice. Review the SDK license terms before installing; the setup flow accepts the package licenses so installation can proceed.
+## Cloudflare access and privacy
 
-## Troubleshooting
-If acceleration is unavailable, enable CPU virtualization in UEFI/BIOS and Windows Hypervisor Platform in Windows Features, then reboot. Check acceleration with `emulator.exe -accel-check`. Retry SDK installation if downloads are interrupted. Review the in-app activity log for command errors.
+The workflow creates a temporary Cloudflare Quick Tunnel and requires email one-time-PIN verification for the configured address. The random `trycloudflare.com` address changes on each session and stops working when the workflow ends. Do not share the link or verification PIN with anyone else. Quick Tunnels are intended for temporary testing, not production uptime. See [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
 
-## Roadmap
-Phase 1: Android 14 emulator manager. Phase 2: multiple AVDs, snapshots, device controls and richer diagnostics. Future: QEMU-based VM management for Windows and Linux guests.
+## Local Windows manager
+
+The `VirtualMachines` WPF application remains available as an optional local Android SDK / AVD manager for Windows 11 x64. It supports Android versions 10–14 and configurable RAM, CPU, display resolution and graphics. Run `scripts\\install.ps1` to publish the Windows app.
+
+## Technical notes
+
+- Browser gateway: Xvfb + Fluxbox + x11vnc + noVNC/websockify.
+- Android system image: `system-images;android-31;google_apis;x86_64`.
+- Android 12 device is created fresh for each GitHub Actions session.
+- Session diagnostics are uploaded as a short-lived workflow artifact.
+- Google APIs image is not a Play Store image.
 
 Android is a trademark of Google LLC. This independent project is not affiliated with Google. Android SDK packages remain subject to their respective terms.
