@@ -1,0 +1,170 @@
+name: Launch Windows XP Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_xp_iso_url:
+        description: HTTPS URL to your legally obtained Windows XP ISO (not provided by this project)
+        type: string
+        required: true
+      ram_mb:
+        description: Guest RAM (MB)
+        type: choice
+        required: true
+        default: "2048"
+        options: ["512", "1024", "2048", "3072"]
+      disk_gb:
+        description: Virtual disk capacity (GB)
+        type: choice
+        required: true
+        default: "20"
+        options: ["10", "20", "40"]
+      cpu_cores:
+        description: Virtual CPU cores
+        type: choice
+        required: true
+        default: "1"
+        options: ["1", "2"]
+      session_minutes:
+        description: Browser session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windowsxp-browser-vm
+  cancel-in-progress: false
+
+jobs:
+  vm:
+    name: Windows XP · Browser VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      ISO_URL: ${{ inputs.windows_xp_iso_url }}
+      RAM_MB: ${{ inputs.ram_mb || '2048' }}
+      DISK_GB: ${{ inputs.disk_gb || '20' }}
+      CPU_CORES: ${{ inputs.cpu_cores || '1' }}
+      SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+    steps:
+      - name: Validate configuration
+        run: |
+          set -euo pipefail
+          [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide an HTTPS URL to your own Windows XP ISO"; exit 1; }
+          [[ "$RAM_MB" =~ ^(512|1024|2048|3072)$ ]]
+          [[ "$DISK_GB" =~ ^(10|20|40)$ ]]
+          [[ "$CPU_CORES" =~ ^(1|2)$ ]]
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ }}
+          TOTAL=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          (( RAM_MB <= TOTAL-4096 )) || { echo "::error::Not enough host RAM"; exit 1; }
+          (( CPU_CORES <= $(nproc) )) || { echo "::error::Too many virtual CPUs"; exit 1; }
+
+      - name: Install QEMU and browser gateway
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils novnc websockify curl git zip unzip
+          [[ -e /dev/kvm ]] || { echo "::error::KVM is unavailable"; exit 1; }
+          sudo chmod 0666 /dev/kvm
+
+      - name: Download supplied Windows XP ISO
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/windowsxp"
+          curl --fail --location --retry 4 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$RUNNER_TEMP/windowsxp/windowsxp.iso"
+          SIZE=$(stat -c%s "$RUNNER_TEMP/windowsxp/windowsxp.iso")
+          (( SIZE > 300000000 )) || { echo "::error::ISO is too small"; exit 1; }
+          file "$RUNNER_TEMP/windowsxp/windowsxp.iso"
+
+      - name: Restore or create Windows XP disk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/windowsxp"
+          STORE="$RUNNER_TEMP/windowsxp-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windowsxp; then
+            git -C "$STORE" checkout -q -B snapshot FETCH_HEAD
+            if compgen -G "$STORE/windowsxp-disk.zip.part-*" >/dev/null; then
+              cat "$STORE"/windowsxp-disk.zip.part-* > "$WORK/disk.zip"
+              unzip -q "$WORK/disk.zip" -d "$WORK/restore"
+              cp "$WORK/restore/windowsxp.qcow2" "$WORK/windowsxp.qcow2"
+              touch "$RUNNER_TEMP/windowsxp-restored"
+            fi
+          fi
+          if [[ ! -s "$WORK/windowsxp.qcow2" ]]; then qemu-img create -f qcow2 "$WORK/windowsxp.qcow2" "${DISK_GB}G"; fi
+
+      - name: Start Windows XP VM
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/windowsxp"
+          if [[ -f "$RUNNER_TEMP/windowsxp-restored" ]]; then BOOT=(-boot order=c); else BOOT=(-cdrom "$WORK/windowsxp.iso" -boot order=dc,menu=on); fi
+          qemu-system-x86_64 -name WindowsXP -machine pc,accel=kvm -cpu pentium3 -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windowsxp.qcow2,format=qcow2,if=ide" "${BOOT[@]}" -vga cirrus -display none -vnc 127.0.0.1:0 -device usb-tablet -netdev user,id=net0 -device rtl8139,netdev=net0 -rtc base=localtime >/tmp/windowsxp-qemu.log 2>&1 &
+          echo $! >/tmp/windowsxp-qemu.pid
+          for i in $(seq 1 60); do kill -0 "$(cat /tmp/windowsxp-qemu.pid)" 2>/dev/null || { cat /tmp/windowsxp-qemu.log; exit 1; }; if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then exit 0; fi; sleep 2; done
+          echo "::error::QEMU VNC did not start"; cat /tmp/windowsxp-qemu.log; exit 1
+
+      - name: Start noVNC and Cloudflare tunnel
+        run: |
+          set -euo pipefail
+          HTML=$(find /usr/share -type f -name vnc.html -print -quit)
+          websockify --web="$(dirname "$HTML")" 6080 127.0.0.1:5900 >/tmp/windowsxp-websockify.log 2>&1 &
+          echo $! >/tmp/windowsxp-websockify.pid
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
+          curl -fsSLO https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i cloudflared-linux-amd64.deb
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >/tmp/windowsxp-cloudflared.log 2>&1 &
+          echo $! >/tmp/windowsxp-cloudflared.pid
+          URL=""
+          for i in $(seq 1 90); do URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/windowsxp-cloudflared.log | head -1 || true); [[ -n "$URL" ]] && break; sleep 2; done
+          [[ -n "$URL" ]] || { cat /tmp/windowsxp-cloudflared.log; exit 1; }
+          echo "Windows XP browser desktop: $URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "::notice title=Windows XP browser VM::$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+
+      - name: Keep Windows XP session alive
+        run: |
+          set -euo pipefail
+          for ((i=1;i<=SESSION_MINUTES;i++)); do
+            for f in /tmp/windowsxp-qemu.pid /tmp/windowsxp-websockify.pid /tmp/windowsxp-cloudflared.pid; do kill -0 "$(cat "$f")" || { echo "::error::VM service stopped"; exit 1; }; done
+            sleep 60
+          done
+
+      - name: Save Windows XP disk snapshot
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/windowsxp"
+          [[ -s "$WORK/windowsxp.qcow2" ]] || exit 0
+          if [[ -f /tmp/windowsxp-qemu.pid ]] && kill -0 "$(cat /tmp/windowsxp-qemu.pid)" 2>/dev/null; then kill "$(cat /tmp/windowsxp-qemu.pid)" || true; sleep 4; fi
+          mkdir -p "$RUNNER_TEMP/windowsxp-save"
+          cd "$WORK"
+          zip -q -1 "$RUNNER_TEMP/windowsxp-save/windowsxp-disk.zip" windowsxp.qcow2
+          cd "$RUNNER_TEMP/windowsxp-save"
+          split -b 90m -d -a 3 windowsxp-disk.zip windowsxp-disk.zip.part-
+          rm windowsxp-disk.zip
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan snapshot
+          git add windowsxp-disk.zip.part-*
+          git commit -m "Save Windows XP VM disk snapshot"
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          git push --force origin HEAD:vm-snapshots-windowsxp
+
+      - name: Upload Windows XP diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windowsxp-vm-diagnostics
+          path: /tmp/windowsxp-*.log
+          if-no-files-found: ignore
+          retention-days: 3
