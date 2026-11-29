@@ -260,24 +260,39 @@ jobs:
           sudo dpkg -i /tmp/cloudflared.deb
           # Quick Tunnels are public by design: no Access application, email allow-list,
           # OTP, or Cloudflare account login is configured here.
-          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >/tmp/cloudflared.log 2>&1 &
-          echo $! >/tmp/cloudflared.pid
+          # Account-less Quick Tunnels can be rate-limited (HTTP 429), so retry with cooldowns.
           URL=""
-          for attempt in $(seq 1 90); do
-            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)"
+          TUNNEL_PID=""
+          for tunnel_attempt in 1 2 3 4; do
+            LOG="/tmp/cloudflared-attempt-${tunnel_attempt}.log"
+            echo "Requesting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/4)..."
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            CANDIDATE_PID=$!
+            for attempt in $(seq 1 30); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              if [[ -n "$URL" ]]; then
+                TUNNEL_PID="$CANDIDATE_PID"
+                cp "$LOG" /tmp/cloudflared.log
+                break
+              fi
+              if ! kill -0 "$CANDIDATE_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
             if [[ -n "$URL" ]]; then break; fi
-            if ! kill -0 "$(cat /tmp/cloudflared.pid)" 2>/dev/null; then
-              echo "cloudflared exited before issuing a public URL"
-              cat /tmp/cloudflared.log
-              exit 1
+            wait "$CANDIDATE_PID" 2>/dev/null || true
+            cat "$LOG"
+            if [[ "$tunnel_attempt" -lt 4 ]]; then
+              DELAY=$((tunnel_attempt * 20))
+              echo "Quick Tunnel was not provisioned; waiting ${DELAY}s before retry..."
+              sleep "$DELAY"
             fi
-            sleep 2
           done
           if [[ -z "$URL" ]]; then
-            echo "Cloudflare Quick Tunnel did not issue a trycloudflare.com URL"
-            cat /tmp/cloudflared.log
+            echo "::error::Cloudflare did not provision a Quick Tunnel after 4 attempts. HTTP 429 is a Cloudflare-side rate limit; retry this workflow later."
+            cat /tmp/cloudflared-attempt-*.log
             exit 1
           fi
+          echo "$TUNNEL_PID" >/tmp/cloudflared.pid
           PUBLIC_BROWSER_URL="${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
           echo "ANDROID_BROWSER_URL=$PUBLIC_BROWSER_URL" >> "$GITHUB_ENV"
           echo "Checking public browser URL responds through Cloudflare..."
