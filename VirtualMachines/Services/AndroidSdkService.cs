@@ -9,6 +9,15 @@ public sealed class AndroidSdkService
     public static string SdkRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VirtualMachines", "AndroidSdk");
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(20) };
     private const string CommandLineToolsUrl = "https://dl.google.com/android/repository/commandlinetools-win-13114758_latest.zip";
+    private const string JdkUrl = "https://api.adoptium.net/v3/binary/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse";
+    public static string JavaHome { get; private set; } = DetectJavaHome();
+    private static string DetectJavaHome()
+    {
+        var configured = Environment.GetEnvironmentVariable("JAVA_HOME");
+        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(Path.Combine(configured, "bin", "java.exe"))) return configured;
+        var studioJbr = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Android", "Android Studio", "jbr");
+        return File.Exists(Path.Combine(studioJbr, "bin", "java.exe")) ? studioJbr : string.Empty;
+    }
     public event Action<string>? Progress;
     private void Report(string message) => Progress?.Invoke(message);
     public bool IsInstalled => File.Exists(SdkManager) && File.Exists(EmulatorExe);
@@ -40,6 +49,7 @@ public sealed class AndroidSdkService
             Directory.Delete(extract, true);
             File.Delete(archive);
         }
+        await EnsureJavaAsync(cancellationToken);
         Report("Accepting Android SDK licenses…");
         var licenses = await ProcessRunner.RunAsync(SdkManager, $"--sdk_root=\"{SdkRoot}\" --licenses", standardInput: string.Concat(Enumerable.Repeat("y\n", 100)), cancellationToken: cancellationToken);
         if (!licenses.Success && !licenses.Output.Contains("All SDK package licenses accepted", StringComparison.OrdinalIgnoreCase))
@@ -48,6 +58,29 @@ public sealed class AndroidSdkService
         var install = await ProcessRunner.RunAsync(SdkManager, $"--sdk_root=\"{SdkRoot}\" --install \"platform-tools\" \"emulator\" \"platforms;android-34\" \"system-images;android-34;google_apis;x86_64\"", standardInput: string.Concat(Enumerable.Repeat("y\n", 100)), cancellationToken: cancellationToken);
         if (!install.Success) throw new InvalidOperationException("Android SDK installation failed. " + install.Error + install.Output);
         Report("Android SDK installation completed.");
+    }
+    private async Task EnsureJavaAsync(CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(JavaHome) && File.Exists(Path.Combine(JavaHome, "bin", "java.exe"))) return;
+        Report("Downloading a compatible Java 17 runtime for Android SDK tools…");
+        var archive = Path.Combine(Path.GetTempPath(), "vm-temurin-jdk17.zip");
+        await using (var source = await Http.GetStreamAsync(JdkUrl, cancellationToken))
+        await using (var target = File.Create(archive))
+            await source.CopyToAsync(target, cancellationToken);
+        var extract = Path.Combine(Path.GetTempPath(), "vm-jdk-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(extract);
+        ZipFile.ExtractToDirectory(archive, extract, true);
+        var javaExe = Directory.GetFiles(extract, "java.exe", SearchOption.AllDirectories)
+            .FirstOrDefault(file => string.Equals(Path.GetFileName(Path.GetDirectoryName(file)), "bin", StringComparison.OrdinalIgnoreCase));
+        if (javaExe is null) throw new InvalidOperationException("The Java 17 download did not contain bin/java.exe.");
+        var javaHome = Directory.GetParent(Path.GetDirectoryName(javaExe)!)!.FullName;
+        var destination = Path.Combine(Path.GetDirectoryName(SdkRoot)!, "Java17");
+        if (Directory.Exists(destination)) Directory.Delete(destination, true);
+        Directory.Move(javaHome, destination);
+        Directory.Delete(extract, true);
+        File.Delete(archive);
+        JavaHome = destination;
+        Report("Java 17 runtime installed.");
     }
     public async Task CreateAvdAsync(CancellationToken cancellationToken = default)
     {
