@@ -187,6 +187,7 @@ jobs:
           set -euo pipefail
           WORK="$RUNNER_TEMP/win11"
           cp /usr/share/OVMF/OVMF_VARS_4M.fd "$WORK/OVMF_VARS.fd"
+          if [[ -s "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" ]]; then cp "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"; fi
           RESTORED_DISK="$RUNNER_TEMP/win11-restore/windows11.qcow2"
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 11 system disk..."
@@ -390,7 +391,7 @@ jobs:
               sleep 5
             fi
           fi
-          (cd "$RUNNER_TEMP/win11" && zip -9 -q "$RUNNER_TEMP/windows11-disk.zip" windows11.qcow2)
+          (cd "$RUNNER_TEMP/win11" && zip -9 -q "$RUNNER_TEMP/windows11-disk.zip" windows11.qcow2 OVMF_VARS.fd)
           STORE="$RUNNER_TEMP/windows11-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
