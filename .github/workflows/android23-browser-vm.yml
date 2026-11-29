@@ -1,0 +1,280 @@
+name: Launch Android 2.3 Gingerbread Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      ram_mb:
+        description: Guest RAM (GitHub runner has about 16 GB total)
+        type: choice
+        required: true
+        default: "2048"
+        options: ["2048", "6144", "8192"]
+      disk_gb:
+        description: Virtual storage capacity
+        type: choice
+        required: true
+        default: "16"
+        options: ["16", "32", "64"]
+      cpu_cores:
+        description: Virtual CPU cores
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      session_minutes:
+        description: Browser session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240", "300"]
+      android_iso_url:
+        description: Direct HTTPS URL to a bootable Android 2.3 Gingerbread x86 ISO (optional; default community image)
+        type: string
+        required: false
+        default: "https://downloads.sourceforge.net/project/android-x86-twrp/Android-x86%20with%20TWRP%202.3%20%28Gingerbread%29.iso"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android23-browser-vm
+  cancel-in-progress: false
+
+jobs:
+  emulator:
+    name: Android 2.3 Gingerbread · Browser VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Validate VM configuration and runner capacity
+        shell: bash
+        env:
+          RAM_MB: ${{ inputs.ram_mb || '2048' }}
+          DISK_GB: ${{ inputs.disk_gb || '16' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          [[ "$RAM_MB" =~ ^(2048|6144|8192)$ ]] || { echo "::error::Unsupported RAM option"; exit 1; }
+          [[ "$DISK_GB" =~ ^(16|32|64)$ ]] || { echo "::error::Unsupported storage option"; exit 1; }
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "::error::Unsupported CPU option"; exit 1; }
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]] || { echo "::error::Unsupported session duration"; exit 1; }
+          TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          (( RAM_MB <= TOTAL_RAM_MB - 4096 )) || { echo "::error::Selected RAM leaves less than 4 GB for the host"; exit 1; }
+          (( CPU_CORES <= $(nproc) )) || { echo "::error::Selected CPU count exceeds runner capacity"; exit 1; }
+          echo "Android 2.3 VM: RAM=${RAM_MB}MB disk=${DISK_GB}GB CPU=${CPU_CORES} session=${SESSION_MINUTES}m"
+          echo "Runner: $(nproc) vCPU(s), ${TOTAL_RAM_MB} MB RAM"
+
+      - name: Install QEMU and browser desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils xvfb fluxbox x11vnc novnc websockify curl jq git unzip zip
+
+      - name: Download and validate Gingerbread x86 ISO
+        shell: bash
+        env:
+          ANDROID_ISO_URL: ${{ inputs.android_iso_url || 'https://downloads.sourceforge.net/project/android-x86-twrp/Android-x86%20with%20TWRP%202.3%20%28Gingerbread%29.iso' }}
+        run: |
+          set -euo pipefail
+          [[ "$ANDROID_ISO_URL" == https://* ]] || { echo "::error::The Android ISO URL must use HTTPS"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/android23"
+          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 "$ANDROID_ISO_URL" -o "$RUNNER_TEMP/android23/android23.iso"
+          file "$RUNNER_TEMP/android23/android23.iso"
+          ISO_SIZE=$(stat -c%s "$RUNNER_TEMP/android23/android23.iso")
+          (( ISO_SIZE > 50000000 )) || { echo "::error::Downloaded file is too small to be a valid Android x86 ISO"; exit 1; }
+          file "$RUNNER_TEMP/android23/android23.iso" | grep -Eiq 'ISO 9660|bootable' || { echo "::error::The downloaded file does not look like a bootable ISO"; exit 1; }
+          echo "Android ISO downloaded: $((ISO_SIZE/1024/1024)) MiB"
+
+      - name: Restore persistent Android disk or create a new one
+        shell: bash
+        env:
+          DISK_GB: ${{ inputs.disk_gb || '16' }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/android23"
+          STORE="$RUNNER_TEMP/android23-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-android23; then
+            git -C "$STORE" checkout -q -B vm-snapshots-android23 FETCH_HEAD
+            if compgen -G "$STORE/android23-disk.qcow2.part-*" >/dev/null; then
+              cat "$STORE"/android23-disk.qcow2.part-* > "$WORK/android23-disk.qcow2"
+              qemu-img check "$WORK/android23-disk.qcow2"
+              echo "Restored the previous Android 2.3 virtual disk."
+            fi
+          else
+            echo "No Android 2.3 snapshot exists yet; creating a new VM disk."
+          fi
+          if [[ ! -s "$WORK/android23-disk.qcow2" ]]; then
+            qemu-img create -f qcow2 "$WORK/android23-disk.qcow2" "${DISK_GB}G"
+          else
+            CURRENT_GB=$(qemu-img info --output=json "$WORK/android23-disk.qcow2" | jq -r '."virtual-size" / 1024 / 1024 / 1024 | floor')
+            if (( CURRENT_GB != DISK_GB )); then
+              echo "Resizing existing virtual disk capacity to ${DISK_GB} GB (data is preserved)."
+              qemu-img resize "$WORK/android23-disk.qcow2" "${DISK_GB}G"
+            fi
+          fi
+          echo "Disk capacity: $(qemu-img info "$WORK/android23-disk.qcow2" | awk -F': ' '/virtual size/ {print $2}')"
+
+      - name: Verify KVM hardware acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -e /dev/kvm ]] || { echo "::error::GitHub runner does not expose /dev/kvm; this VM needs KVM"; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          ls -l /dev/kvm
+
+      - name: Start Gingerbread VM and VNC desktop
+        shell: bash
+        env:
+          RAM_MB: ${{ inputs.ram_mb || '2048' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/android23"
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1600x1200x24 -ac +extension GLX +render -noreset >/tmp/android23-xvfb.log 2>&1 &
+          echo $! >/tmp/android23-xvfb.pid
+          sleep 2
+          fluxbox >/tmp/android23-fluxbox.log 2>&1 &
+          echo $! >/tmp/android23-fluxbox.pid
+          x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/android23-x11vnc.log 2>&1 &
+          echo $! >/tmp/android23-x11vnc.pid
+          qemu-system-x86_64 \
+            -name Android23Gingerbread \
+            -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" \
+            -drive "file=$WORK/android23-disk.qcow2,format=qcow2,if=ide,index=0" \
+            -cdrom "$WORK/android23.iso" -boot order=c,d,menu=on \
+            -vga std -display none -vnc 127.0.0.1:0 \
+            -device usb-ehci,id=usb -device usb-tablet,bus=usb.0 -device usb-kbd,bus=usb.0 \
+            -netdev user,id=net0 -device e1000,netdev=net0 \
+            -rtc base=localtime -no-reboot >/tmp/android23-qemu.log 2>&1 &
+          echo $! >/tmp/android23-qemu.pid
+          sleep 8
+          kill -0 "$(cat /tmp/android23-qemu.pid)" || { cat /tmp/android23-qemu.log; exit 1; }
+          echo "QEMU is running. On first launch, use the Android-x86 installer in the VM screen to install Gingerbread to the virtual IDE disk. The disk is saved after the session."
+          echo "QEMU_PID=$(cat /tmp/android23-qemu.pid)" >> "$GITHUB_ENV"
+
+      - name: Start noVNC browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit 2>/dev/null || true)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC vnc.html was not found"; exit 1; }
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          websockify --web="$NOVNC_WEB_DIR" 6080 127.0.0.1:5900 >/tmp/android23-websockify.log 2>&1 &
+          echo $! >/tmp/android23-websockify.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 http://127.0.0.1:6080/vnc.html >/dev/null; then
+              echo "noVNC gateway is ready"
+              exit 0
+            fi
+            kill -0 "$(cat /tmp/android23-websockify.pid)" 2>/dev/null || { cat /tmp/android23-websockify.log; exit 1; }
+            sleep 1
+          done
+          cat /tmp/android23-websockify.log
+          exit 1
+
+      - name: Publish browser VM through Cloudflare Quick Tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          URL=""
+          for attempt in 1 2 3 4; do
+            LOG="/tmp/android23-cloudflared-$attempt.log"
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            PID=$!
+            for check in $(seq 1 30); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              [[ -n "$URL" ]] && break
+              kill -0 "$PID" 2>/dev/null || break
+              sleep 2
+            done
+            if [[ -n "$URL" ]]; then
+              echo "$PID" >/tmp/android23-cloudflared.pid
+              cp "$LOG" /tmp/android23-cloudflared.log
+              break
+            fi
+            wait "$PID" 2>/dev/null || true
+            (( attempt == 4 )) || sleep $((attempt*20))
+          done
+          [[ -n "$URL" ]] || { echo "::error::Cloudflare Quick Tunnel could not be created"; cat /tmp/android23-cloudflared-*.log; exit 1; }
+          PUBLIC_URL="${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "ANDROID23_BROWSER_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          echo "PUBLIC_ANDROID23_URL: $PUBLIC_URL"
+          echo "::notice title=Android 2.3 browser VM::$PUBLIC_URL"
+          READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --location --silent --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            sleep 3
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::Public Cloudflare URL did not become reachable"; cat /tmp/android23-cloudflared.log; exit 1; }
+
+      - name: Keep Android 2.3 session alive
+        shell: bash
+        env:
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          echo "Android 2.3 Gingerbread is available at: $ANDROID23_BROWSER_URL"
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/android23-qemu.pid /tmp/android23-x11vnc.pid /tmp/android23-websockify.pid /tmp/android23-cloudflared.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required VM service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              curl --fail --silent --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null || { echo "::error::noVNC stopped responding"; exit 1; }
+              echo "Android 2.3 session healthy: $minute/$SESSION_MINUTES minutes"
+            fi
+          done
+          echo "Requested Android 2.3 session duration completed."
+
+      - name: Save Android 2.3 virtual disk snapshot
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/android23"
+          [[ -s "$WORK/android23-disk.qcow2" ]] || { echo "No disk to save"; exit 0; }
+          if [[ -f /tmp/android23-qemu.pid ]] && kill -0 "$(cat /tmp/android23-qemu.pid)" 2>/dev/null; then
+            kill "$(cat /tmp/android23-qemu.pid)" || true
+            sleep 3
+          fi
+          qemu-img check "$WORK/android23-disk.qcow2" || true
+          mkdir -p "$RUNNER_TEMP/android23-snapshot-save"
+          SAVE="$RUNNER_TEMP/android23-snapshot-save"
+          cd "$SAVE"
+          zip -q -1 android23-disk.zip "$WORK/android23-disk.qcow2"
+          split -b 90m -d -a 3 android23-disk.zip android23-disk.qcow2.part-
+          rm android23-disk.zip
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan snapshot
+          git add android23-disk.qcow2.part-*
+          git commit -m "Save Android 2.3 VM disk snapshot"
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          git push --force origin HEAD:vm-snapshots-android23
+
+      - name: Upload Android 2.3 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android23-vm-diagnostics
+          path: |
+            /tmp/android23-qemu.log
+            /tmp/android23-xvfb.log
+            /tmp/android23-fluxbox.log
+            /tmp/android23-x11vnc.log
+            /tmp/android23-websockify.log
+            /tmp/android23-cloudflared.log
+          if-no-files-found: ignore
+          retention-days: 3
