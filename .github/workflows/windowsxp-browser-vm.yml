@@ -58,7 +58,7 @@ jobs:
           [[ "$RAM_MB" =~ ^(512|1024|2048|3072)$ ]]
           [[ "$DISK_GB" =~ ^(10|20|40)$ ]]
           [[ "$CPU_CORES" =~ ^(1|2)$ ]]
-          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ }}
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]]
           TOTAL=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
           (( RAM_MB <= TOTAL-4096 )) || { echo "::error::Not enough host RAM"; exit 1; }
           (( CPU_CORES <= $(nproc) )) || { echo "::error::Too many virtual CPUs"; exit 1; }
@@ -106,7 +106,7 @@ jobs:
           set -euo pipefail
           WORK="$RUNNER_TEMP/windowsxp"
           if [[ -f "$RUNNER_TEMP/windowsxp-restored" ]]; then BOOT=(-boot order=c); else BOOT=(-cdrom "$WORK/windowsxp.iso" -boot order=dc,menu=on); fi
-          qemu-system-x86_64 -name WindowsXP -machine pc,accel=kvm -cpu pentium3 -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windowsxp.qcow2,format=qcow2,if=ide" "${BOOT[@]}" -vga cirrus -display none -vnc 127.0.0.1:0 -device usb-tablet -netdev user,id=net0 -device rtl8139,netdev=net0 -rtc base=localtime >/tmp/windowsxp-qemu.log 2>&1 &
+          qemu-system-x86_64 -name WindowsXP -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windowsxp.qcow2,format=qcow2,if=ide" "${BOOT[@]}" -vga cirrus -display none -vnc 127.0.0.1:0 -device usb-tablet -netdev user,id=net0 -device rtl8139,netdev=net0 -rtc base=localtime >/tmp/windowsxp-qemu.log 2>&1 &
           echo $! >/tmp/windowsxp-qemu.pid
           for i in $(seq 1 60); do kill -0 "$(cat /tmp/windowsxp-qemu.pid)" 2>/dev/null || { cat /tmp/windowsxp-qemu.log; exit 1; }; if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then exit 0; fi; sleep 2; done
           echo "::error::QEMU VNC did not start"; cat /tmp/windowsxp-qemu.log; exit 1
