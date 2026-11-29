@@ -171,6 +171,7 @@ jobs:
               cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
               unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
               test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
+              touch "$RUNNER_TEMP/windows10-snapshot-restored"
               echo "Restored previous Windows 10 virtual disk from Git."
             else
               echo "Snapshot branch has no Windows disk archive."
@@ -234,7 +235,13 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
-          QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
+            echo "Booting the restored Windows installation directly from its virtual disk."
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          else
+            echo "Booting Windows Setup from the installation ISO."
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          fi
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
           echo $! >/tmp/win-qemu.pid
@@ -259,7 +266,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Windows Setup is running unattended. Waiting for the installed Windows desktop (up to 45 minutes)..."
+          echo "Waiting for the Windows desktop (up to 45 minutes; restored installations boot from disk)..."
           READY=0
           for attempt in $(seq 1 90); do
             kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
@@ -381,7 +388,7 @@ jobs:
               sleep 5
             fi
           fi
-          (cd "$RUNNER_TEMP/win10" && zip -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
+          (cd "$RUNNER_TEMP/win10" && zip -9 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
