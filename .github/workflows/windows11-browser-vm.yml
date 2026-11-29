@@ -322,7 +322,7 @@ jobs:
             echo "Sending early Enter keypresses to catch the Windows ISO boot prompt..."
             for key_attempt in $(seq 1 14); do
               if [[ -S /tmp/win-monitor.sock ]]; then
-                printf 'sendkey ret 100\\n' | socat -T 3 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+                printf 'sendkey ret 100\n' | socat -T 3 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
               fi
               sleep 1
             done
