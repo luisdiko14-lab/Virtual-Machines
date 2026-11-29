@@ -1,6 +1,10 @@
 name: Launch Android 12 Browser Emulator
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android12-browser-emulator.yml'
   workflow_dispatch:
     inputs:
       ram_mb:
