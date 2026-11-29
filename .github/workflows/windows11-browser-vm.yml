@@ -1,0 +1,419 @@
+name: Launch Windows 11 Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_iso_url:
+        description: Microsoft Windows 11 English x64 ISO (temporary signed URL; may expire)
+        type: string
+        required: true
+        default: 'https://software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_en-us_26300_9457.iso?t=4deaa6b4-ecd5-4f35-a426-69552e6e67e3&P1=1796055129&P2=602&P3=2&P4=QWQH%2f5j8bti5snj4PqbU9Pfbn8ki3ZQ0cG6%2fFtLwTtTPAMulhyqqLCpd6EHB32K%2fprf8YLU%2b1iFcyFrWYIE6WHlYGuyMxENfNO6u2RGWLw6w7Nopxo0fyp9WBSFaX6Rkvsa3VjLIRva49Alw5in3RpQVgbxRyNqGvIK%2f5bNmKkdtg7Cd%2bmVeG8B9vjs%2br3zqg%2f6qPPPKnh%2bXxaaEUi9rfU2N27SdlSwneepUUDqsWu0NrZAHZpl%2fYFH3CyktzcqK0u%2beijKhZ7yCewxW7hzHHahGOPwtcrhgH7IEAr8tSsLY3ar6mJViWFZh2SmW20zdmVnv6odDi46gNq7NWhq9Tw%3d%3d'
+      edition:
+        description: Windows edition
+        type: choice
+        required: true
+        default: "Pro"
+        options: ["Pro"]
+      ram_mb:
+        description: VM memory (MB)
+        type: choice
+        required: true
+        default: "6144"
+        options: ["4096", "6144", "8192"]
+      cpu_cores:
+        description: VM CPU cores
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      resolution:
+        description: Requested desktop resolution
+        type: choice
+        required: true
+        default: "1280x720"
+        options: ["1280x720", "1920x1080"]
+      disk_gb:
+        description: Virtual disk size (GB)
+        type: choice
+        required: true
+        default: "40"
+        options: ["40", "64", "100"]
+      session_minutes:
+        description: Session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240"]
+      touch_controls:
+        description: Enable touch-friendly pointer controls
+        type: boolean
+        required: true
+        default: true
+      fullscreen:
+        description: Prefer fullscreen remote desktop
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows11-browser-vm
+  cancel-in-progress: false
+
+jobs:
+  windows11:
+    name: Windows 11 Pro · Cloud desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      RAM_MB: ${{ inputs.ram_mb }}
+      CPU_CORES: ${{ inputs.cpu_cores }}
+      RESOLUTION: ${{ inputs.resolution }}
+      DISK_GB: ${{ inputs.disk_gb }}
+      SESSION_MINUTES: ${{ inputs.session_minutes }}
+      ISO_URL: ${{ inputs.windows_iso_url }}
+      TOUCH_CONTROLS: ${{ inputs.touch_controls }}
+      FULLSCREEN: ${{ inputs.fullscreen }}
+    steps:
+      - name: Validate configuration and runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RAM_MB" =~ ^(4096|6144|8192)$ ]] || { echo "Invalid RAM setting"; exit 1; }
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
+          [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
+          [[ "$DISK_GB" =~ ^(40|64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
+          [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
+          ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
+          [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
+          [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
+          TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          [[ "$RAM_MB" -le $((TOTAL_RAM_MB-4096)) ]] || { echo "::error::Selected RAM leaves insufficient memory for Linux."; exit 1; }
+          echo "Windows 11 Pro: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
+          df -h /
+
+      - name: Install QEMU and browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg ovmf
+          [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          qemu-system-x86_64 --version
+          ls -lh /dev/kvm
+
+      - name: Free runner disk space for Windows image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
+          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
+
+      - name: Download and inspect official Windows 11 ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win11"
+          mkdir -p "$WORK"
+          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$WORK/windows11.iso"
+          SIZE=$(stat -c%s "$WORK/windows11.iso")
+          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 11 ISO. Check the direct Microsoft download link."; file "$WORK/windows11.iso"; exit 1; }
+          sudo mkdir -p /mnt/win11iso
+          sudo mount -o loop,ro "$WORK/windows11.iso" /mnt/win11iso
+          IMAGE_FILE=""
+          for candidate in /mnt/win11iso/sources/install.wim /mnt/win11iso/sources/install.esd; do
+            if [[ -f "$candidate" ]]; then IMAGE_FILE="$candidate"; break; fi
+          done
+          [[ -n "$IMAGE_FILE" ]] || { echo "::error::The ISO does not contain sources/install.wim or install.esd."; exit 1; }
+          WIMINFO_FILE="$WORK/wiminfo.txt"
+          wiminfo "$IMAGE_FILE" > "$WIMINFO_FILE"
+          IMAGE_INDEX="$(awk '
+            /^Index:/ { image_index=$2 }
+            /^Name:/ {
+              image_name=$0
+              sub(/^Name:[[:space:]]*/, "", image_name)
+              if (image_name == "Windows 11 Pro") {
+                print image_index
+                exit
+              }
+            }
+          ' "$WIMINFO_FILE")"
+          if [[ ! "$IMAGE_INDEX" =~ ^[0-9]+$ ]]; then
+            echo "::error::Windows 11 Pro image was not found in this ISO. Available editions:"
+            awk '/^Index:/ { idx=$2 } /^Name:/ { name=$0; sub(/^Name:[[:space:]]*/, "", name); print "  " idx ": " name }' "$WIMINFO_FILE"
+            exit 1
+          fi
+          echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
+          echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
+          echo "Windows 11 Pro image index: $IMAGE_INDEX"
+
+      - name: Restore Windows 11 ZIP snapshot from Git
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          STORE="$RUNNER_TEMP/windows11-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windows11; then
+            git -C "$STORE" checkout -q -B vm-snapshots-windows11 FETCH_HEAD
+            if compgen -G "$STORE/windows11-disk.zip.part-*" >/dev/null; then
+              mkdir -p "$RUNNER_TEMP/win11-restore"
+              cat "$STORE"/windows11-disk.zip.part-* > "$RUNNER_TEMP/windows11-disk.zip"
+              unzip -q "$RUNNER_TEMP/windows11-disk.zip" -d "$RUNNER_TEMP/win11-restore"
+              test -s "$RUNNER_TEMP/win11-restore/windows11.qcow2"
+              touch "$RUNNER_TEMP/windows11-snapshot-restored"
+              echo "Restored previous Windows 11 virtual disk from Git."
+            else
+              echo "Snapshot branch has no Windows disk archive."
+            fi
+          else
+            echo "No previous Windows snapshot yet; first run will create one."
+          fi
+
+      - name: Create VM disk and unattended Windows setup media
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win11"
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd "$WORK/OVMF_VARS.fd"
+          RESTORED_DISK="$RUNNER_TEMP/win11-restore/windows11.qcow2"
+          if [[ -s "$RESTORED_DISK" ]]; then
+            echo "Restoring the previous Windows 11 system disk..."
+            cp "$RESTORED_DISK" "$WORK/windows11.qcow2"
+            CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows11.qcow2" | jq -r '."virtual-size"')"
+            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+            if (( REQUESTED_BYTES > CURRENT_BYTES )); then
+              qemu-img resize "$WORK/windows11.qcow2" "${DISK_GB}G"
+            fi
+            echo "Previous Windows installation and user files restored."
+          else
+            qemu-img create -f qcow2 "$WORK/windows11.qcow2" "${DISK_GB}G"
+            echo "No saved Windows disk found; creating a fresh installation."
+          fi
+          cat > "$WORK/autounattend.xml" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <unattend xmlns="urn:schemas-microsoft-com:unattend">
+            <settings pass="windowsPE">
+              <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
+              </component>
+              <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <RunSynchronous><RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>1</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand><RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>2</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand><RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>3</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand><RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>4</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand></RunSynchronous><ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
+                <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>100</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition><CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition><ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
+                <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization><ProductKey><Key></Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
+              </component>
+            </settings>
+            <settings pass="specialize">
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN10-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
+            </settings>
+            <settings pass="oobeSystem">
+              <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><NetworkLocation>Work</NetworkLocation><ProtectYourPC>3</ProtectYourPC></OOBE>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Name>CloudUser</Name><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+                <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
+              </component>
+            </settings>
+          </unattend>
+          EOF
+          mkdir -p "$WORK/answer"
+          cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
+          genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
+          echo "Created ${DISK_GB}GB sparse VM disk and Windows unattended setup answer media."
+
+      - name: Start Windows 11 VM and noVNC gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win11"
+          if [[ -f "$RUNNER_TEMP/windows11-snapshot-restored" ]]; then
+            echo "Booting the restored Windows installation directly from its virtual disk."
+            QEMU_ARGS=(-name Windows11Cloud -machine q35,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -drive "file=$WORK/windows11.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          else
+            echo "Booting Windows Setup from the installation ISO."
+            QEMU_ARGS=(-name Windows11Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows11.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows11.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          fi
+          if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
+          qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
+          echo $! >/tmp/win-qemu.pid
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { cat /tmp/win-qemu.log; exit 1; }
+            if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then READY=1; break; fi
+            sleep 2
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::QEMU VNC did not start."; cat /tmp/win-qemu.log; exit 1; }
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
+          websockify --web="$(dirname "$NOVNC_HTML")" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
+          echo $! >/tmp/win-websockify.pid
+          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null
+          sudo umount /mnt/win11iso || true
+          rm -f "$WORK/windows11.iso"
+          echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
+
+      - name: Wait for unattended Windows 11 installation and desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Waiting for the Windows desktop (up to 45 minutes; restored installations boot from disk)..."
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
+            rm -f /tmp/win-screen.ppm /tmp/win-screen.txt
+            if [[ -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            fi
+            if [[ -s /tmp/win-screen.ppm ]]; then
+              tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
+              SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
+              echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              if grep -Eiq 'Recycle Bin|Type here to search|Search the web and Windows|Cloud User' /tmp/win-screen.txt; then
+                READY=1
+                break
+              fi
+            else
+              echo "Waiting for Windows display output ($attempt/90)..."
+            fi
+            sleep 30
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::Windows 11 did not reach its desktop within 45 minutes. The browser link will not be published."; echo "Last QEMU log:"; tail -100 /tmp/win-qemu.log || true; exit 1; }
+          echo "::notice title=Windows 11 installation complete::The unattended installation reached the Windows desktop."
+          echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
+          echo "Windows 11 installation confirmed by desktop OCR."
+
+      - name: Publish temporary browser desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          URL=""
+          for tunnel_attempt in 1 2 3 4; do
+            LOG="/tmp/win-cloudflared-attempt-${tunnel_attempt}.log"
+            echo "Requesting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/4)..."
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            TUNNEL_PID=$!
+            echo "$TUNNEL_PID" >/tmp/win-cloudflared.pid
+            for attempt in $(seq 1 45); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              [[ -n "$URL" ]] && break
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ -n "$URL" ]]; then
+              echo "Cloudflare issued tunnel URL: $URL"
+              break
+            fi
+            cat "$LOG"
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            wait "$TUNNEL_PID" 2>/dev/null || true
+            if grep -qE 'status 429|Too Many Requests|Tunnelstore request failed' "$LOG"; then
+              if (( tunnel_attempt < 4 )); then
+                COOLDOWN=$((tunnel_attempt * 20))
+                echo "Cloudflare rate-limited Quick Tunnel creation; retrying in ${COOLDOWN}s."
+                sleep "$COOLDOWN"
+              fi
+            else
+              echo "::error::Cloudflare Quick Tunnel exited without issuing a URL."
+              exit 1
+            fi
+          done
+          [[ -n "$URL" ]] || { echo "::error::Cloudflare Quick Tunnel remained rate-limited after 4 attempts. Wait before rerunning, or configure an account-backed named tunnel."; exit 1; }
+          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          echo "Waiting for public tunnel DNS/HTTP..."
+          READY=0
+          for attempt in $(seq 1 60); do
+            if curl -fsSL --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            echo "Tunnel route not ready (attempt $attempt/60)"
+            sleep 3
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::Cloudflare public route did not become reachable."; cat /tmp/win-cloudflared-attempt-*.log; exit 1; }
+          echo "::notice title=Windows 11 browser VM::Open $PUBLIC_URL"
+          echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
+          echo "Windows installation is unattended and may take several minutes on first boot."
+          echo "Anyone with this public URL can control the VM. Treat it as a password."
+
+      - name: Keep Windows session alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Windows 11 session available for up to $SESSION_MINUTES minutes."
+          echo "Browser: $PUBLIC_WINDOWS_URL"
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null
+              echo "Session healthy: $minute / $SESSION_MINUTES minutes"
+            fi
+          done
+          echo "Requested Windows session duration completed."
+
+      - name: Save and push Windows 11 ZIP snapshot
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DISK="$RUNNER_TEMP/win11/windows11.qcow2"
+          if [[ ! -s "$DISK" ]]; then
+            echo "No Windows virtual disk exists; snapshot push skipped."
+            exit 0
+          fi
+          if [[ -S /tmp/win-monitor.sock ]] && kill -0 "$(cat /tmp/win-qemu.pid 2>/dev/null || echo 0)" 2>/dev/null; then
+            printf 'quit\n' | socat -T 15 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            for attempt in $(seq 1 60); do
+              PID="$(cat /tmp/win-qemu.pid 2>/dev/null || true)"
+              [[ -z "$PID" ]] || ! kill -0 "$PID" 2>/dev/null && break
+              sleep 1
+            done
+            PID="$(cat /tmp/win-qemu.pid 2>/dev/null || true)"
+            if [[ -n "$PID" ]] && kill -0 "$PID" 2>/dev/null; then
+              kill -TERM "$PID" || true
+              sleep 5
+            fi
+          fi
+          (cd "$RUNNER_TEMP/win11" && zip -9 -q "$RUNNER_TEMP/windows11-disk.zip" windows11.qcow2)
+          STORE="$RUNNER_TEMP/windows11-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -C "$STORE" checkout -q --orphan vm-snapshots-windows11
+          find "$STORE" -maxdepth 1 -type f -name 'windows11-disk.zip.part-*' -delete
+          split -b 90m -d -a 3 "$RUNNER_TEMP/windows11-disk.zip" "$STORE/windows11-disk.zip.part-"
+          git -C "$STORE" config user.name "github-actions[bot]"
+          git -C "$STORE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$STORE" add -A
+          git -C "$STORE" commit -m "Save Windows 11 VM snapshot"
+          git -C "$STORE" push origin HEAD:vm-snapshots-windows11 --force
+          echo "Windows 11 ZIP snapshot pushed to vm-snapshots-windows11."
+
+      - name: Upload Windows VM diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows11-vm-diagnostics
+          path: |
+            /tmp/win-qemu.log
+            /tmp/win-websockify.log
+            /tmp/win-cloudflared.log
+            ${{ runner.temp }}/win11/autounattend.xml
+          if-no-files-found: ignore
+          retention-days: 2
