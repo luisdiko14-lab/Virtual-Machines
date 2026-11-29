@@ -10,7 +10,7 @@ public sealed record EmulatorConfiguration(
     public string AndroidName => AndroidVersion switch
     {
         29 => "Android 10", 30 => "Android 11", 31 => "Android 12",
-        33 => "Android 13", 34 => "Android 14", _ => $"Android API {AndroidVersion}"
+        33 => "Android 13", 34 => "Android 14", 35 => "Android 15", _ => $"Android API {AndroidVersion}"
     };
     public string ImagePackage => $"system-images;android-{AndroidVersion};google_apis;x86_64";
     public string AvdName => $"VM_API{AndroidVersion}_{RamMb}_{CpuCores}_{Width}x{Height}";
