@@ -84,7 +84,7 @@ jobs:
       - name: Install browser desktop and VNC bridge
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb fluxbox x11vnc novnc websockify curl jq libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb fluxbox x11vnc novnc websockify curl jq gpg libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
 
       - name: Set up Java 17
         uses: actions/setup-java@v6
@@ -201,8 +201,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
         run: |
           set -euo pipefail
+          if [[ -z "$VM_SNAPSHOT_KEY" ]]; then
+            echo "VM_SNAPSHOT_KEY is not configured; encrypted snapshot restore is disabled."
+            echo "run_id=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           ARTIFACT_ID="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "android16-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0].id // ""')"
           RUN_ID=""
           if [[ -n "$ARTIFACT_ID" ]]; then
@@ -228,9 +234,14 @@ jobs:
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
+          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
         run: |
           set -euo pipefail
+          ENCRYPTED="$RUNNER_TEMP/android16-restore/android16-avd.tar.gz.gpg"
           SNAPSHOT="$RUNNER_TEMP/android16-restore/android16-avd.tar.gz"
+          if [[ -s "$ENCRYPTED" && -n "$VM_SNAPSHOT_KEY" ]]; then
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --decrypt --output "$SNAPSHOT" "$ENCRYPTED"
+          fi
           SNAPSHOT_FLAVOR=""
           if [[ -s "$SNAPSHOT" ]]; then
             SNAPSHOT_FLAVOR="$(tar -xOf "$SNAPSHOT" android16-image-flavor.txt 2>/dev/null || true)"
@@ -456,6 +467,8 @@ jobs:
       - name: Save Android 16 VM snapshot
         if: always()
         shell: bash
+        env:
+          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
         run: |
           set -euo pipefail
           AVD_NAME=VM_Android16_API36
@@ -465,9 +478,15 @@ jobs:
               kill -0 "$(cat /tmp/emulator.pid 2>/dev/null || echo 0)" 2>/dev/null || break
               sleep 2
             done
-            printf '%s\n' "$ANDROID_IMAGE_FLAVOR" > "$RUNNER_TEMP/android16-image-flavor.txt"
-            tar -czf "$RUNNER_TEMP/android16-avd.tar.gz" -C "$ANDROID_AVD_HOME" "${AVD_NAME}.avd" "${AVD_NAME}.ini" -C "$RUNNER_TEMP" android16-image-flavor.txt
-            echo "Saved Android 16 virtual device data ($ANDROID_IMAGE_FLAVOR)."
+            if [[ -n "$VM_SNAPSHOT_KEY" ]]; then
+              printf '%s\n' "$ANDROID_IMAGE_FLAVOR" > "$RUNNER_TEMP/android16-image-flavor.txt"
+              tar -czf "$RUNNER_TEMP/android16-avd.tar.gz" -C "$ANDROID_AVD_HOME" "${AVD_NAME}.avd" "${AVD_NAME}.ini" -C "$RUNNER_TEMP" android16-image-flavor.txt
+              gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --symmetric --cipher-algo AES256 --compress-algo none --output "$RUNNER_TEMP/android16-avd.tar.gz.gpg" "$RUNNER_TEMP/android16-avd.tar.gz"
+              rm -f "$RUNNER_TEMP/android16-avd.tar.gz"
+              echo "Saved encrypted Android 16 snapshot ($ANDROID_IMAGE_FLAVOR)."
+            else
+              echo "::warning::VM_SNAPSHOT_KEY is not configured; Android snapshot was not uploaded."
+            fi
 
           else
             echo "No Android AVD directory exists; skipping snapshot."
@@ -479,7 +498,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android16-vm-snapshot
-          path: ${{ runner.temp }}/android16-avd.tar.gz
+          path: ${{ runner.temp }}/android16-avd.tar.gz.gpg
           if-no-files-found: ignore
           retention-days: 90
 
