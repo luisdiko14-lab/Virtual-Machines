@@ -1,10 +1,10 @@
-name: Launch Android 12 Browser Emulator
+name: Launch Android 14 Browser Emulator
 
 on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/android12-browser-emulator.yml'
+      - '.github/workflows/android14-browser-emulator.yml'
   workflow_dispatch:
     inputs:
       ram_mb:
@@ -43,12 +43,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: android12-browser-emulator
+  group: android14-browser-emulator
   cancel-in-progress: false
 
 jobs:
   emulator:
-    name: Android 12 · Browser session
+    name: Android 14 · Browser session
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -102,20 +102,27 @@ jobs:
           echo "Using SDK manager: $SDKMANAGER"
           "$SDKMANAGER" --version
 
-      - name: Install Android 12 SDK and emulator image
+      - name: Install Android 14 SDK and emulator image
         shell: bash
         run: |
           set -euo pipefail
+          set +e
           yes | sdkmanager --licenses >/dev/null
+          LICENSE_STATUS=${PIPESTATUS[1]}
+          set -e
+          if [[ "$LICENSE_STATUS" -ne 0 ]]; then
+            echo "Android SDK license acceptance failed (sdkmanager exit $LICENSE_STATUS)"
+            exit "$LICENSE_STATUS"
+          fi
           sdkmanager --install \
             "platform-tools" \
             "emulator" \
-            "platforms;android-31" \
-            "system-images;android-31;google_apis;x86_64"
+            "platforms;android-34" \
+            "system-images;android-34;google_apis;x86_64"
           adb version
           emulator -version
           
-      - name: Create and configure Android 12 virtual device
+      - name: Create and configure Android 14 virtual device
         shell: bash
         env:
           RAM_MB: ${{ inputs.ram_mb || '4096' }}
@@ -124,8 +131,8 @@ jobs:
         run: |
           set -euo pipefail
           IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
-          echo "no" | avdmanager create avd --name VM_Android12_API31 --package "system-images;android-31;google_apis;x86_64" --device pixel_2 --force
-          AVD_CONFIG="$HOME/.android/avd/VM_Android12_API31.avd/config.ini"
+          echo "no" | avdmanager create avd --name VM_Android14_API34 --package "system-images;android-34;google_apis;x86_64" --device pixel_2 --force
+          AVD_CONFIG="$HOME/.android/avd/VM_Android14_API34.avd/config.ini"
           cat >> "$AVD_CONFIG" <<EOF
           hw.ramSize=$RAM_MB
           hw.cpu.ncore=$CPU_CORES
@@ -137,7 +144,7 @@ jobs:
           hw.keyboard=yes
           disk.dataPartition.size=4G
           EOF
-          echo "Configured Android 12 API 31 AVD: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores"
+          echo "Configured Android 12 API 34 AVD: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores"
 
       - name: Start virtual display and Android emulator
         shell: bash
@@ -154,7 +161,7 @@ jobs:
           sleep 2
           fluxbox >/tmp/fluxbox.log 2>&1 &
           x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
-          emulator -avd VM_Android12_API31 -accel auto -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-audio -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          emulator -avd VM_Android14_API34 -accel auto -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-audio -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
           echo $! >/tmp/emulator.pid
           adb wait-for-device
           for attempt in $(seq 1 180); do
@@ -165,7 +172,7 @@ jobs:
           done
           [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]] || { echo "Android did not finish booting in 6 minutes"; tail -200 /tmp/emulator.log; exit 1; }
           adb shell settings put system accelerometer_rotation 0 || true
-          echo "Android 12 is booted and ready."
+          echo "Android 14 is booted and ready."
 
       - name: Start noVNC browser gateway
         run: |
@@ -187,7 +194,7 @@ jobs:
             URL=$(grep -Eo 'https://[-a-z0-9]+\\.trycloudflare\\.com' /tmp/cloudflared.log | head -1 || true)
             if [[ -n "$URL" ]]; then
               echo "ANDROID_BROWSER_URL=${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify" >> "$GITHUB_ENV"
-              echo "::notice title=Android 12 public browser emulator::Open ${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
+              echo "::notice title=Android 14 public browser emulator::Open ${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
               echo "PUBLIC_BROWSER_URL: ${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
               echo "No email verification is configured. Anyone with this URL can access the emulator."
               exit 0
@@ -203,7 +210,7 @@ jobs:
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
         run: |
           set -euo pipefail
-          echo "Android 12 browser session is live for up to $SESSION_MINUTES minutes."
+          echo "Android 14 browser session is live for up to $SESSION_MINUTES minutes."
           echo "Browser: $ANDROID_BROWSER_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
             kill -0 "$(cat /tmp/emulator.pid)" || { echo "Emulator process exited"; tail -100 /tmp/emulator.log; exit 1; }
@@ -217,7 +224,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android12-session-diagnostics
+          name: android14-session-diagnostics
           path: |
             /tmp/emulator.log
             /tmp/xvfb.log
