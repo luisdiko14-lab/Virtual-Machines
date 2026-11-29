@@ -179,12 +179,15 @@ jobs:
             exit 1
           fi
           cat >> "$AVD_CONFIG" <<EOF
-          # Keep selected hardware settings even when restoring an older AVD.
-          for setting in "hw.ramSize=$RAM_MB" "hw.cpu.ncore=$CPU_CORES" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=$GRAPHICS" "hw.keyboard=yes"; do
-            key="${setting%%=*}"
-            grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
-          done
-          grep -q '^disk.dataPartition.size=' "$AVD_CONFIG" || echo 'disk.dataPartition.size=4G' >> "$AVD_CONFIG"
+          hw.ramSize=$RAM_MB
+          hw.cpu.ncore=$CPU_CORES
+          hw.lcd.width=$WIDTH
+          hw.lcd.height=$HEIGHT
+          hw.lcd.density=$DENSITY
+          hw.gpu.enabled=yes
+          hw.gpu.mode=$GRAPHICS
+          hw.keyboard=yes
+          disk.dataPartition.size=4G
           EOF
           if [[ "$GOOGLE_VARIANT" == "play_store" ]]; then
             grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=true/' "$AVD_CONFIG" || echo 'PlayStore.enabled=true' >> "$AVD_CONFIG"
@@ -220,6 +223,11 @@ jobs:
 
       - name: Restore Android 16 user data
         shell: bash
+        env:
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
+          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
         run: |
           set -euo pipefail
           SNAPSHOT="$RUNNER_TEMP/android16-restore/android16-avd.tar.gz"
@@ -227,7 +235,13 @@ jobs:
             echo "Restoring saved Android 16 AVD data..."
             tar -xzf "$SNAPSHOT" -C "$ANDROID_AVD_HOME"
             touch "$RUNNER_TEMP/android16-snapshot-restored"
-            echo "Previous Android 16 user data restored."
+            IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
+            AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android16_API36.avd/config.ini"
+            for setting in "hw.ramSize=$RAM_MB" "hw.cpu.ncore=$CPU_CORES" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=$GRAPHICS" "hw.keyboard=yes"; do
+              key="${setting%%=*}"
+              grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
+            done
+            echo "Previous Android 16 user data restored with selected hardware settings."
           else
             echo "No previous Android snapshot found; starting a fresh device."
           fi
