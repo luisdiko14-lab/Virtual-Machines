@@ -100,7 +100,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr
           [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
           sudo chmod 0666 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -197,7 +197,7 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
-          QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -vga std -display none -vnc 127.0.0.1:0 -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
           echo $! >/tmp/win-qemu.pid
@@ -217,6 +217,36 @@ jobs:
           sudo umount /mnt/win10iso || true
           rm -f "$WORK/windows10.iso"
           echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
+
+      - name: Wait for unattended Windows 10 installation and desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Windows Setup is running unattended. Waiting for the installed Windows desktop (up to 45 minutes)..."
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
+            rm -f /tmp/win-screen.ppm /tmp/win-screen.txt
+            if [[ -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            fi
+            if [[ -s /tmp/win-screen.ppm ]]; then
+              tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
+              SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
+              echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              if grep -Eiq 'Recycle Bin|Type here to search|Search the web and Windows|Cloud User' /tmp/win-screen.txt; then
+                READY=1
+                break
+              fi
+            else
+              echo "Waiting for Windows display output ($attempt/90)..."
+            fi
+            sleep 30
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::Windows 10 did not reach its desktop within 45 minutes. The browser link will not be published."; echo "Last QEMU log:"; tail -100 /tmp/win-qemu.log || true; exit 1; }
+          echo "::notice title=Windows 10 installation complete::The unattended installation reached the Windows desktop."
+          echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
+          echo "Windows 10 installation confirmed by desktop OCR."
 
       - name: Publish temporary browser desktop
         shell: bash
