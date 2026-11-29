@@ -106,6 +106,16 @@ jobs:
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
 
+      - name: Free runner disk space for Windows image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
+          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
+
       - name: Download and inspect official Windows 10 ISO
         shell: bash
         run: |
@@ -170,7 +180,9 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
-          qemu-system-x86_64 -name Windows10Cloud -machine q35,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive file="$WORK/windows10.qcow2",format=qcow2,if=ide -drive file="$WORK/windows10.iso",media=cdrom,readonly=on -drive file="$WORK/answer.iso",media=cdrom,readonly=on -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -device qemu-xhci -device usb-tablet -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc >/tmp/win-qemu.log 2>&1 &
+          QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
+          qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
           echo $! >/tmp/win-qemu.pid
           READY=0
           for attempt in $(seq 1 90); do
@@ -185,7 +197,9 @@ jobs:
           echo $! >/tmp/win-websockify.pid
           for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
           curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null
-          echo "QEMU Windows VM and noVNC gateway are ready."
+          sudo umount /mnt/win10iso || true
+          rm -f "$WORK/windows10.iso"
+          echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
 
       - name: Publish temporary browser desktop
         shell: bash
