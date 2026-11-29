@@ -88,7 +88,7 @@ Keep the Cloudflare session URL private because anyone with that URL can control
 
 ## GitHub runner limits
 
-Both cloud workflows use temporary GitHub-hosted Ubuntu runners and require KVM hardware acceleration. The workflows validate selected resources against the runner's detected CPU and memory. Windows additionally needs substantial temporary disk space for the official ISO and guest OS; it removes unused preinstalled SDKs to make room. If the runner does not have enough free disk space or KVM access, the workflow stops with a diagnostic error.
+Both cloud workflows use temporary GitHub-hosted Ubuntu runners and require KVM hardware acceleration. All browser VM workflows offer a 13 GB guest-memory option; it is accepted only when the runner has enough detected RAM to leave at least 2 GB for Linux. Other memory choices reserve 4 GB for the host. The workflows validate selected resources against the runner's detected CPU and memory. Windows additionally needs substantial temporary disk space for the official ISO and guest OS; it removes unused preinstalled SDKs to make room. If the runner does not have enough free disk space or KVM access, the workflow stops with a diagnostic error.
 
 GitHub-hosted sessions are temporary and end when the workflow completes, is cancelled, or reaches its timeout. They are not 24/7 servers. See [GitHub-hosted runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).
 
