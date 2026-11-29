@@ -1,0 +1,250 @@
+name: Launch Windows 10 Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_iso_url:
+        description: Direct HTTPS Windows 10 x64 ISO URL from Microsoft
+        type: string
+        required: true
+      edition:
+        description: Windows edition
+        type: choice
+        required: true
+        default: "Pro"
+        options: ["Pro"]
+      ram_mb:
+        description: VM memory (MB)
+        type: choice
+        required: true
+        default: "6144"
+        options: ["4096", "6144", "8192"]
+      cpu_cores:
+        description: VM CPU cores
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      resolution:
+        description: Requested desktop resolution
+        type: choice
+        required: true
+        default: "1280x720"
+        options: ["1280x720", "1920x1080"]
+      disk_gb:
+        description: Virtual disk size (GB)
+        type: choice
+        required: true
+        default: "40"
+        options: ["40", "64", "100"]
+      session_minutes:
+        description: Session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240"]
+      touch_controls:
+        description: Enable touch-friendly pointer controls
+        type: boolean
+        required: true
+        default: true
+      fullscreen:
+        description: Prefer fullscreen remote desktop
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows10-browser-vm
+  cancel-in-progress: false
+
+jobs:
+  windows10:
+    name: Windows 10 Pro · Cloud desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      RAM_MB: ${{ inputs.ram_mb }}
+      CPU_CORES: ${{ inputs.cpu_cores }}
+      RESOLUTION: ${{ inputs.resolution }}
+      DISK_GB: ${{ inputs.disk_gb }}
+      SESSION_MINUTES: ${{ inputs.session_minutes }}
+      ISO_URL: ${{ inputs.windows_iso_url }}
+      TOUCH_CONTROLS: ${{ inputs.touch_controls }}
+      FULLSCREEN: ${{ inputs.fullscreen }}
+    steps:
+      - name: Validate configuration and runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RAM_MB" =~ ^(4096|6144|8192)$ ]] || { echo "Invalid RAM setting"; exit 1; }
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
+          [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
+          [[ "$DISK_GB" =~ ^(40|64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
+          [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
+          ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
+          [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
+          [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
+          TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          [[ "$RAM_MB" -le $((TOTAL_RAM_MB-4096)) ]] || { echo "::error::Selected RAM leaves insufficient memory for Linux."; exit 1; }
+          echo "Windows 10 Pro: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
+          df -h /
+
+      - name: Install QEMU and browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl
+          [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          qemu-system-x86_64 --version
+          ls -lh /dev/kvm
+
+      - name: Download and inspect official Windows 10 ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win10"
+          mkdir -p "$WORK"
+          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$WORK/windows10.iso"
+          SIZE=$(stat -c%s "$WORK/windows10.iso")
+          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 10 ISO. Check the direct Microsoft download link."; file "$WORK/windows10.iso"; exit 1; }
+          sudo mkdir -p /mnt/win10iso
+          sudo mount -o loop,ro "$WORK/windows10.iso" /mnt/win10iso
+          IMAGE_FILE=""
+          for candidate in /mnt/win10iso/sources/install.wim /mnt/win10iso/sources/install.esd; do
+            if [[ -f "$candidate" ]]; then IMAGE_FILE="$candidate"; break; fi
+          done
+          [[ -n "$IMAGE_FILE" ]] || { echo "::error::The ISO does not contain sources/install.wim or install.esd."; exit 1; }
+          IMAGE_INDEX="$(wiminfo "$IMAGE_FILE" | awk 'BEGIN{RS=""} /Name: Windows 10 Pro/ {if (match($0,/Index: [0-9]+/)) {print substr($0,RSTART+7,RLENGTH-7); exit}}')"
+          [[ "$IMAGE_INDEX" =~ ^[0-9]+$ ]] || { echo "::error::Windows 10 Pro image was not found in this ISO."; wiminfo "$IMAGE_FILE" | head -100; exit 1; }
+          echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
+          echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
+          echo "Windows 10 Pro image index: $IMAGE_INDEX"
+
+      - name: Create VM disk and unattended Windows setup media
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win10"
+          qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
+          cat > "$WORK/autounattend.xml" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <unattend xmlns="urn:schemas-microsoft-com:unattend">
+            <settings pass="windowsPE">
+              <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
+              </component>
+              <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>2</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
+                <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
+                <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization><ProductKey><Key></Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
+              </component>
+            </settings>
+            <settings pass="specialize">
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN10-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
+            </settings>
+            <settings pass="oobeSystem">
+              <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><NetworkLocation>Work</NetworkLocation><ProtectYourPC>3</ProtectYourPC></OOBE>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Name>CloudUser</Name><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+                <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
+              </component>
+            </settings>
+          </unattend>
+          EOF
+          mkdir -p "$WORK/answer"
+          cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
+          genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
+          echo "Created ${DISK_GB}GB sparse VM disk and Windows unattended setup answer media."
+
+      - name: Start Windows 10 VM and noVNC gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win10"
+          qemu-system-x86_64 -name Windows10Cloud -machine q35,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive file="$WORK/windows10.qcow2",format=qcow2,if=ide -drive file="$WORK/windows10.iso",media=cdrom,readonly=on -drive file="$WORK/answer.iso",media=cdrom,readonly=on -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -device qemu-xhci -device usb-tablet -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc >/tmp/win-qemu.log 2>&1 &
+          echo $! >/tmp/win-qemu.pid
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { cat /tmp/win-qemu.log; exit 1; }
+            if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then READY=1; break; fi
+            sleep 2
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::QEMU VNC did not start."; cat /tmp/win-qemu.log; exit 1; }
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
+          websockify --web="$(dirname "$NOVNC_HTML")" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
+          echo $! >/tmp/win-websockify.pid
+          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null
+          echo "QEMU Windows VM and noVNC gateway are ready."
+
+      - name: Publish temporary browser desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >/tmp/win-cloudflared.log 2>&1 &
+          echo $! >/tmp/win-cloudflared.pid
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/win-cloudflared.log | head -1 || true)"
+            [[ -n "$URL" ]] && break
+            kill -0 "$(cat /tmp/win-cloudflared.pid)" 2>/dev/null || { cat /tmp/win-cloudflared.log; exit 1; }
+            sleep 2
+          done
+          [[ -n "$URL" ]] || { echo "::error::Cloudflare did not issue a tunnel URL."; cat /tmp/win-cloudflared.log; exit 1; }
+          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          echo "Waiting for public tunnel DNS/HTTP..."
+          READY=0
+          for attempt in $(seq 1 60); do
+            if curl -fsSL --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            echo "Tunnel route not ready (attempt $attempt/60)"
+            sleep 3
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::Cloudflare public route did not become reachable."; cat /tmp/win-cloudflared.log; exit 1; }
+          echo "::notice title=Windows 10 browser VM::Open $PUBLIC_URL"
+          echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
+          echo "Windows installation is unattended and may take several minutes on first boot."
+          echo "Anyone with this public URL can control the VM. Treat it as a password."
+
+      - name: Keep Windows session alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Windows 10 session available for up to $SESSION_MINUTES minutes."
+          echo "Browser: $PUBLIC_WINDOWS_URL"
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null
+              echo "Session healthy: $minute / $SESSION_MINUTES minutes"
+            fi
+          done
+          echo "Requested Windows session duration completed."
+
+      - name: Upload Windows VM diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows10-vm-diagnostics
+          path: |
+            /tmp/win-qemu.log
+            /tmp/win-websockify.log
+            /tmp/win-cloudflared.log
+            ${{ runner.temp }}/win10/autounattend.xml
+          if-no-files-found: ignore
+          retention-days: 2
