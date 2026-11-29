@@ -61,17 +61,19 @@ Open **Actions → Launch Android 16 Browser Emulator → Run workflow**. It pro
 
 The workflow creates an Android 16 x86_64 emulator and publishes its noVNC desktop through a temporary Cloudflare Quick Tunnel. After the first session, encrypted AVD user data is restored on later launches, preserving apps, settings and setup progress. Android 14 and Android 15 remain separate launchers.
 
-## Encrypted VM snapshots
+## Persistent VM snapshots
 
-Windows 10 and Android 16 can restore the latest saved VM data between GitHub Actions sessions. Snapshots are encrypted with GPG/AES-256 before upload; the repository stores only the encrypted artifact. Each workflow keeps only its newest snapshot, with a 90-day artifact retention limit.
+Windows 10 and Android 16 save their VM data as ZIP archives when each workflow session ends, then push the archive to a dedicated Git branch:
+- Android 16: `vm-snapshots-android16`
+- Windows 10: `vm-snapshots-windows10`
 
-Before enabling persistence, add a repository Actions secret named `VM_SNAPSHOT_KEY`:
-1. Open **Settings → Secrets and variables → Actions**.
-2. Choose **New repository secret**.
-3. Name it `VM_SNAPSHOT_KEY`.
-4. Set a long, randomly generated passphrase (at least 32 characters). Use the same secret for both workflows and keep a private backup; losing it means old snapshots cannot be decrypted.
+The next run downloads and extracts the latest ZIP before starting the VM. Large ZIP archives are split into 90 MiB Git files to stay below GitHub's 100 MiB per-file limit. Each save replaces the snapshot branch contents so it contains only the latest snapshot version, rather than accumulating every snapshot in branch history.
 
-Without this secret, both VMs still run normally, but snapshots are not restored or uploaded. Anyone with access to the repository can see artifact metadata, but the VM snapshot contents remain encrypted. Keep the Cloudflare session URL private because anyone with that URL can control the live VM.
+**No Actions secret is required.** The workflow token needs repository **Contents: write** permission (configured in each workflow). Because the ZIP files are unencrypted, anyone with repository read access can inspect the VM contents. Make the repository private and do not store personal passwords, payment data, or other sensitive information in these VMs. A private repository is not a substitute for encryption.
+
+ZIP compression reduces unused/repeated data, but GitHub still imposes repository and push-size limits. Very large snapshots may exceed those limits even when split into smaller files. Windows still downloads the supplied Windows ISO on each run for now; provide a valid ISO URL when launching that workflow.
+
+Keep the Cloudflare session URL private because anyone with that URL can control the live VM.
 
 ## GitHub runner limits
 
