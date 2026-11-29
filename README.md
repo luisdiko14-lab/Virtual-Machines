@@ -1,42 +1,58 @@
 # Virtual Machines
 
-A browser-accessible Android 12 (API 31) emulator hosted temporarily on a GitHub Actions Linux runner and exposed through a public Cloudflare Quick Tunnel.
+A free, temporary browser-based virtual machine project. It contains an Android 14 emulator workflow, a Windows 10 Pro QEMU/KVM workflow, and the existing local WPF Android device manager.
 
-## Launch the browser emulator
+## Windows 10 browser VM
 
-1. Open **Actions** in this repository.
-2. Select **Launch Android 12 Browser Emulator**.
-3. Click **Run workflow** and choose the emulator resources:
-   - RAM: 2, 3, 4, 6 or 8 GB.
-   - CPU: 1, 2 or 4 virtual cores.
-   - Resolution: 480p, 720p, 1080p or Pixel-style 1344 × 2992.
-   - Graphics: SwiftShader (recommended) or automatic.
-   - Session: 30 minutes up to 5 hours.
-4. Start the workflow and wait for the Android 12 emulator to boot.
-5. Open the **PUBLIC_BROWSER_URL** from the workflow log. The noVNC page opens directly without email verification or a PIN.
+Open [the Windows 10 setup page](windows10.html) for the touch-friendly configuration UI, or open **Actions → Launch Windows 10 Browser VM** directly.
 
-The browser connects to the actual Android Emulator desktop through noVNC. This is not an Android look-alike or a browser-only simulation.
+Default configuration:
+- Windows 10 Pro x64
+- 6 GB RAM and 2 virtual CPU cores
+- 1280 × 720 target desktop
+- 40 GB dynamically allocated virtual disk
+- 60-minute browser session
+- USB tablet pointer support for touch-to-mouse input
+- noVNC browser desktop, suitable for iPad and phone browsers
+
+### First launch
+
+1. Download a current Windows 10 x64 ISO using [Microsoft's official Windows 10 download page](https://www.microsoft.com/software-download/windows10).
+2. Obtain the direct HTTPS ISO download URL from Microsoft's download flow. The URL is time-limited and must be pasted into the workflow's `windows_iso_url` input.
+3. Open **Actions → Launch Windows 10 Browser VM → Run workflow**.
+4. Keep the default settings or change them, paste the ISO URL, and start the job.
+5. Wait for the runner to download the ISO, create the VM and start QEMU. Open `PUBLIC_WINDOWS_URL` from the workflow log.
+6. Windows setup is configured to install Windows 10 Pro and create a temporary local `CloudUser` account. First boot and installation can take several minutes.
+
+The workflow uses the official Microsoft ISO you supply. Windows activation is not bypassed; activate Windows with a valid licence. The VM's qcow2 disk is temporary and is deleted when the GitHub Actions job ends, so it is not persistent storage.
+
+Touch taps and drags are delivered as pointer/mouse input through QEMU's USB tablet and noVNC. This is touch-friendly remote control, not guaranteed native multi-touch or pinch support. Use noVNC's fullscreen control in the browser when desired. The selected resolution is a target setting; the Windows display driver may need to be adjusted from inside Windows if it chooses a different initial mode.
+
+The Cloudflare Quick Tunnel is public. Anyone with the random URL can control the VM; treat it like a password. The workflow does not add an access login or PIN. The VM is temporary, not a permanent server.
+
+## Android browser emulator
+
+Open **Actions → Launch Android 14 Browser Emulator → Run workflow** and choose:
+- RAM: 2, 3, 4, 6 or 8 GB.
+- CPU: 1, 2 or 4 virtual cores.
+- Resolution: 480p, 720p, 1080p or Pixel-style 1344 × 2992.
+- Graphics: SwiftShader or automatic.
+- Session: 30 minutes up to 5 hours.
+
+The browser connects to the actual Android Emulator desktop through noVNC, not an Android look-alike. The Android 14 API 34 Google APIs image is created fresh for each session.
 
 ## GitHub runner limits
 
-The repository is public and uses GitHub's standard Ubuntu hosted runner (4 vCPU, 16 GB RAM, 14 GB SSD). The workflow validates the requested resources against the runner's detected capacity and reserves memory for Linux, the desktop and the VNC gateway. The emulator can use up to 8 GB RAM and 4 vCPUs. The selected display size and graphics renderer are applied to the Android Virtual Device before boot.
+Both cloud workflows use temporary GitHub-hosted Ubuntu runners and require KVM hardware acceleration. The workflows validate selected resources against the runner's detected CPU and memory. Windows additionally needs substantial temporary disk space for the official ISO and guest OS; it removes unused preinstalled SDKs to make room. If the runner does not have enough free disk space or KVM access, the workflow stops with a diagnostic error.
 
-GitHub-hosted jobs are temporary and have a maximum six-hour execution limit. The workflow's session duration is selectable up to five hours to leave time for setup and shutdown. Cancelling the workflow ends the emulator and Cloudflare Tunnel. The free standard hosted runner allowance is available for public repositories, but the session is not a permanent 24/7 server. See [GitHub-hosted runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).
-
-## Cloudflare access and privacy
-
-The workflow creates a temporary **public** Cloudflare Quick Tunnel. There is no Cloudflare Access login, email allow-list, or one-time PIN: anyone who has the random `trycloudflare.com` URL can open and control the emulator while the session is running. Treat the URL as a bearer secret and share it only with people you trust. The URL changes each session and stops working when the workflow ends. Quick Tunnels are intended for temporary testing, not production uptime. See [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+GitHub-hosted sessions are temporary and end when the workflow completes, is cancelled, or reaches its timeout. They are not 24/7 servers. See [GitHub-hosted runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits).
 
 ## Local Windows manager
 
 The `VirtualMachines` WPF application remains available as an optional local Android SDK / AVD manager for Windows 11 x64. It supports Android versions 10–14 and configurable RAM, CPU, display resolution and graphics. Run `scripts\\install.ps1` to publish the Windows app.
 
-## Technical notes
+## Privacy and access
 
-- Browser gateway: Xvfb + Fluxbox + x11vnc + noVNC/websockify.
-- Android system image: `system-images;android-31;google_apis;x86_64`.
-- Android 12 device is created fresh for each GitHub Actions session.
-- Session diagnostics are uploaded as a short-lived workflow artifact.
-- Google APIs image is not a Play Store image.
+Cloudflare Quick Tunnels are public by design. Anyone who has the random `trycloudflare.com` URL can access and control the active desktop. The URL changes each session and stops working when the workflow ends. Do not enter personal accounts, passwords, payment details or other sensitive information into a public VM session.
 
-Android is a trademark of Google LLC. This independent project is not affiliated with Google. Android SDK packages remain subject to their respective terms.
+Android is a trademark of Google LLC. Windows is a trademark of Microsoft Corporation. This independent project is not affiliated with Google or Microsoft.
