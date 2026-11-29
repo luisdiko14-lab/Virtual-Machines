@@ -101,7 +101,9 @@ jobs:
           if git -C "$STORE" fetch --depth=1 origin vm-snapshots-android23; then
             git -C "$STORE" checkout -q -B vm-snapshots-android23 FETCH_HEAD
             if compgen -G "$STORE/android23-disk.qcow2.part-*" >/dev/null; then
-              cat "$STORE"/android23-disk.qcow2.part-* > "$WORK/android23-disk.qcow2"
+              cat "$STORE"/android23-disk.qcow2.part-* > "$WORK/android23-disk.zip"
+              unzip -q "$WORK/android23-disk.zip" -d "$WORK"
+              rm -f "$WORK/android23-disk.zip"
               qemu-img check "$WORK/android23-disk.qcow2"
               echo "Restored the previous Android 2.3 virtual disk."
             fi
