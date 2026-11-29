@@ -231,8 +231,12 @@ jobs:
         run: |
           set -euo pipefail
           SNAPSHOT="$RUNNER_TEMP/android16-restore/android16-avd.tar.gz"
+          SNAPSHOT_FLAVOR=""
           if [[ -s "$SNAPSHOT" ]]; then
-            echo "Restoring saved Android 16 AVD data..."
+            SNAPSHOT_FLAVOR="$(tar -xOf "$SNAPSHOT" android16-image-flavor.txt 2>/dev/null || true)"
+          fi
+          if [[ -s "$SNAPSHOT" && "$SNAPSHOT_FLAVOR" == "$ANDROID_IMAGE_FLAVOR" ]]; then
+            echo "Restoring saved Android 16 AVD data ($SNAPSHOT_FLAVOR)..."
             tar -xzf "$SNAPSHOT" -C "$ANDROID_AVD_HOME"
             touch "$RUNNER_TEMP/android16-snapshot-restored"
             IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
@@ -243,7 +247,7 @@ jobs:
             done
             echo "Previous Android 16 user data restored with selected hardware settings."
           else
-            echo "No previous Android snapshot found; starting a fresh device."
+            echo "No compatible Android snapshot found; starting a fresh device."
           fi
 
       - name: Enable and verify KVM hardware acceleration
@@ -461,20 +465,22 @@ jobs:
               kill -0 "$(cat /tmp/emulator.pid 2>/dev/null || echo 0)" 2>/dev/null || break
               sleep 2
             done
-            tar -czf "$RUNNER_TEMP/android16-avd.tar.gz" -C "$ANDROID_AVD_HOME" "${AVD_NAME}.avd" "${AVD_NAME}.ini"
-            echo "Saved Android 16 virtual device data."
+            printf '%s\n' "$ANDROID_IMAGE_FLAVOR" > "$RUNNER_TEMP/android16-image-flavor.txt"
+            tar -czf "$RUNNER_TEMP/android16-avd.tar.gz" -C "$ANDROID_AVD_HOME" "${AVD_NAME}.avd" "${AVD_NAME}.ini" -C "$RUNNER_TEMP" android16-image-flavor.txt
+            echo "Saved Android 16 virtual device data ($ANDROID_IMAGE_FLAVOR)."
+
           else
             echo "No Android AVD directory exists; skipping snapshot."
           fi
 
       - name: Upload Android 16 VM snapshot
         id: upload_snapshot
-        if: always() && hashFiles('${{ runner.temp }}/android16-avd.tar.gz') != ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: android16-vm-snapshot
           path: ${{ runner.temp }}/android16-avd.tar.gz
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 90
 
       - name: Keep only the newest Android 16 snapshot
