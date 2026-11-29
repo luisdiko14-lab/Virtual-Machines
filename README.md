@@ -1,6 +1,6 @@
 # Virtual Machines
 
-A free, temporary browser-based virtual machine project. It contains Android 14 and Android 15 emulator workflows, a Windows 10 Pro QEMU/KVM workflow, and the existing local WPF Android device manager.
+A free, temporary browser-based virtual machine project. It contains Android 14, Android 15 and Android 16 emulator workflows, a Windows 10 Pro QEMU/KVM workflow, and the existing local WPF Android device manager.
 
 ## Windows 10 browser VM
 
@@ -51,6 +51,16 @@ Open **Actions → Launch Android 15 Browser Emulator → Run workflow**. It has
 
 The Android 15 workflow installs the API 35 x86_64 system image selected for that run, boots it, and exposes the actual emulator through the same noVNC + Cloudflare browser gateway. The Android 14 workflow remains available separately.
 
+### Android 16 browser emulator
+
+Open **Actions → Launch Android 16 Browser Emulator → Run workflow**. It provides the same RAM, CPU, resolution, graphics and session controls, with three Android 16 API 36 system-image choices:
+
+- **Google Play Store** (`google_apis_playstore`): Play Store and Google Play services.
+- **Google Play services only** (`google_apis`): Google Play services without the Play Store app.
+- **AOSP / no Google** (`default`): plain Android Open Source Project image without Google apps or services.
+
+The workflow creates a fresh Android 16 x86_64 emulator and publishes its noVNC desktop through a temporary Cloudflare Quick Tunnel. Android 14 and Android 15 remain separate launchers.
+
 ## GitHub runner limits
 
 Both cloud workflows use temporary GitHub-hosted Ubuntu runners and require KVM hardware acceleration. The workflows validate selected resources against the runner's detected CPU and memory. Windows additionally needs substantial temporary disk space for the official ISO and guest OS; it removes unused preinstalled SDKs to make room. If the runner does not have enough free disk space or KVM access, the workflow stops with a diagnostic error.
@@ -59,7 +69,7 @@ GitHub-hosted sessions are temporary and end when the workflow completes, is can
 
 ## Local Windows manager
 
-The `VirtualMachines` WPF application remains available as an optional local Android SDK / AVD manager for Windows 11 x64. It supports Android versions 10–15 and configurable RAM, CPU, display resolution and graphics. Run `scripts\\install.ps1` to publish the Windows app.
+The `VirtualMachines` WPF application remains available as an optional local Android SDK / AVD manager for Windows 11 x64. It supports Android versions 10–16 and configurable RAM, CPU, display resolution and graphics. Run `scripts\\install.ps1` to publish the Windows app.
 
 ## Privacy and access
 
