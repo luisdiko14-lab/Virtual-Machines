@@ -337,7 +337,7 @@ jobs:
             sleep 5
             adb shell dumpsys activity activities | grep -iE 'setupwizard|setup_wizard' | tail -20 || true
             echo "Android 16 first-run setup state prepared."
-            else
+          else
             echo "Existing Android user data restored; preserving setup completion and device state."
           fi
       - name: Start noVNC browser gateway
