@@ -326,47 +326,6 @@ jobs:
           rm -f "$WORK/windows11.iso"
           echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
 
-      - name: Wait for unattended Windows 11 installation and desktop
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "Waiting for the Windows desktop (up to 45 minutes; restored installations boot from disk)..."
-          READY=0
-          for attempt in $(seq 1 90); do
-            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
-            rm -f /tmp/win-screen.ppm /tmp/win-screen.txt
-            if [[ -S /tmp/win-monitor.sock ]]; then
-              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
-            fi
-            if [[ -s /tmp/win-screen.ppm ]]; then
-              tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
-              SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
-              echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
-              # Windows installation media pauses at this prompt before starting
-              # Windows PE. A VM has no physical keyboard, so press Enter through
-              # the QEMU monitor once when the prompt is detected.
-              if grep -Eiq 'Press any key to boot from CD or DVD' /tmp/win-screen.txt; then
-                if [[ ! -f /tmp/win11-boot-prompt-answered ]]; then
-                  echo "Windows ISO boot prompt detected; sending Enter through QEMU monitor."
-                  printf 'sendkey ret\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
-                  touch /tmp/win11-boot-prompt-answered
-                  sleep 5
-                fi
-              fi
-              if grep -Eiq 'Recycle Bin|Type here to search|Search the web and Windows|Cloud User' /tmp/win-screen.txt; then
-                READY=1
-                break
-              fi
-            else
-              echo "Waiting for Windows display output ($attempt/90)..."
-            fi
-            sleep 30
-          done
-          [[ "$READY" == "1" ]] || { echo "::error::Windows 11 did not reach its desktop within 45 minutes. The browser link will not be published."; echo "Last QEMU log:"; tail -100 /tmp/win-qemu.log || true; exit 1; }
-          echo "::notice title=Windows 11 installation complete::The unattended installation reached the Windows desktop."
-          echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
-          echo "Windows 11 installation confirmed by desktop OCR."
-
       - name: Publish temporary browser desktop
         shell: bash
         run: |
@@ -419,6 +378,53 @@ jobs:
           echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
           echo "Windows installation is unattended and may take several minutes on first boot."
           echo "Anyone with this public URL can control the VM. Treat it as a password."
+
+      - name: Wait for unattended Windows 11 installation and desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Waiting for the Windows desktop (up to 45 minutes; restored installations boot from disk)..."
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
+            rm -f /tmp/win-screen.ppm /tmp/win-screen.txt
+            if [[ -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            fi
+            if [[ -s /tmp/win-screen.ppm ]]; then
+              tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
+              SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
+              echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              # Windows installation media pauses at this prompt before starting
+              # Windows PE. A VM has no physical keyboard, so press Enter through
+              # the QEMU monitor once when the prompt is detected.
+              if grep -Eiq 'Press any key to boot from CD or DVD' /tmp/win-screen.txt; then
+                if [[ ! -f /tmp/win11-boot-prompt-answered ]]; then
+                  echo "Windows ISO boot prompt detected; sending Enter through QEMU monitor."
+                  printf 'sendkey ret\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+                  touch /tmp/win11-boot-prompt-answered
+                  sleep 5
+                fi
+              fi
+              if grep -Eiq 'Recycle Bin|Type here to search|Search the web and Windows|Cloud User' /tmp/win-screen.txt; then
+                READY=1
+                break
+              fi
+            else
+              echo "Waiting for Windows display output ($attempt/90)..."
+            fi
+            sleep 30
+          done
+          if [[ "$READY" == "1" ]]; then
+            echo "::notice title=Windows 11 installation complete::The unattended installation reached the Windows desktop."
+            echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
+            echo "Windows 11 installation confirmed by desktop OCR."
+          else
+            echo "::warning title=Windows Setup needs attention::Windows did not reach the desktop within 45 minutes. The browser tunnel is already published so you can inspect and interact with the current setup screen."
+            echo "WINDOWS_INSTALLATION_READY=false" >> "$GITHUB_ENV"
+            echo "Last QEMU log:"
+            tail -100 /tmp/win-qemu.log || true
+          fi
 
       - name: Keep Windows session alive
         shell: bash
