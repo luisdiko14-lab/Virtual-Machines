@@ -192,17 +192,47 @@ jobs:
           test -s /usr/share/OVMF/OVMF_VARS_4M.ms.fd || { echo "::error::Microsoft Secure Boot key template is missing"; exit 1; }
           cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$WORK/OVMF_VARS.fd"
           echo "Secure Boot: enabled (OVMF Secure Boot firmware with Microsoft keys)"
-          if [[ -s "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" ]]; then cp "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"; fi
           RESTORED_DISK="$RUNNER_TEMP/win11-restore/windows11.qcow2"
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 11 system disk..."
             cp "$RESTORED_DISK" "$WORK/windows11.qcow2"
+            qemu-img check "$WORK/windows11.qcow2"
             CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows11.qcow2" | jq -r '."virtual-size"')"
             REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
             if (( REQUESTED_BYTES > CURRENT_BYTES )); then
               qemu-img resize "$WORK/windows11.qcow2" "${DISK_GB}G"
             fi
-            echo "Previous Windows installation and user files restored."
+
+            # The saved OVMF NVRAM can contain a stale SATA device path (Boot####).
+            # Keep the Windows disk, but start with clean Microsoft Secure Boot
+            # variables so OVMF rediscovers the standard Windows EFI fallback loader.
+            sudo modprobe nbd max_part=8
+            sudo qemu-nbd --connect=/dev/nbd0 "$WORK/windows11.qcow2"
+            cleanup_nbd() {
+              if mountpoint -q /mnt/win11-efi; then sudo umount /mnt/win11-efi; fi
+              sudo qemu-nbd --disconnect /dev/nbd0 >/dev/null 2>&1 || true
+            }
+            trap cleanup_nbd EXIT
+            sudo partprobe /dev/nbd0
+            sleep 2
+            EFI_PART="$(lsblk -rpn -o NAME,PARTTYPE /dev/nbd0 | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')"
+            [[ -n "$EFI_PART" ]] || { echo "::error::Restored Windows disk has no GPT EFI System Partition. Disk preserved; inspect the snapshot before attempting repair."; lsblk -f /dev/nbd0; exit 1; }
+            mkdir -p /mnt/win11-efi
+            sudo mount "$EFI_PART" /mnt/win11-efi
+            if [[ -s /mnt/win11-efi/EFI/Microsoft/Boot/bootmgfw.efi ]]; then
+              sudo mkdir -p /mnt/win11-efi/EFI/Boot
+              sudo cp -f /mnt/win11-efi/EFI/Microsoft/Boot/bootmgfw.efi /mnt/win11-efi/EFI/Boot/BOOTX64.EFI
+              echo "Rebuilt the standard Windows UEFI fallback bootloader path."
+            elif [[ -s /mnt/win11-efi/EFI/Boot/BOOTX64.EFI ]]; then
+              echo "Existing UEFI fallback bootloader found."
+            else
+              echo "::error::The restored EFI partition contains neither Windows Boot Manager nor the UEFI fallback loader. Disk preserved; automated repair stopped."
+              find /mnt/win11-efi/EFI -maxdepth 4 -type f -printf '%P\\n' 2>/dev/null || true
+              exit 1
+            fi
+            cleanup_nbd
+            trap - EXIT
+            echo "Previous Windows disk restored; stale firmware boot entries discarded."
           else
             qemu-img create -f qcow2 "$WORK/windows11.qcow2" "${DISK_GB}G"
             echo "No saved Windows disk found; creating a fresh installation."
