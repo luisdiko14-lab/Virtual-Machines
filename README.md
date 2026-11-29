@@ -24,7 +24,7 @@ Default configuration:
 5. Wait for the runner to download the ISO, create the VM and start QEMU. Open `PUBLIC_WINDOWS_URL` from the workflow log.
 6. Windows setup is configured to install Windows 10 Pro and create a temporary local `CloudUser` account. First boot and installation can take several minutes.
 
-The workflow uses the official Microsoft ISO you supply. Windows activation is not bypassed; activate Windows with a valid licence. The VM's qcow2 disk is temporary and is deleted when the GitHub Actions job ends, so it is not persistent storage.
+The workflow uses the official Microsoft ISO you supply. Windows activation is not bypassed; activate Windows with a valid licence. The VM's qcow2 disk is saved as an encrypted GitHub Actions artifact after the session and restored on the next launch. Only the newest snapshot is retained; snapshots expire after 90 days.
 
 Touch taps and drags are delivered as pointer/mouse input through QEMU's USB tablet and noVNC. This is touch-friendly remote control, not guaranteed native multi-touch or pinch support. Use noVNC's fullscreen control in the browser when desired. The selected resolution is a target setting; the Windows display driver may need to be adjusted from inside Windows if it chooses a different initial mode.
 
@@ -59,7 +59,19 @@ Open **Actions → Launch Android 16 Browser Emulator → Run workflow**. It pro
 - **Google Play services only** (`google_apis`): Google Play services without the Play Store app.
 - **AOSP / no Google** (`default`): plain Android Open Source Project image without Google apps or services.
 
-The workflow creates a fresh Android 16 x86_64 emulator and publishes its noVNC desktop through a temporary Cloudflare Quick Tunnel. Android 14 and Android 15 remain separate launchers.
+The workflow creates an Android 16 x86_64 emulator and publishes its noVNC desktop through a temporary Cloudflare Quick Tunnel. After the first session, encrypted AVD user data is restored on later launches, preserving apps, settings and setup progress. Android 14 and Android 15 remain separate launchers.
+
+## Encrypted VM snapshots
+
+Windows 10 and Android 16 can restore the latest saved VM data between GitHub Actions sessions. Snapshots are encrypted with GPG/AES-256 before upload; the repository stores only the encrypted artifact. Each workflow keeps only its newest snapshot, with a 90-day artifact retention limit.
+
+Before enabling persistence, add a repository Actions secret named `VM_SNAPSHOT_KEY`:
+1. Open **Settings → Secrets and variables → Actions**.
+2. Choose **New repository secret**.
+3. Name it `VM_SNAPSHOT_KEY`.
+4. Set a long, randomly generated passphrase (at least 32 characters). Use the same secret for both workflows and keep a private backup; losing it means old snapshots cannot be decrypted.
+
+Without this secret, both VMs still run normally, but snapshots are not restored or uploaded. Anyone with access to the repository can see artifact metadata, but the VM snapshot contents remain encrypted. Keep the Cloudflare session URL private because anyone with that URL can control the live VM.
 
 ## GitHub runner limits
 
