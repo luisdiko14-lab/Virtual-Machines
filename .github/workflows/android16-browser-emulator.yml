@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       ram_mb:
-        description: Emulator RAM (runner has 16 GB total)
+        description: Emulator RAM (GitHub-hosted runner has 16 GB total; 13 GB leaves about 3 GB for the host)
         type: choice
         required: true
         default: "6144"
-        options: ["2048", "3072", "4096", "6144", "8000", "8192"]
+        options: ["2048", "3072", "4096", "6144", "8000", "8192", "13312"]
       cpu_cores:
         description: Emulator CPU cores (runner has 4 vCPUs)
         type: choice
@@ -67,7 +67,7 @@ jobs:
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
         run: |
           set -euo pipefail
-          [[ "$RAM_MB" =~ ^(2048|3072|4096|6144|8000|8192)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
+          [[ "$RAM_MB" =~ ^(2048|3072|4096|6144|8000|8192|13312)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Unsupported CPU selection"; exit 1; }
           [[ "$RESOLUTION" =~ ^(480x800x240|720x1280x320|1080x1920x420|1344x2992x480)$ ]] || { echo "Unsupported resolution"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]] || { echo "Unsupported session duration"; exit 1; }
@@ -78,7 +78,9 @@ jobs:
           echo "Runner: $(nproc) vCPU(s), $(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}' /proc/meminfo) RAM"
           if [[ "$CPU_CORES" -gt "$(nproc)" ]]; then echo "Requested CPU exceeds runner capacity"; exit 1; fi
           TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-          if [[ "$RAM_MB" -gt $((TOTAL_RAM_MB-4096)) ]]; then echo "RAM selection leaves less than 4 GB for the host and desktop; choose less RAM."; exit 1; fi
+          MIN_HOST_RAM_MB=4096
+          [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
+          if [[ "$RAM_MB" -gt $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]]; then echo "RAM selection leaves less than ${MIN_HOST_RAM_MB} MB for the host and desktop; choose less RAM."; exit 1; fi
 
       - name: Install browser desktop and VNC bridge
         run: |
