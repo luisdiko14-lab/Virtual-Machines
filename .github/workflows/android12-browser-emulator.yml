@@ -144,7 +144,7 @@ jobs:
           hw.keyboard=yes
           disk.dataPartition.size=4G
           EOF
-          echo "Configured Android 12 API 34 AVD: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores"
+          echo "Configured Android 14 API 34 AVD: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores"
 
       - name: Start virtual display and Android emulator
         shell: bash
