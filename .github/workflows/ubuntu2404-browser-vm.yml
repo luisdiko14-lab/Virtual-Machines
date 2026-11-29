@@ -226,7 +226,8 @@ jobs:
           SAVE="$RUNNER_TEMP/ubuntu2404-snapshot-save"
           mkdir -p "$SAVE"
           cd "$SAVE"
-          zip -q -1 "ubuntu2404-disk.zip" "$WORK/ubuntu2404.qcow2"
+          cd "$WORK"
+          zip -q -1 "ubuntu2404-disk.zip" "ubuntu2404.qcow2"
           split -b 90m -d -a 3 "ubuntu2404-disk.zip" "ubuntu2404-disk.zip.part-"
           rm "ubuntu2404-disk.zip"
           git init -q
