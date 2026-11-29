@@ -217,7 +217,7 @@ jobs:
             sleep 2
             EFI_PART="$(lsblk -rpn -o NAME,PARTTYPE /dev/nbd0 | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')"
             [[ -n "$EFI_PART" ]] || { echo "::error::Restored Windows disk has no GPT EFI System Partition. Disk preserved; inspect the snapshot before attempting repair."; lsblk -f /dev/nbd0; exit 1; }
-            mkdir -p /mnt/win11-efi
+            sudo mkdir -p /mnt/win11-efi
             sudo mount "$EFI_PART" /mnt/win11-efi
             if [[ -s /mnt/win11-efi/EFI/Microsoft/Boot/bootmgfw.efi ]]; then
               sudo mkdir -p /mnt/win11-efi/EFI/Boot
