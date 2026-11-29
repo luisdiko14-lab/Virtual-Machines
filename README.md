@@ -34,7 +34,7 @@ The Cloudflare Quick Tunnel is public. Anyone with the random URL can control th
 
 Open [the Windows 11 setup page](windows11.html) for the touch-friendly configuration UI, or open **Actions → Launch Windows 11 Browser VM** directly.
 
-It uses the supplied official Microsoft Windows 11 x64 ISO and installs Windows 11 Pro on a UEFI/GPT virtual disk. The workflow includes the compatibility bypasses needed for a QEMU VM without a physical TPM or Secure Boot device. It otherwise follows the Windows 10 browser VM flow: configurable RAM, CPU, resolution, disk size, session duration, USB tablet pointer controls, noVNC, and a temporary Cloudflare browser URL.
+It uses the supplied official Microsoft Windows 11 x64 ISO and installs Windows 11 Pro on a UEFI/GPT virtual disk with UEFI Secure Boot enabled using OVMF's Secure Boot firmware and Microsoft keys. It bypasses the physical TPM requirement, but does not disable Secure Boot. It otherwise follows the Windows 10 browser VM flow: configurable RAM, CPU, resolution, disk size, session duration, USB tablet pointer controls, noVNC, and a temporary Cloudflare browser URL.
 
 Paste a current direct Microsoft ISO URL into windows_iso_url. Signed Microsoft download URLs expire, so the sample default may need replacing with a newly generated link. Windows activation is not bypassed; use a valid licence.
 
