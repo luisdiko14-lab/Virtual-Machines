@@ -9,12 +9,16 @@ public static class ProcessRunner
 {
     public static async Task<ProcessResult> RunAsync(string executable, string arguments, string? workingDirectory = null, string? standardInput = null, CancellationToken cancellationToken = default)
     {
-        var start = new ProcessStartInfo(executable, arguments)
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
-            RedirectStandardError = true, RedirectStandardInput = standardInput is not null,
-            WorkingDirectory = workingDirectory ?? Environment.CurrentDirectory
-        };
+        var isBatch = executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) || executable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase);
+        var start = isBatch
+            ? new ProcessStartInfo(Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", $"/d /s /c \"\"{executable}\" {arguments}\"")
+            : new ProcessStartInfo(executable, arguments);
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.RedirectStandardInput = standardInput is not null;
+        start.WorkingDirectory = workingDirectory ?? Environment.CurrentDirectory;
         start.Environment["ANDROID_HOME"] = AndroidSdkService.SdkRoot;
         start.Environment["ANDROID_SDK_ROOT"] = AndroidSdkService.SdkRoot;
         using var process = new Process { StartInfo = start };
