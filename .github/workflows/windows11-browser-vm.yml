@@ -174,6 +174,9 @@ jobs:
               cat "$STORE"/windows11-disk.zip.part-* > "$RUNNER_TEMP/windows11-disk.zip"
               unzip -q "$RUNNER_TEMP/windows11-disk.zip" -d "$RUNNER_TEMP/win11-restore"
               test -s "$RUNNER_TEMP/win11-restore/windows11.qcow2"
+              if [[ -s "$RUNNER_TEMP/win11-restore/windows11-uninitialized-recovery.qcow2" ]]; then
+                cp "$RUNNER_TEMP/win11-restore/windows11-uninitialized-recovery.qcow2" "$RUNNER_TEMP/win11/windows11-uninitialized-recovery.qcow2"
+              fi
               touch "$RUNNER_TEMP/windows11-snapshot-restored"
               echo "Restored previous Windows 11 virtual disk from Git."
             else
@@ -216,8 +219,28 @@ jobs:
             sudo partprobe /dev/nbd0
             sleep 2
             EFI_PART="$(lsblk -rpn -o NAME,PARTTYPE /dev/nbd0 | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')"
-            [[ -n "$EFI_PART" ]] || { echo "::error::Restored Windows disk has no GPT EFI System Partition. Disk preserved; inspect the snapshot before attempting repair."; lsblk -f /dev/nbd0; exit 1; }
-            sudo mkdir -p /mnt/win11-efi
+            if [[ -z "$EFI_PART" ]]; then
+              # A newly-created, otherwise empty QCOW2 can be saved when the
+              # first setup attempt is interrupted. Do not mistake that for a
+              # damaged Windows installation. Only reinitialize when the
+              # actually allocated guest data is tiny; preserve the exact
+              # original image as a recovery copy in the next snapshot.
+              sudo qemu-nbd --disconnect /dev/nbd0 >/dev/null 2>&1 || true
+              trap - EXIT
+              ALLOCATED_BYTES="$(qemu-img map --output=json "$WORK/windows11.qcow2" | jq '[.[] | select(.data == true) | .length] | add // 0')"
+              echo "No GPT EFI partition. Allocated guest data: $ALLOCATED_BYTES bytes."
+              if (( ALLOCATED_BYTES <= 67108864 )); then
+                cp "$WORK/windows11.qcow2" "$WORK/windows11-uninitialized-recovery.qcow2"
+                rm -f "$WORK/windows11.qcow2"
+                qemu-img create -f qcow2 "$WORK/windows11.qcow2" "${DISK_GB}G"
+                echo "::warning title=Fresh Windows setup required::The restored disk was uninitialized (under 64 MiB allocated). Its original image is retained in the snapshot recovery copy; starting Windows Setup on a fresh disk."
+              else
+                echo "::error::No GPT EFI partition was found, but the disk contains substantial allocated data. Original disk preserved; refusing automatic reinitialization."
+                lsblk -f /dev/nbd0 || true
+                exit 1
+              fi
+            else
+              sudo mkdir -p /mnt/win11-efi
             sudo mount "$EFI_PART" /mnt/win11-efi
             if [[ -s /mnt/win11-efi/EFI/Microsoft/Boot/bootmgfw.efi ]]; then
               sudo mkdir -p /mnt/win11-efi/EFI/Boot
@@ -230,9 +253,10 @@ jobs:
               find /mnt/win11-efi/EFI -maxdepth 4 -type f -printf '%P\\n' 2>/dev/null || true
               exit 1
             fi
-            cleanup_nbd
-            trap - EXIT
-            echo "Previous Windows disk restored; stale firmware boot entries discarded."
+              cleanup_nbd
+              trap - EXIT
+              echo "Previous Windows disk restored; stale firmware boot entries discarded."
+            fi
           else
             qemu-img create -f qcow2 "$WORK/windows11.qcow2" "${DISK_GB}G"
             echo "No saved Windows disk found; creating a fresh installation."
@@ -437,7 +461,11 @@ jobs:
               sleep 5
             fi
           fi
-          (cd "$RUNNER_TEMP/win11" && zip -9 -q "$RUNNER_TEMP/windows11-disk.zip" windows11.qcow2 OVMF_VARS.fd)
+          ZIP_INPUTS=(windows11.qcow2 OVMF_VARS.fd)
+          if [[ -s "$RUNNER_TEMP/win11/windows11-uninitialized-recovery.qcow2" ]]; then
+            ZIP_INPUTS+=(windows11-uninitialized-recovery.qcow2)
+          fi
+          (cd "$RUNNER_TEMP/win11" && zip -9 -q "$RUNNER_TEMP/windows11-disk.zip" "${ZIP_INPUTS[@]}")
           # Use a fresh repository so this pusher never inherits the origin
           # remote or checked-out branch from the earlier snapshot-restore step.
           STORE="$RUNNER_TEMP/windows11-snapshot-save"
