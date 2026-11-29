@@ -209,10 +209,12 @@ jobs:
             echo "run_id=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          ARTIFACT_INFO="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "android16-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0] | if . == null then "" else "\(.id)\t\(.workflow_run.id)" end')"
+          ARTIFACT_INFO="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "android16-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0] | if . == null then "" else "\(.id)|\(.workflow_run.id)" end')"
           RUN_ID=""
           if [[ -n "$ARTIFACT_INFO" ]]; then
-            IFS=          echo "Latest saved Android snapshot run: ${RUN_ID:-none}"
+            IFS='|' read -r ARTIFACT_ID RUN_ID <<< "$ARTIFACT_INFO"
+          fi
+          echo "Latest saved Android snapshot run: ${RUN_ID:-none}"
 
       - name: Download latest Android 16 snapshot
         if: steps.previous_snapshot.outputs.run_id != ''
