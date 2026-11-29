@@ -12,7 +12,7 @@ on:
         type: choice
         required: true
         default: "6144"
-        options: ["2048", "3072", "4096", "6144", "8192"]
+        options: ["2048", "3072", "4096", "6144", "8000", "8192"]
       cpu_cores:
         description: Emulator CPU cores (runner has 4 vCPUs)
         type: choice
