@@ -19,7 +19,7 @@ on:
         type: choice
         required: true
         default: "6144"
-        options: ["4096", "6144", "8192"]
+        options: ["4096", "6144", "8192", "13312"]
       cpu_cores:
         description: VM CPU cores
         type: choice
@@ -91,7 +91,9 @@ jobs:
           [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
           [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
           TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-          [[ "$RAM_MB" -le $((TOTAL_RAM_MB-4096)) ]] || { echo "::error::Selected RAM leaves insufficient memory for Linux."; exit 1; }
+          MIN_HOST_RAM_MB=4096
+          [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
+          [[ "$RAM_MB" -le $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]] || { echo "::error::Selected RAM leaves less than ${MIN_HOST_RAM_MB} MB for Linux."; exit 1; }
           echo "Windows 11 Pro: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
