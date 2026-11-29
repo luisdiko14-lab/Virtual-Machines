@@ -36,8 +36,8 @@ on:
         description: Virtual disk size (GB)
         type: choice
         required: true
-        default: "40"
-        options: ["40", "64", "100"]
+        default: "64"
+        options: ["64", "100"]
       session_minutes:
         description: Session duration
         type: choice
@@ -84,7 +84,7 @@ jobs:
           [[ "$RAM_MB" =~ ^(4096|6144|8192|13312)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
-          [[ "$DISK_GB" =~ ^(40|64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
+          [[ "$DISK_GB" =~ ^(64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
@@ -102,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg ovmf
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg ovmf ntfs-3g
           [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
           sudo chmod 0666 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -522,6 +522,55 @@ jobs:
           git -C "$STORE" push origin HEAD:vm-snapshots-windows11 --force
           echo "Windows 11 ZIP snapshot pushed to vm-snapshots-windows11."
 
+      - name: Extract Windows Setup failure logs from saved VM disk
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/win11"
+          DISK="$WORK/windows11.qcow2"
+          OUT="$RUNNER_TEMP/windows11-guest-logs"
+          mkdir -p "$OUT"
+          if [[ ! -s "$DISK" ]]; then
+            echo "Windows disk is unavailable; guest log extraction skipped." | tee "$OUT/extraction-status.txt"
+            exit 0
+          fi
+          sudo modprobe nbd max_part=8 || { echo "Could not load nbd module." | tee "$OUT/extraction-status.txt"; exit 0; }
+          sudo qemu-nbd --read-only --connect=/dev/nbd0 "$DISK" || { echo "Could not attach Windows disk read-only." | tee "$OUT/extraction-status.txt"; exit 0; }
+          cleanup_guest_disk() {
+            mountpoint -q /mnt/win11-guest-logs && sudo umount /mnt/win11-guest-logs || true
+            sudo qemu-nbd --disconnect /dev/nbd0 >/dev/null 2>&1 || true
+          }
+          trap cleanup_guest_disk EXIT
+          sudo partprobe /dev/nbd0 || true
+          sleep 2
+          sudo mkdir -p /mnt/win11-guest-logs
+          FOUND=0
+          while read -r PART FSTYPE; do
+            [[ "$FSTYPE" == "ntfs" ]] || continue
+            if sudo mount -t ntfs-3g -o ro "$PART" /mnt/win11-guest-logs 2>/dev/null; then
+              FOUND=1
+              for LOGDIR in \
+                /mnt/win11-guest-logs/Windows/Panther \
+                '/mnt/win11-guest-logs/$WINDOWS.~BT/Sources/Panther' \
+                /mnt/win11-guest-logs/Windows/Logs/MoSetup \
+                /mnt/win11-guest-logs/Windows/INF; do
+                if [[ -d "$LOGDIR" ]]; then
+                  DEST="$OUT/$(basename "$(dirname "$LOGDIR")")-$(basename "$LOGDIR")"
+                  mkdir -p "$DEST"
+                  find "$LOGDIR" -maxdepth 2 -type f \( -iname 'setupact.log' -o -iname 'setuperr.log' -o -iname '*.log' -o -iname '*.xml' \) -exec cp --parents -t "$DEST" {} + 2>/dev/null || true
+                fi
+              done
+              sudo umount /mnt/win11-guest-logs || true
+            fi
+          done < <(lsblk -lnpo NAME,FSTYPE /dev/nbd0 | awk 'NF>=2 {print $1, $2}')
+          if [[ "$FOUND" == "1" ]]; then
+            echo "Read-only guest partition scan completed. Panther and setup logs copied when present." | tee "$OUT/extraction-status.txt"
+          else
+            echo "No mountable NTFS guest partition was found. Disk may still be in early setup." | tee "$OUT/extraction-status.txt"
+            lsblk -f /dev/nbd0 > "$OUT/partition-layout.txt" 2>&1 || true
+          fi
+
       - name: Upload Windows VM diagnostics
         if: always()
         uses: actions/upload-artifact@v7
@@ -532,5 +581,6 @@ jobs:
             /tmp/win-websockify.log
             /tmp/win-cloudflared.log
             ${{ runner.temp }}/win11/autounattend.xml
+            ${{ runner.temp }}/windows11-guest-logs/**
           if-no-files-found: ignore
           retention-days: 2
