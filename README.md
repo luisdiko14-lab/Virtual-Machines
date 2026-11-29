@@ -71,9 +71,24 @@ Open **Actions → Launch Android 16 Browser Emulator → Run workflow**. It pro
 
 The workflow creates an Android 16 x86_64 emulator and publishes its noVNC desktop through a temporary Cloudflare Quick Tunnel. After the first session, AVD user data is restored from the Git-backed ZIP snapshot on later launches, preserving apps, settings and setup progress. Android 14 and Android 15 remain separate launchers.
 
+## Android 2.3 Gingerbread browser VM
+
+Open [the Android 2.3 Gingerbread launcher](android23.html), or go to **Actions → Launch Android 2.3 Gingerbread Browser VM → Run workflow**.
+
+Choose:
+- RAM: 2 GB, 6 GB or 8 GB.
+- Persistent virtual disk: 16 GB, 32 GB or 64 GB.
+- CPU: 1, 2 or 4 cores.
+- Session: 30 minutes up to 5 hours.
+
+The workflow boots a community Android-x86 Gingerbread ISO in QEMU/KVM and publishes its real display through noVNC and a temporary Cloudflare Quick Tunnel. On the first run, use the Android-x86 installer in the VM, install to the virtual IDE disk, choose ext3/ext4, and install GRUB. The workflow saves that virtual disk to the `vm-snapshots-android23` branch and restores it on later runs. The selected disk capacity can be changed between sessions; the workflow resizes the virtual disk while preserving its contents.
+
+This is a legacy community Android-x86 build, not a Google Play-certified device image. Some apps, TLS/network services and hardware features from modern Android devices are not supported. The ISO URL can be overridden in the workflow inputs if the default mirror is unavailable.
+
 ## Persistent VM snapshots
 
 Windows 10, Windows 11 and Android 16 save their VM data as ZIP archives when each workflow session ends, then push the archive to a dedicated Git branch:
+- Android 2.3: `vm-snapshots-android23`
 - Android 16: `vm-snapshots-android16`
 - Windows 10: `vm-snapshots-windows10`
 - Windows 11: `vm-snapshots-windows11`
