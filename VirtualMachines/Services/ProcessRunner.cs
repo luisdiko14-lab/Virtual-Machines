@@ -21,6 +21,11 @@ public static class ProcessRunner
         start.WorkingDirectory = workingDirectory ?? Environment.CurrentDirectory;
         start.Environment["ANDROID_HOME"] = AndroidSdkService.SdkRoot;
         start.Environment["ANDROID_SDK_ROOT"] = AndroidSdkService.SdkRoot;
+        if (!string.IsNullOrWhiteSpace(AndroidSdkService.JavaHome))
+        {
+            start.Environment["JAVA_HOME"] = AndroidSdkService.JavaHome;
+            start.Environment["PATH"] = Path.Combine(AndroidSdkService.JavaHome, "bin") + Path.PathSeparator + (start.Environment["PATH"] ?? Environment.GetEnvironmentVariable("PATH"));
+        }
         using var process = new Process { StartInfo = start };
         var output = new StringBuilder();
         var error = new StringBuilder();
