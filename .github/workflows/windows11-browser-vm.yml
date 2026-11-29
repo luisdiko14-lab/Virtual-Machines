@@ -233,6 +233,7 @@ jobs:
               if (( ALLOCATED_BYTES <= 67108864 )); then
                 cp "$WORK/windows11.qcow2" "$WORK/windows11-uninitialized-recovery.qcow2"
                 rm -f "$WORK/windows11.qcow2"
+                rm -f "$RUNNER_TEMP/windows11-snapshot-restored"
                 qemu-img create -f qcow2 "$WORK/windows11.qcow2" "${DISK_GB}G"
                 echo "::warning title=Fresh Windows setup required::The restored disk was uninitialized (under 64 MiB allocated). Its original image is retained in the snapshot recovery copy; starting Windows Setup on a fresh disk."
               else
