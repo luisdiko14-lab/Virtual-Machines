@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       windows_iso_url:
-        description: Microsoft Windows 11 English x64 ISO (temporary signed URL; may expire)
+        description: Windows 11 Pro x64 ISO (Internet Archive direct download)
         type: string
         required: true
-        default: 'https://software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_en-us_26300_9457.iso?t=4deaa6b4-ecd5-4f35-a426-69552e6e67e3&P1=1796055129&P2=602&P3=2&P4=QWQH%2f5j8bti5snj4PqbU9Pfbn8ki3ZQ0cG6%2fFtLwTtTPAMulhyqqLCpd6EHB32K%2fprf8YLU%2b1iFcyFrWYIE6WHlYGuyMxENfNO6u2RGWLw6w7Nopxo0fyp9WBSFaX6Rkvsa3VjLIRva49Alw5in3RpQVgbxRyNqGvIK%2f5bNmKkdtg7Cd%2bmVeG8B9vjs%2br3zqg%2f6qPPPKnh%2bXxaaEUi9rfU2N27SdlSwneepUUDqsWu0NrZAHZpl%2fYFH3CyktzcqK0u%2beijKhZ7yCewxW7hzHHahGOPwtcrhgH7IEAr8tSsLY3ar6mJViWFZh2SmW20zdmVnv6odDi46gNq7NWhq9Tw%3d%3d'
+        default: 'https://archive.org/download/windows-11-pro-x-64-bit-iso/windows%2011%20pro%20x64%20bit%20iso.iso'
       edition:
         description: Windows edition
         type: choice
@@ -88,7 +88,7 @@ jobs:
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
-          [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
+          [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com || "$ISO_HOST" == "archive.org" || "$ISO_HOST" == *.archive.org ]] || { echo "::error::ISO host must be Microsoft or Internet Archive."; exit 1; }
           [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
           TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
           MIN_HOST_RAM_MB=4096
