@@ -85,6 +85,23 @@ The workflow boots a community Android-x86 Gingerbread ISO in QEMU/KVM and publi
 
 This is a legacy community Android-x86 build, not a Google Play-certified device image. Some apps, TLS/network services and hardware features from modern Android devices are not supported. The ISO URL can be overridden in the workflow inputs if the default mirror is unavailable.
 
+## Additional browser virtual machines
+
+Four additional QEMU/KVM browser VMs are available from **Actions → Run workflow**:
+
+- **Ubuntu 24.04 LTS** — launch [Ubuntu 24.04 Browser VM](.github/workflows/ubuntu2404-browser-vm.yml). The first run boots the official Ubuntu Desktop installer ISO; install Ubuntu onto the virtual disk to keep the system between sessions.
+- **Windows XP** — launch [Windows XP Browser VM](.github/workflows/windowsxp-browser-vm.yml). Supply an HTTPS URL for your own legally obtained Windows XP ISO. No Windows installation media or product key is included, and activation/licensing remains the user's responsibility.
+- **ChromiumOS** — launch [ChromiumOS Browser VM](.github/workflows/chromiumos-browser-vm.yml). It downloads the prebuilt amd64-generic-vm-public image from the official ChromiumOS image archive and runs it in QEMU. This is open-source ChromiumOS, not Google's licensed ChromeOS product; Google-account sign-in and some Chromebook-only features may not be available in a generic VM.
+- **Kali Linux** — launch [Kali Linux Browser VM](.github/workflows/kali-browser-vm.yml). The first run boots the official Kali live ISO; use the installer in the desktop to install Kali onto the virtual disk.
+
+All four workflows provide selectable guest RAM, CPU, virtual disk size and session duration, publish the real QEMU display through noVNC and a temporary Cloudflare Quick Tunnel, and save a disk snapshot to a dedicated Git branch after the session. Snapshot branches:
+- Ubuntu 24.04: `vm-snapshots-ubuntu2404`
+- Windows XP: `vm-snapshots-windowsxp`
+- ChromiumOS: `vm-snapshots-chromiumos`
+- Kali Linux: `vm-snapshots-kali`
+
+The Cloudflare URLs are public while active. Anyone with the random URL can control the VM, so do not enter personal credentials or sensitive information. The Windows XP workflow requires the user to supply installation media; this repository does not distribute Windows XP.
+
 ## Persistent VM snapshots
 
 Windows 10, Windows 11 and Android 16 save their VM data as ZIP archives when each workflow session ends, then push the archive to a dedicated Git branch:
@@ -92,6 +109,10 @@ Windows 10, Windows 11 and Android 16 save their VM data as ZIP archives when ea
 - Android 16: `vm-snapshots-android16`
 - Windows 10: `vm-snapshots-windows10`
 - Windows 11: `vm-snapshots-windows11`
+- Ubuntu 24.04: `vm-snapshots-ubuntu2404`
+- Windows XP: `vm-snapshots-windowsxp`
+- ChromiumOS: `vm-snapshots-chromiumos`
+- Kali Linux: `vm-snapshots-kali`
 
 The next run downloads and extracts the latest ZIP before starting the VM. Large ZIP archives are split into 90 MiB Git files to stay below GitHub's 100 MiB per-file limit. Each save replaces the snapshot branch contents so it contains only the latest snapshot version, rather than accumulating every snapshot in branch history.
 
