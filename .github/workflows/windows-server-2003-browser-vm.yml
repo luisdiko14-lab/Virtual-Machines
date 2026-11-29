@@ -4,10 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       windows_server_2003_iso_url:
-        description: HTTPS URL to your legally obtained Windows Server 2003 ISO (Microsoft Windows Server 2003 SP2 x64 installation media)
+        description: Microsoft Windows Server 2003 R2 x64 trial Disc 1 (bootable installation media)
         type: string
         required: false
-        default: "https://download.microsoft.com/download/8/1/d/81d1f546-f951-45c5-964d-56bdbd758ba4/w2k3sp2_3959_usa_x64fre_spcd.iso"
+        default: "https://download.microsoft.com/download/F/9/D/F9DA93F8-2814-4B9B-A6A1-EA9B6B7E8BD6/X13-05825.img"
+      windows_server_2003_disc2_url:
+        description: Microsoft Windows Server 2003 R2 x64 trial Disc 2 (optional components)
+        type: string
+        required: false
+        default: "https://download.microsoft.com/download/F/9/D/F9DA93F8-2814-4B9B-A6A1-EA9B6B7E8BD6/X13-05774.img"
       ram_mb:
         description: Guest RAM (MB)
         type: choice
@@ -46,7 +51,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      ISO_URL: ${{ inputs.windows_server_2003_iso_url || 'https://download.microsoft.com/download/8/1/d/81d1f546-f951-45c5-964d-56bdbd758ba4/w2k3sp2_3959_usa_x64fre_spcd.iso' }}
+      ISO_URL: ${{ inputs.windows_server_2003_iso_url || 'https://download.microsoft.com/download/F/9/D/F9DA93F8-2814-4B9B-A6A1-EA9B6B7E8BD6/X13-05825.img' }}
+      DISC2_URL: ${{ inputs.windows_server_2003_disc2_url || 'https://download.microsoft.com/download/F/9/D/F9DA93F8-2814-4B9B-A6A1-EA9B6B7E8BD6/X13-05774.img' }}
       RAM_MB: ${{ inputs.ram_mb || '2048' }}
       DISK_GB: ${{ inputs.disk_gb || '20' }}
       CPU_CORES: ${{ inputs.cpu_cores || '2' }}
@@ -76,10 +82,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/windowsserver2003"
-          curl --fail --location --retry 4 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$RUNNER_TEMP/windowsserver2003/windowsserver2003.iso"
-          SIZE=$(stat -c%s "$RUNNER_TEMP/windowsserver2003/windowsserver2003.iso")
-          (( SIZE > 300000000 )) || { echo "::error::ISO is too small"; exit 1; }
-          file "$RUNNER_TEMP/windowsserver2003/windowsserver2003.iso"
+          curl --fail --location --retry 4 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$RUNNER_TEMP/windowsserver2003/windowsserver2003-disc1.iso"
+          SIZE=$(stat -c%s "$RUNNER_TEMP/windowsserver2003/windowsserver2003-disc1.iso")
+          (( SIZE > 300000000 )) || { echo "::error::Disc 1 download is too small"; exit 1; }
+          file "$RUNNER_TEMP/windowsserver2003/windowsserver2003-disc1.iso"
+          if [[ -n "$DISC2_URL" ]]; then
+            [[ "$DISC2_URL" == https://* ]] || { echo "::error::Disc 2 URL must use HTTPS"; exit 1; }
+            curl --fail --location --retry 4 --connect-timeout 30 --max-time 1800 "$DISC2_URL" -o "$RUNNER_TEMP/windowsserver2003/windowsserver2003-disc2.iso"
+            SIZE2=$(stat -c%s "$RUNNER_TEMP/windowsserver2003/windowsserver2003-disc2.iso")
+            (( SIZE2 > 100000000 )) || { echo "::error::Disc 2 download is too small"; exit 1; }
+            file "$RUNNER_TEMP/windowsserver2003/windowsserver2003-disc2.iso"
+          fi
 
       - name: Restore or create Windows Server 2003 disk
         env:
@@ -106,8 +119,10 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/windowsserver2003"
-          if [[ -f "$RUNNER_TEMP/windowsserver2003-restored" ]]; then BOOT=(-boot order=c); else BOOT=(-cdrom "$WORK/windowsserver2003.iso" -boot order=dc,menu=on); fi
-          qemu-system-x86_64 -name WindowsServer2003 -machine pc,accel=kvm -cpu qemu64 -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windowsserver2003.qcow2,format=qcow2,if=ide" "${BOOT[@]}" -vga cirrus -display none -vnc 127.0.0.1:0 -device qemu-xhci,id=usb -device usb-tablet -netdev user,id=net0 -device rtl8139,netdev=net0 -rtc base=localtime >/tmp/windowsserver2003-qemu.log 2>&1 &
+          if [[ -f "$RUNNER_TEMP/windowsserver2003-restored" ]]; then BOOT=(-boot order=c); else BOOT=(-drive "file=$WORK/windowsserver2003-disc1.iso,media=cdrom,if=ide,index=2" -boot order=d,menu=on); fi
+          EXTRA_CD=()
+          if [[ -s "$WORK/windowsserver2003-disc2.iso" ]]; then EXTRA_CD=(-drive "file=$WORK/windowsserver2003-disc2.iso,media=cdrom,if=ide,index=3"); fi
+          qemu-system-x86_64 -name WindowsServer2003 -machine pc,accel=kvm -cpu qemu64 -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windowsserver2003.qcow2,format=qcow2,if=ide,index=0" "${BOOT[@]}" "${EXTRA_CD[@]}" -vga cirrus -display none -vnc 127.0.0.1:0 -device qemu-xhci,id=usb -device usb-tablet -netdev user,id=net0 -device rtl8139,netdev=net0 -rtc base=localtime >/tmp/windowsserver2003-qemu.log 2>&1 &
           echo $! >/tmp/windowsserver2003-qemu.pid
           for i in $(seq 1 60); do kill -0 "$(cat /tmp/windowsserver2003-qemu.pid)" 2>/dev/null || { cat /tmp/windowsserver2003-qemu.log; exit 1; }; if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then exit 0; fi; sleep 2; done
           echo "::error::QEMU VNC did not start"; cat /tmp/windowsserver2003-qemu.log; exit 1
