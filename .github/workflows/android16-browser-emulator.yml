@@ -160,7 +160,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          AVD_NAME=VM_Android15_API36
+          AVD_NAME=VM_Android16_API36
           AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
           if ! printf 'no\n' | avdmanager create avd --name "$AVD_NAME" --package "system-images;android-36;${IMAGE_FLAVOR};x86_64" --device pixel_2 --path "$AVD_DIR" --force 2>&1 | tee /tmp/avd-create.log; then
             echo "avdmanager failed to create $AVD_NAME"
@@ -193,7 +193,7 @@ jobs:
           else
             grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=false/' "$AVD_CONFIG" || echo 'PlayStore.enabled=false' >> "$AVD_CONFIG"
           fi
-          echo "Configured Android 16 API 35 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
+          echo "Configured Android 16 API 36 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
           grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.lcd.density|hw.gpu.mode)=' "$AVD_CONFIG"
       - name: Enable and verify KVM hardware acceleration
         shell: bash
@@ -233,7 +233,7 @@ jobs:
           x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
           echo $! >/tmp/x11vnc.pid
           adb start-server
-          emulator -avd VM_Android15_API36 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          emulator -avd VM_Android16_API36 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
           echo $! >/tmp/emulator.pid
           if ! timeout 180 adb wait-for-device; then
             echo "ADB did not detect the emulator within 3 minutes"
@@ -258,7 +258,7 @@ jobs:
             exit 1
           fi
           adb shell settings put system accelerometer_rotation 0 || true
-          echo "Android 16 API 35 boot verified: sys.boot_completed=1"
+          echo "Android 16 API 36 boot verified: sys.boot_completed=1"
       - name: Start noVNC browser gateway
         shell: bash
         run: |
