@@ -101,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg
           [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
           sudo chmod 0666 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -161,8 +161,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
         run: |
           set -euo pipefail
+          if [[ -z "$VM_SNAPSHOT_KEY" ]]; then
+            echo "VM_SNAPSHOT_KEY is not configured; encrypted snapshot restore is disabled."
+            echo "run_id=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           ARTIFACT_ID="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '[.artifacts[] | select(.name == "windows10-vm-snapshot" and .expired == false)] | sort_by(.created_at) | reverse | .[0].id // ""')"
           RUN_ID=""
           if [[ -n "$ARTIFACT_ID" ]]; then
@@ -183,10 +189,16 @@ jobs:
 
       - name: Create VM disk and unattended Windows setup media
         shell: bash
+        env:
+          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
+          ENCRYPTED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2.gpg"
           RESTORED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
+          if [[ -s "$ENCRYPTED_DISK" && -n "$VM_SNAPSHOT_KEY" ]]; then
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --decrypt --output "$RESTORED_DISK" "$ENCRYPTED_DISK"
+          fi
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 10 system disk..."
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
@@ -361,6 +373,8 @@ jobs:
       - name: Save Windows 10 VM snapshot
         if: always()
         shell: bash
+        env:
+          VM_SNAPSHOT_KEY: ${{ secrets.VM_SNAPSHOT_KEY }}
         run: |
           set -euo pipefail
           DISK="$RUNNER_TEMP/win10/windows10.qcow2"
@@ -377,7 +391,12 @@ jobs:
                 sleep 5
               fi
             fi
-            echo "Windows 10 disk snapshot prepared at $DISK."
+            if [[ -n "$VM_SNAPSHOT_KEY" ]]; then
+              gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --symmetric --cipher-algo AES256 --compress-algo none --output "$RUNNER_TEMP/windows10-snapshot.qcow2.gpg" "$DISK"
+              echo "Saved encrypted Windows 10 disk snapshot."
+            else
+              echo "::warning::VM_SNAPSHOT_KEY is missing; Windows snapshot was not uploaded."
+            fi
           else
             echo "No Windows virtual disk exists; skipping snapshot."
           fi
@@ -388,7 +407,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows10-vm-snapshot
-          path: ${{ runner.temp }}/win10/windows10.qcow2
+          path: ${{ runner.temp }}/windows10-snapshot.qcow2.gpg
           if-no-files-found: ignore
           retention-days: 90
 
