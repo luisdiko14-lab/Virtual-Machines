@@ -381,16 +381,12 @@ jobs:
               sleep 5
             fi
           fi
-          zip -q "$RUNNER_TEMP/windows10-disk.zip" "$DISK"
+          (cd "$RUNNER_TEMP/win10" && zip -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
           git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windows10; then
-            git -C "$STORE" checkout -q -B vm-snapshots-windows10 FETCH_HEAD
-          else
-            git -C "$STORE" checkout -q --orphan vm-snapshots-windows10
-          fi
+          git -C "$STORE" checkout -q --orphan vm-snapshots-windows10
           find "$STORE" -maxdepth 1 -type f -name 'windows10-disk.zip.part-*' -delete
           split -b 90m -d -a 3 "$RUNNER_TEMP/windows10-disk.zip" "$STORE/windows10-disk.zip.part-"
           git -C "$STORE" config user.name "github-actions[bot]"
