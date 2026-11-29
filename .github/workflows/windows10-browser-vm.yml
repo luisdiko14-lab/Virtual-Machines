@@ -377,20 +377,19 @@ jobs:
                 sleep 5
               fi
             fi
-            cp "$DISK" "$RUNNER_TEMP/windows10-snapshot.qcow2"
-            echo "Windows 10 disk snapshot prepared."
+            echo "Windows 10 disk snapshot prepared at $DISK."
           else
             echo "No Windows virtual disk exists; skipping snapshot."
           fi
 
       - name: Upload Windows 10 VM snapshot
         id: upload_snapshot
-        if: always() && hashFiles('${{ runner.temp }}/windows10-snapshot.qcow2') != ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows10-vm-snapshot
-          path: ${{ runner.temp }}/windows10-snapshot.qcow2
-          if-no-files-found: error
+          path: ${{ runner.temp }}/win10/windows10.qcow2
+          if-no-files-found: ignore
           retention-days: 90
 
       - name: Keep only the newest Windows 10 snapshot
