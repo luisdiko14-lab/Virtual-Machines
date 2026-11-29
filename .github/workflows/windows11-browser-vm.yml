@@ -292,7 +292,7 @@ jobs:
               if grep -Eiq 'Press any key to boot from CD or DVD' /tmp/win-screen.txt; then
                 if [[ ! -f /tmp/win11-boot-prompt-answered ]]; then
                   echo "Windows ISO boot prompt detected; sending Enter through QEMU monitor."
-                  printf 'sendkey ret\\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+                  printf 'sendkey ret\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
                   touch /tmp/win11-boot-prompt-answered
                   sleep 5
                 fi
