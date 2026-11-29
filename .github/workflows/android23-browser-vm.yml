@@ -145,11 +145,11 @@ jobs:
             -name Android23Gingerbread \
             -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" \
             -drive "file=$WORK/android23-disk.qcow2,format=qcow2,if=ide,index=0" \
-            -cdrom "$WORK/android23.iso" -boot order=c,d,menu=on \
+            -cdrom "$WORK/android23.iso" -boot order=cd,menu=on \
             -vga std -display none -vnc 127.0.0.1:0 \
             -device usb-ehci,id=usb -device usb-tablet,bus=usb.0 -device usb-kbd,bus=usb.0 \
             -netdev user,id=net0 -device e1000,netdev=net0 \
-            -rtc base=localtime -no-reboot >/tmp/android23-qemu.log 2>&1 &
+            -rtc base=localtime >/tmp/android23-qemu.log 2>&1 &
           echo $! >/tmp/android23-qemu.pid
           sleep 8
           kill -0 "$(cat /tmp/android23-qemu.pid)" || { cat /tmp/android23-qemu.log; exit 1; }
