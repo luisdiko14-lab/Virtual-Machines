@@ -465,6 +465,7 @@ jobs:
           done
           echo "Requested session duration completed."
       - name: Save Android 16 VM snapshot
+        id: save_snapshot
         if: always()
         shell: bash
         env:
@@ -483,18 +484,21 @@ jobs:
               tar -czf "$RUNNER_TEMP/android16-avd.tar.gz" -C "$ANDROID_AVD_HOME" "${AVD_NAME}.avd" "${AVD_NAME}.ini" -C "$RUNNER_TEMP" android16-image-flavor.txt
               gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --symmetric --cipher-algo AES256 --compress-algo none --output "$RUNNER_TEMP/android16-avd.tar.gz.gpg" "$RUNNER_TEMP/android16-avd.tar.gz"
               rm -f "$RUNNER_TEMP/android16-avd.tar.gz"
+              echo "ready=true" >> "$GITHUB_OUTPUT"
               echo "Saved encrypted Android 16 snapshot ($ANDROID_IMAGE_FLAVOR)."
             else
+              echo "ready=false" >> "$GITHUB_OUTPUT"
               echo "::warning::VM_SNAPSHOT_KEY is not configured; Android snapshot was not uploaded."
             fi
 
           else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "No Android AVD directory exists; skipping snapshot."
           fi
 
       - name: Upload Android 16 VM snapshot
         id: upload_snapshot
-        if: always()
+        if: always() && steps.save_snapshot.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: android16-vm-snapshot
