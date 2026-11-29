@@ -371,6 +371,7 @@ jobs:
           echo "Requested Windows session duration completed."
 
       - name: Save Windows 10 VM snapshot
+        id: save_snapshot
         if: always()
         shell: bash
         env:
@@ -393,17 +394,20 @@ jobs:
             fi
             if [[ -n "$VM_SNAPSHOT_KEY" ]]; then
               gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_SNAPSHOT_KEY" --symmetric --cipher-algo AES256 --compress-algo none --output "$RUNNER_TEMP/windows10-snapshot.qcow2.gpg" "$DISK"
+              echo "ready=true" >> "$GITHUB_OUTPUT"
               echo "Saved encrypted Windows 10 disk snapshot."
             else
+              echo "ready=false" >> "$GITHUB_OUTPUT"
               echo "::warning::VM_SNAPSHOT_KEY is missing; Windows snapshot was not uploaded."
             fi
           else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "No Windows virtual disk exists; skipping snapshot."
           fi
 
       - name: Upload Windows 10 VM snapshot
         id: upload_snapshot
-        if: always()
+        if: always() && steps.save_snapshot.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: windows10-vm-snapshot
