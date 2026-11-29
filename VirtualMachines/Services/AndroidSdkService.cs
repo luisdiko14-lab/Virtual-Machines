@@ -137,7 +137,9 @@ public sealed class AndroidSdkService
         { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(EmulatorExe)! };
         start.Environment["ANDROID_HOME"] = SdkRoot;
         start.Environment["ANDROID_SDK_ROOT"] = SdkRoot;
-        System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Windows could not start the Android Emulator.");
+        var launched = System.Diagnostics.Process.Start(start);
+        if (launched is null) throw new InvalidOperationException("Windows could not start the Android Emulator.");
+        launched.Dispose();
         Report("Android Emulator launched. First boot can take several minutes.");
         return Task.CompletedTask;
     }
