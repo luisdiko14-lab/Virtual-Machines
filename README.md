@@ -91,12 +91,14 @@ Four additional QEMU/KVM browser VMs are available from **Actions → Run workfl
 
 - **Ubuntu 24.04 LTS** — launch [Ubuntu 24.04 Browser VM](.github/workflows/ubuntu2404-browser-vm.yml). The first run boots the official Ubuntu Desktop installer ISO; install Ubuntu onto the virtual disk to keep the system between sessions.
 - **Windows XP** — launch [Windows XP Browser VM](.github/workflows/windowsxp-browser-vm.yml). Supply an HTTPS URL for your own legally obtained Windows XP ISO. No Windows installation media or product key is included, and activation/licensing remains the user's responsibility.
+- **Windows Server 2003 SP2 x64** — launch [Windows Server 2003 Browser VM](.github/workflows/windows-server-2003-browser-vm.yml). The Microsoft ISO URL supplied by the project is prefilled as the default; you can override it with another HTTPS ISO URL.
 - **ChromiumOS** — launch [ChromiumOS Browser VM](.github/workflows/chromiumos-browser-vm.yml). It downloads the prebuilt amd64-generic-vm-public image from the official ChromiumOS image archive and runs it in QEMU. This is open-source ChromiumOS, not Google's licensed ChromeOS product; Google-account sign-in and some Chromebook-only features may not be available in a generic VM.
 - **Kali Linux** — launch [Kali Linux Browser VM](.github/workflows/kali-browser-vm.yml). The first run boots the official Kali live ISO; use the installer in the desktop to install Kali onto the virtual disk.
 
 All four workflows provide selectable guest RAM, CPU, virtual disk size and session duration, publish the real QEMU display through noVNC and a temporary Cloudflare Quick Tunnel, and save a disk snapshot to a dedicated Git branch after the session. Snapshot branches:
 - Ubuntu 24.04: `vm-snapshots-ubuntu2404`
 - Windows XP: `vm-snapshots-windowsxp`
+- Windows Server 2003: `vm-snapshots-windowsserver2003`
 - ChromiumOS: `vm-snapshots-chromiumos`
 - Kali Linux: `vm-snapshots-kali`
 
