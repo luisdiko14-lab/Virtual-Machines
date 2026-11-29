@@ -1,0 +1,251 @@
+name: Launch Ubuntu 24.04 LTS Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      ram_mb:
+        description: Guest RAM (MB)
+        type: choice
+        required: true
+        default: "4096"
+        options: ["2048", "4096", "6144", "8192"]
+      disk_gb:
+        description: Virtual disk capacity (GB)
+        type: choice
+        required: true
+        default: "40"
+        options: ["32", "40", "64", "100"]
+      cpu_cores:
+        description: Virtual CPU cores
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      session_minutes:
+        description: Browser session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240", "300"]
+      iso_url:
+        description: Optional HTTPS installer ISO URL override
+        type: string
+        required: false
+        default: "https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ubuntu2404-browser-vm
+  cancel-in-progress: false
+
+jobs:
+  vm:
+    name: Ubuntu 24.04 LTS · Browser VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      RAM_MB: ${{ inputs.ram_mb || '4096' }}
+      DISK_GB: ${{ inputs.disk_gb || '40' }}
+      CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+      SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+      ISO_URL: ${{ inputs.iso_url || 'https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso' }}
+    steps:
+      - name: Validate configuration and runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RAM_MB" =~ ^(2048|4096|6144|8192)$ ]]
+          [[ "$DISK_GB" =~ ^(32|40|64|100)$ ]]
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]]
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]]
+          [[ "$ISO_URL" == https://* ]] || { echo "::error::Installer URL must use HTTPS"; exit 1; }
+          TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          (( RAM_MB <= TOTAL_RAM_MB - 4096 )) || { echo "::error::Not enough runner RAM for this guest setting"; exit 1; }
+          (( CPU_CORES <= $(nproc) )) || { echo "::error::CPU setting exceeds runner capacity"; exit 1; }
+          echo "Ubuntu 24.04 LTS: RAM=$RAM_MB MB, disk=$DISK_GB GB, CPU=$CPU_CORES, session=$SESSION_MINUTES minutes"
+
+      - name: Install QEMU and browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils novnc websockify curl git zip unzip
+          [[ -e /dev/kvm ]] || { echo "::error::GitHub runner does not expose /dev/kvm"; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - name: Free runner disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+
+      - name: Download and validate Ubuntu 24.04 LTS installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/ubuntu2404"
+          mkdir -p "$WORK"
+          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 2400 "$ISO_URL" -o "$WORK/ubuntu2404.iso"
+          SIZE=$(stat -c%s "$WORK/ubuntu2404.iso")
+          (( SIZE > 1000000000 )) || { echo "::error::Downloaded file is too small to be a valid installer image"; file "$WORK/ubuntu2404.iso"; exit 1; }
+          file "$WORK/ubuntu2404.iso" | grep -Eiq 'ISO 9660|bootable' || { echo "::error::Download is not a bootable ISO"; exit 1; }
+          echo "Installer image: $((SIZE/1024/1024)) MiB"
+
+      - name: Restore previous VM disk or create a new disk
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/ubuntu2404"
+          STORE="$RUNNER_TEMP/ubuntu2404-snapshot-store"
+          RESTORE="$RUNNER_TEMP/ubuntu2404-restore"
+          mkdir -p "$STORE" "$RESTORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-ubuntu2404; then
+            git -C "$STORE" checkout -q -B snapshot FETCH_HEAD
+            if compgen -G "$STORE/ubuntu2404-disk.zip.part-*" >/dev/null; then
+              cat "$STORE"/ubuntu2404-disk.zip.part-* > "$RESTORE/disk.zip"
+              unzip -q "$RESTORE/disk.zip" -d "$RESTORE"
+              test -s "$RESTORE/ubuntu2404.qcow2"
+              cp "$RESTORE/ubuntu2404.qcow2" "$WORK/ubuntu2404.qcow2"
+              touch "$RUNNER_TEMP/ubuntu2404-restored"
+              echo "Restored the previous Ubuntu 24.04 LTS installation."
+            fi
+          else
+            echo "No previous snapshot; first launch will boot the installer."
+          fi
+          if [[ ! -s "$WORK/ubuntu2404.qcow2" ]]; then
+            qemu-img create -f qcow2 "$WORK/ubuntu2404.qcow2" "${DISK_GB}G"
+          else
+            CURRENT=$(qemu-img info --output=json "$WORK/ubuntu2404.qcow2" | jq -r '."virtual-size"')
+            REQUESTED=$((DISK_GB*1024*1024*1024))
+            if (( REQUESTED > CURRENT )); then qemu-img resize "$WORK/ubuntu2404.qcow2" "${DISK_GB}G"; fi
+          fi
+
+      - name: Start Ubuntu 24.04 LTS VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/ubuntu2404"
+          if [[ -f "$RUNNER_TEMP/ubuntu2404-restored" ]]; then
+            BOOT_ARGS=(-boot order=c,menu=on)
+            echo "Booting the saved operating system from disk."
+          else
+            BOOT_ARGS=(-cdrom "$WORK/ubuntu2404.iso" -boot order=dc,menu=on)
+            echo "Booting installer/live media. Install the OS onto the virtual disk to preserve it between sessions."
+          fi
+          qemu-system-x86_64 \
+            -name "Ubuntu24.04LTS" \
+            -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" \
+            -drive "file=$WORK/ubuntu2404.qcow2,format=qcow2,if=ide,index=0" \
+            "${BOOT_ARGS[@]}" \
+            -vga std -display none -vnc 127.0.0.1:0 \
+            -device qemu-xhci -device usb-tablet -device usb-kbd \
+            -netdev user,id=net0 -device e1000,netdev=net0 \
+            -rtc base=utc >/tmp/ubuntu2404-qemu.log 2>&1 &
+          echo $! >/tmp/ubuntu2404-qemu.pid
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/ubuntu2404-qemu.pid)" 2>/dev/null || { cat /tmp/ubuntu2404-qemu.log; exit 1; }
+            if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::QEMU VNC did not start"
+          cat /tmp/ubuntu2404-qemu.log
+          exit 1
+
+      - name: Start noVNC browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          HTML=$(find /usr/share -type f -name vnc.html -print -quit)
+          [[ -n "$HTML" ]] || { echo "::error::noVNC client missing"; exit 1; }
+          websockify --web="$(dirname "$HTML")" 6080 127.0.0.1:5900 >/tmp/ubuntu2404-websockify.log 2>&1 &
+          echo $! >/tmp/ubuntu2404-websockify.pid
+          for attempt in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && exit 0
+            sleep 1
+          done
+          cat /tmp/ubuntu2404-websockify.log
+          exit 1
+
+      - name: Publish browser desktop through Cloudflare Quick Tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >/tmp/ubuntu2404-cloudflared.log 2>&1 &
+          echo $! >/tmp/ubuntu2404-cloudflared.pid
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/ubuntu2404-cloudflared.log | head -1 || true)
+            [[ -n "$URL" ]] && break
+            kill -0 "$(cat /tmp/ubuntu2404-cloudflared.pid)" 2>/dev/null || { cat /tmp/ubuntu2404-cloudflared.log; exit 1; }
+            sleep 2
+          done
+          [[ -n "$URL" ]] || { echo "::error::Cloudflare tunnel did not start"; cat /tmp/ubuntu2404-cloudflared.log; exit 1; }
+          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "PUBLIC_UBUNTU_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          echo "::notice title=Ubuntu 24.04 LTS browser VM::$PUBLIC_URL"
+          echo "Browser desktop: $PUBLIC_URL"
+
+      - name: Keep Ubuntu 24.04 LTS session alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Open the browser URL printed above. Keep this job running while using the VM."
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/ubuntu2404-qemu.pid /tmp/ubuntu2404-websockify.pid /tmp/ubuntu2404-cloudflared.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::VM service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null; echo "Session healthy: $minute/$SESSION_MINUTES minutes"; fi
+          done
+
+      - name: Save Ubuntu 24.04 LTS disk snapshot
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/ubuntu2404"
+          [[ -s "$WORK/ubuntu2404.qcow2" ]] || { echo "No VM disk to save"; exit 0; }
+          if [[ -f /tmp/ubuntu2404-qemu.pid ]] && kill -0 "$(cat /tmp/ubuntu2404-qemu.pid)" 2>/dev/null; then
+            kill "$(cat /tmp/ubuntu2404-qemu.pid)" || true
+            sleep 4
+          fi
+          qemu-img check "$WORK/ubuntu2404.qcow2" || true
+          SAVE="$RUNNER_TEMP/ubuntu2404-snapshot-save"
+          mkdir -p "$SAVE"
+          cd "$SAVE"
+          zip -q -1 "ubuntu2404-disk.zip" "$WORK/ubuntu2404.qcow2"
+          split -b 90m -d -a 3 "ubuntu2404-disk.zip" "ubuntu2404-disk.zip.part-"
+          rm "ubuntu2404-disk.zip"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan snapshot
+          git add ubuntu2404-disk.zip.part-*
+          git commit -m "Save Ubuntu 24.04 LTS VM disk snapshot"
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          git push --force origin HEAD:vm-snapshots-ubuntu2404
+
+      - name: Upload VM diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ubuntu2404-vm-diagnostics
+          path: |
+            /tmp/ubuntu2404-qemu.log
+            /tmp/ubuntu2404-websockify.log
+            /tmp/ubuntu2404-cloudflared.log
+          if-no-files-found: ignore
+          retention-days: 3
