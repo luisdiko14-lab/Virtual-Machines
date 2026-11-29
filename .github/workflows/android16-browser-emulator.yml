@@ -199,6 +199,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
+          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
         run: |
           set -euo pipefail
           STORE="$RUNNER_TEMP/android16-snapshot-store"
@@ -454,16 +458,17 @@ jobs:
             sleep 2
           done
           printf '%s\n' "$ANDROID_IMAGE_FLAVOR" > "$RUNNER_TEMP/android16-image-flavor.txt"
-          zip -qr "$RUNNER_TEMP/android16-avd.zip" "$AVD_DIR" "$ANDROID_AVD_HOME/${AVD_NAME}.ini" "$RUNNER_TEMP/android16-image-flavor.txt"
+          STAGE="$RUNNER_TEMP/android16-snapshot-stage"
+          mkdir -p "$STAGE"
+          cp -a "$AVD_DIR" "$STAGE/"
+          cp "$ANDROID_AVD_HOME/${AVD_NAME}.ini" "$STAGE/"
+          cp "$RUNNER_TEMP/android16-image-flavor.txt" "$STAGE/"
+          (cd "$STAGE" && zip -qr "$RUNNER_TEMP/android16-avd.zip" .)
           STORE="$RUNNER_TEMP/android16-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
           git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-android16; then
-            git -C "$STORE" checkout -q -B vm-snapshots-android16 FETCH_HEAD
-          else
-            git -C "$STORE" checkout -q --orphan vm-snapshots-android16
-          fi
+          git -C "$STORE" checkout -q --orphan vm-snapshots-android16
           find "$STORE" -maxdepth 1 -type f -name 'android16-avd.zip.part-*' -delete
           split -b 90m -d -a 3 "$RUNNER_TEMP/android16-avd.zip" "$STORE/android16-avd.zip.part-"
           git -C "$STORE" config user.name "github-actions[bot]"
