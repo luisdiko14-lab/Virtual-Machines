@@ -37,7 +37,7 @@
                 <Border Width="34" Height="9" CornerRadius="5" Background="#FF080B12" HorizontalAlignment="Center" Margin="0,7,0,0"/>
                 <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
                   <TextBlock Text="14" FontSize="42" FontWeight="Light" HorizontalAlignment="Center"/>
-                  <TextBlock Text="ANDROID" FontSize="8" FontWeight="Bold" Foreground="#FFBFCBFA" HorizontalAlignment="Center" CharacterSpacing="180"/>
+                  <TextBlock Text="ANDROID" FontSize="8" FontWeight="Bold" Foreground="#FFBFCBFA" HorizontalAlignment="Center"/>
                 </StackPanel>
               </Grid>
             </Border>
