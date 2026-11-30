@@ -252,7 +252,7 @@ jobs:
           hw.gpu.enabled=yes
           hw.gpu.mode=$GRAPHICS
           hw.keyboard=yes
-          disk.dataPartition.size=4G
+          disk.dataPartition.size=32G
           EOF
           if [[ "$GOOGLE_VARIANT" == "play_store" ]]; then
             grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=true/' "$AVD_CONFIG" || echo 'PlayStore.enabled=true' >> "$AVD_CONFIG"
