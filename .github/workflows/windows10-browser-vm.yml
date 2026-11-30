@@ -365,17 +365,17 @@ jobs:
             root ${NOVNC_WEB_DIR};
             client_max_body_size 8k;
             location = /control { return 302 /control/; }
-            location /control/ { proxy_pass http://127.0.0.1:8765/; proxy_set_header Host $host; }
-            location /api/ { proxy_pass http://127.0.0.1:8765/api/; proxy_set_header Host $host; }
+            location /control/ { proxy_pass http://127.0.0.1:8765/; proxy_set_header Host \$host; }
+            location /api/ { proxy_pass http://127.0.0.1:8765/api/; proxy_set_header Host \$host; }
             location = /health { proxy_pass http://127.0.0.1:8765/health; }
             location /websockify {
               proxy_pass http://127.0.0.1:6081;
               proxy_http_version 1.1;
-              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Upgrade \$http_upgrade;
               proxy_set_header Connection "Upgrade";
               proxy_read_timeout 3600s;
             }
-            location / { try_files $uri $uri/ =404; }
+            location / { try_files \$uri \$uri/ =404; }
           }
           NGINX
           sudo ln -sf /etc/nginx/sites-available/windows-vm /etc/nginx/sites-enabled/windows-vm
