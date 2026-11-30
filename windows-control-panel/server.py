@@ -57,7 +57,7 @@ def _read_monitor_prompt(sock, timeout=8):
 
 
 def _monitor_command(sock, command):
-    sock.sendall((command + "\\n").encode("ascii"))
+    sock.sendall((command + "\n").encode("ascii"))
     return _read_monitor_prompt(sock)
 
 
