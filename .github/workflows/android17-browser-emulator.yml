@@ -355,6 +355,18 @@ jobs:
             echo "This Android image does not expose adbd root; continuing with Package Manager user-0 controls."
           fi
 
+          # Capture the actual Android UI after provisioning so the artifact
+          # proves whether the phone is at the launcher or an onboarding screen.
+          adb shell settings get global device_provisioned | tee /tmp/android17-device-provisioned.txt
+          adb shell settings get secure user_setup_complete | tee /tmp/android17-user-setup-complete.txt
+          adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | tee /tmp/android17-focus.txt || true
+          adb shell pm list packages -u | grep -Ei 'setupwizard|googlesdksetup|launcher' > /tmp/android17-setup-packages.txt || true
+          adb logcat -d -t 2500 | grep -Ei 'setupwizard|provision|launcher|FATAL EXCEPTION' > /tmp/android17-setup-logcat.txt || true
+          adb exec-out screencap -p > /tmp/android17-first-run.png || true
+          adb shell uiautomator dump /sdcard/android17-window.xml >/dev/null 2>&1 || true
+          adb pull /sdcard/android17-window.xml /tmp/android17-first-run.xml >/dev/null 2>&1 || true
+          echo "Android startup screenshot and UI diagnostics captured."
+
           # Wait for the real Android Emulator GUI window (not just its ADB
           # process) and position it inside the VNC desktop.
           EMULATOR_WINDOW=""
