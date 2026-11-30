@@ -99,7 +99,7 @@ jobs:
             cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
             CANDIDATE_PID=$!
             for attempt in $(seq 1 45); do
-              URL="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' "$LOG" | head -1 || true)"
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
               if [[ -n "$URL" ]]; then
                 TUNNEL_PID="$CANDIDATE_PID"
                 cp "$LOG" /tmp/cloudflared.log
