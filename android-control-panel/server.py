@@ -52,12 +52,18 @@ def status():
 
 def packages(kind):
     flag = {"system": "-s", "user": "-3", "all": None}.get(kind, "-s")
-    args = ["shell", "pm", "list", "packages"]
+    args = ["shell", "pm", "list", "packages", "-u"]
     if flag: args.append(flag)
     output = adb(*args)
+    installed_args = ["shell", "pm", "list", "packages"]
+    if flag: installed_args.append(flag)
+    installed_output = adb(*installed_args)
+    installed = {line.split(":", 1)[1].strip() for line in installed_output.splitlines()
+                 if line.startswith("package:")}
     result = sorted({line.split(":", 1)[1].strip() for line in output.splitlines()
                      if line.startswith("package:")})
-    return [{"package": p, "label": p.rsplit(".", 1)[-1].replace("_", " ").title(), "protected": p in BLOCKED} for p in result]
+    return [{"package": p, "label": p.rsplit(".", 1)[-1].replace("_", " ").title(),
+             "installed": p in installed, "protected": p in BLOCKED} for p in result]
 
 def action(data):
     name = data.get("action")
