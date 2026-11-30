@@ -137,16 +137,6 @@ jobs:
           DEVICE_MODEL: ${{ inputs.device_model || 'samsung_s26_ultra' }}
         run: |
           set -euo pipefail
-          case "$DEVICE_MODEL" in
-            samsung_s26_ultra) DEVICE_NAME="Galaxy S26 Ultra"; DEVICE_MANUFACTURER="samsung" ;;
-            samsung_s25_ultra) DEVICE_NAME="Galaxy S25 Ultra"; DEVICE_MANUFACTURER="samsung" ;;
-            samsung_z_fold7) DEVICE_NAME="Galaxy Z Fold7"; DEVICE_MANUFACTURER="samsung" ;;
-            pixel_10_pro) DEVICE_NAME="Pixel 10 Pro"; DEVICE_MANUFACTURER="Google" ;;
-            pixel_9_pro) DEVICE_NAME="Pixel 9 Pro"; DEVICE_MANUFACTURER="Google" ;;
-            pixel_8_pro) DEVICE_NAME="Pixel 8 Pro"; DEVICE_MANUFACTURER="Google" ;;
-            *) echo "Unsupported device model: $DEVICE_MODEL"; exit 1 ;;
-          esac
-          DEVICE_DISPLAY_NAME="$DEVICE_MANUFACTURER $DEVICE_NAME - Android 17"
           case "$GOOGLE_VARIANT" in
             play_store) IMAGE_FLAVOR="google_apis_playstore"; IMAGE_LABEL="Google Play Store + Play services" ;;
             play_services) IMAGE_FLAVOR="google_apis"; IMAGE_LABEL="Google Play services only (no Play Store)" ;;
@@ -180,8 +170,19 @@ jobs:
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
           STORAGE_GB: ${{ inputs.storage_gb || '8' }}
           GOOGLE_VARIANT: ${{ inputs.google_variant || 'play_store' }}
+          DEVICE_MODEL: ${{ inputs.device_model || 'samsung_s26_ultra' }}
         run: |
           set -euo pipefail
+          case "$DEVICE_MODEL" in
+            samsung_s26_ultra) DEVICE_NAME="Galaxy S26 Ultra"; DEVICE_MANUFACTURER="samsung" ;;
+            samsung_s25_ultra) DEVICE_NAME="Galaxy S25 Ultra"; DEVICE_MANUFACTURER="samsung" ;;
+            samsung_z_fold7) DEVICE_NAME="Galaxy Z Fold7"; DEVICE_MANUFACTURER="samsung" ;;
+            pixel_10_pro) DEVICE_NAME="Pixel 10 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            pixel_9_pro) DEVICE_NAME="Pixel 9 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            pixel_8_pro) DEVICE_NAME="Pixel 8 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            *) echo "Unsupported device model: $DEVICE_MODEL"; exit 1 ;;
+          esac
+          DEVICE_DISPLAY_NAME="$DEVICE_MANUFACTURER $DEVICE_NAME - Android 17"
           case "$GOOGLE_VARIANT" in
             play_store) IMAGE_FLAVOR="google_apis_playstore" ;;
             play_services) IMAGE_FLAVOR="google_apis" ;;
