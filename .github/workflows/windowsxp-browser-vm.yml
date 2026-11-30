@@ -137,7 +137,7 @@ jobs:
           done
 
       - name: Save Windows XP disk snapshot
-        if: always()
+        if: success()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
