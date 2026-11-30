@@ -309,30 +309,7 @@ jobs:
           fi
           adb shell settings put system accelerometer_rotation 0 || true
 
-          # Mirror the real Android display as a borderless, fullscreen phone.
-          # The emulator itself runs headless; scrcpy forwards browser/VNC pointer
-          # input back to Android, avoiding the emulator's desktop window and frame.
-          echo "Starting fullscreen Android phone display with scrcpy..."
-          scrcpy --fullscreen --window-borderless --window-title 'Android Phone' --no-audio --stay-awake >/tmp/scrcpy.log 2>&1 &
-          echo $! >/tmp/scrcpy.pid
-          PHONE_WINDOW=""
-          for attempt in $(seq 1 30); do
-            PHONE_WINDOW="$(xdotool search --onlyvisible --name '^Android Phone 2>/dev/null | head -1 || true)"
-            [[ -n "$PHONE_WINDOW" ]] && break
-            if ! kill -0 "$(cat /tmp/scrcpy.pid)" 2>/dev/null; then
-              echo "scrcpy exited before opening the phone display"
-              cat /tmp/scrcpy.log || true
-              exit 1
-            fi
-            sleep 1
-          done
-          if [[ -z "$PHONE_WINDOW" ]]; then
-            echo "Fullscreen Android phone window did not appear"
-            cat /tmp/scrcpy.log || true
-            exit 1
-          fi
-          wmctrl -ir "$PHONE_WINDOW" -b add,fullscreen 2>/dev/null || true
-          echo "Android phone display is fullscreen at ${WIDTH}x${HEIGHT}; browser touch input is forwarded through scrcpy."
+
 
           if [[ ! -f "$RUNNER_TEMP/android17-snapshot-restored" ]]; then
             # This AVD is newly created for every workflow run. Explicitly leave
@@ -401,6 +378,46 @@ jobs:
           else
             echo "Existing Android user data restored; preserving setup completion and device state."
           fi
+
+          # Mirror the real Android display as a borderless, fullscreen phone.
+          # The emulator itself runs headless; scrcpy forwards browser/VNC pointer
+          # input back to Android, avoiding the emulator's desktop window and frame.
+          echo "Starting fullscreen Android phone display with scrcpy..."
+          scrcpy --fullscreen --window-borderless --window-title 'Android Phone' --no-audio --stay-awake >/tmp/scrcpy.log 2>&1 &
+          echo $! >/tmp/scrcpy.pid
+          PHONE_WINDOW=""
+          for attempt in $(seq 1 30); do
+            PHONE_WINDOW="$(xdotool search --onlyvisible --name '^Android Phone
+            [[ -n "$PHONE_WINDOW" ]] && break
+            if ! kill -0 "$(cat /tmp/scrcpy.pid)" 2>/dev/null; then
+              echo "scrcpy exited before opening the phone display"
+              cat /tmp/scrcpy.log || true
+              exit 1
+            fi
+            sleep 1
+          done
+          if [[ -z "$PHONE_WINDOW" ]]; then
+            echo "Fullscreen Android phone window did not appear"
+            cat /tmp/scrcpy.log || true
+            exit 1
+          fi
+          wmctrl -ir "$PHONE_WINDOW" -b add,fullscreen 2>/dev/null || true
+          echo "Android phone display is fullscreen at ${WIDTH}x${HEIGHT}; browser touch input is forwarded through scrcpy." 2>/dev/null | head -1 || true)"
+            [[ -n "$PHONE_WINDOW" ]] && break
+            if ! kill -0 "$(cat /tmp/scrcpy.pid)" 2>/dev/null; then
+              echo "scrcpy exited before opening the phone display"
+              cat /tmp/scrcpy.log || true
+              exit 1
+            fi
+            sleep 1
+          done
+          if [[ -z "$PHONE_WINDOW" ]]; then
+            echo "Fullscreen Android phone window did not appear"
+            cat /tmp/scrcpy.log || true
+            exit 1
+          fi
+          wmctrl -ir "$PHONE_WINDOW" -b add,fullscreen 2>/dev/null || true
+          echo "Android phone display is fullscreen at ${WIDTH}x${HEIGHT}; browser touch input is forwarded through scrcpy."
       - name: Start noVNC browser gateway
         shell: bash
         run: |
