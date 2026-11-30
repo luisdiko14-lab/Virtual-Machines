@@ -560,7 +560,7 @@ jobs:
             fi
           fi
           echo "Creating snapshot archive (fast compression)..."
-          if [[ "$DISK_GB" == "10000" ]]; then
+          if [[ -s "$RUNNER_TEMP/win10/OVMF_VARS.fd" ]]; then
             (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 OVMF_VARS.fd)
           else
             (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
