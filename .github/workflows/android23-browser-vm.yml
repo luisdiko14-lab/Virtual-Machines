@@ -233,7 +233,7 @@ jobs:
           echo "Requested Android 2.3 session duration completed."
 
       - name: Save Android 2.3 virtual disk snapshot
-        if: always()
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
