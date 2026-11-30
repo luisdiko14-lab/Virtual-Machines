@@ -172,7 +172,7 @@ jobs:
             TUNNEL_PID=$!
             echo "$TUNNEL_PID" >/tmp/win-cloudflared.pid
             for attempt in $(seq 1 45); do
-              URL="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' "$LOG" | head -1 || true)"
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
               [[ -n "$URL" ]] && break
               if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
               sleep 2
