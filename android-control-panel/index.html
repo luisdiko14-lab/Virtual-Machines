@@ -30,6 +30,32 @@ async async function act(data){say('Working…');try{const r=await api('/api/act
 function setBattery(){act({action:'battery',level:+batteryLevel.value,state:batteryMode.value})}
 async function refresh(){try{const s=await api('/api/status');deviceName.textContent=s.model+' · Android '+s.android; if(s.battery!==null){batteryMetric.innerHTML=s.battery+'<small>%</small>';batteryBar.style.width=s.battery+'%';batteryLevel.value=s.battery;batteryVal.textContent=s.battery+'%'}batteryState.textContent=({2:'Charging',3:'Discharging',4:'Not charging',5:'Full'})[s.batteryStatus]||'Unknown';wifiToggle.checked=/enabled/i.test(s.wifi);mobileToggle.checked=s.mobileData;airToggle.checked=s.airplane}catch(e){deviceName.textContent='Connection error';say(e.message)}}
 async function loadApps(){appList.innerHTML='<div class="muted">Loading package list…</div>';try{const r=await api('/api/apps?kind='+appKind.value);apps=r.apps;renderApps()}catch(e){appList.textContent=e.message}}
-function renderApps(){const q=appSearch.value.toLowerCase();const list=apps.filter(a=>a.package.toLowerCase().includes(q));appCount.textContent=list.length+' apps';appList.innerHTML='';for(const a of list){const row=document.createElement('div');row.className='app';const code=document.createElement('code');code.textContent=a.label+' · '+a.package;const buttons=document.createElement('div');buttons.className='actions';const launch=document.createElement('button');launch.className='btn small';launch.textContent='Open';launch.onclick=()=>{launchPackage.value=a.package;act({action:'launch',package:a.package})};buttons.append(launch);if(a.protected){const tag=document.createElement('span');tag.className='pill';tag.textContent='Protected';buttons.append(tag)}else{const un=document.createElement('button');un.className='btn small danger';un.textContent='Uninstall';un.onclick=()=>{if(confirm('Uninstall '+a.package+' for Android user 0? Some system functions may stop working.'))act({action:'uninstall',package:a.package}).then(loadApps)};buttons.append(un)}const restore=document.createElement('button');restore.className='btn small';restore.textContent='Restore';restore.onclick=()=>{if(confirm('Restore '+a.package+' for Android user 0?'))act({action:'restore',package:a.package}).then(loadApps)};buttons.append(restore);row.append(code,buttons);appList.append(row)}}
+function renderApps(){
+ const q=appSearch.value.toLowerCase();
+ const list=apps.filter(a=>(a.package+' '+a.label).toLowerCase().includes(q));
+ appCount.textContent=list.length+' apps';appList.innerHTML='';
+ for(const a of list){
+  const row=document.createElement('div');row.className='app';
+  const code=document.createElement('code');code.textContent=a.label+' · '+a.package;
+  const buttons=document.createElement('div');buttons.className='actions';
+  if(a.installed){
+   const launch=document.createElement('button');launch.className='btn small';launch.textContent='Open';
+   launch.onclick=()=>{launchPackage.value=a.package;act({action:'launch',package:a.package})};buttons.append(launch);
+  }
+  if(a.protected){
+   const tag=document.createElement('span');tag.className='pill';tag.textContent='Protected';buttons.append(tag);
+  }else if(a.installed){
+   const un=document.createElement('button');un.className='btn small danger';un.textContent='Uninstall';
+   un.onclick=()=>{if(confirm('Uninstall '+a.package+' for Android user 0? Some system functions may stop working.'))act({action:'uninstall',package:a.package}).then(loadApps)};
+   buttons.append(un);
+  }
+  if(!a.installed){
+   const restore=document.createElement('button');restore.className='btn small';restore.textContent='Restore';
+   restore.onclick=()=>{if(confirm('Restore '+a.package+' for Android user 0?'))act({action:'restore',package:a.package}).then(loadApps)};
+   buttons.append(restore);
+  }
+  row.append(code,buttons);appList.append(row);
+ }
+}
 refresh();loadApps();setInterval(refresh,10000);
 </script></body></html>
