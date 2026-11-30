@@ -13,6 +13,9 @@ BLOCKED = {
     "com.android.providers.telephony", "com.android.providers.contacts",
     "com.android.providers.downloads", "com.android.shell",
     "com.android.phone", "com.android.server.telecom",
+    "com.android.launcher3", "com.google.android.apps.nexuslauncher",
+    "com.google.android.setupwizard", "com.google.android.googlesdksetup",
+    "com.google.android.gms", "com.google.android.gsf",
 }
 PKG_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
 
