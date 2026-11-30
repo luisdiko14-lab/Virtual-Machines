@@ -3,6 +3,12 @@ name: Launch Android 17 Browser Emulator
 on:
   workflow_dispatch:
     inputs:
+      device_model:
+        description: Device identity preset (model name/manufacturer only; Android 17 system image remains unchanged)
+        type: choice
+        required: true
+        default: "samsung_s26_ultra"
+        options: ["samsung_s26_ultra", "samsung_s25_ultra", "samsung_z_fold7", "pixel_10_pro", "pixel_9_pro", "pixel_8_pro"]
       ram_mb:
         description: Emulator RAM (Android 17 requires at least 4 GB; runner has about 16 GB total)
         type: choice
@@ -68,8 +74,11 @@ jobs:
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
           STORAGE_GB: ${{ inputs.storage_gb || '8' }}
+          DEVICE_MODEL: ${{ inputs.device_model || 'samsung_s26_ultra' }}
         run: |
           set -euo pipefail
+          case "$DEVICE_MODEL" in samsung_s26_ultra|samsung_s25_ultra|samsung_z_fold7|pixel_10_pro|pixel_9_pro|pixel_8_pro) ;; *) echo "Unsupported device model"; exit 1 ;; esac
+          echo "Selected device identity preset: $DEVICE_MODEL"
           [[ "$RAM_MB" =~ ^(4096|6144|8192|10240|12288|13312)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Unsupported CPU selection"; exit 1; }
           [[ "$RESOLUTION" =~ ^(360x800x240|480x800x240|720x1280x320|1080x1920x420|1344x2992x480|1440x3120x560)$ ]] || { echo "Unsupported resolution"; exit 1; }
@@ -125,8 +134,19 @@ jobs:
         shell: bash
         env:
           GOOGLE_VARIANT: ${{ inputs.google_variant || 'play_store' }}
+          DEVICE_MODEL: ${{ inputs.device_model || 'samsung_s26_ultra' }}
         run: |
           set -euo pipefail
+          case "$DEVICE_MODEL" in
+            samsung_s26_ultra) DEVICE_NAME="Galaxy S26 Ultra"; DEVICE_MANUFACTURER="samsung" ;;
+            samsung_s25_ultra) DEVICE_NAME="Galaxy S25 Ultra"; DEVICE_MANUFACTURER="samsung" ;;
+            samsung_z_fold7) DEVICE_NAME="Galaxy Z Fold7"; DEVICE_MANUFACTURER="samsung" ;;
+            pixel_10_pro) DEVICE_NAME="Pixel 10 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            pixel_9_pro) DEVICE_NAME="Pixel 9 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            pixel_8_pro) DEVICE_NAME="Pixel 8 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            *) echo "Unsupported device model: $DEVICE_MODEL"; exit 1 ;;
+          esac
+          DEVICE_DISPLAY_NAME="$DEVICE_MANUFACTURER $DEVICE_NAME - Android 17"
           case "$GOOGLE_VARIANT" in
             play_store) IMAGE_FLAVOR="google_apis_playstore"; IMAGE_LABEL="Google Play Store + Play services" ;;
             play_services) IMAGE_FLAVOR="google_apis"; IMAGE_LABEL="Google Play services only (no Play Store)" ;;
@@ -192,9 +212,9 @@ jobs:
             exit 1
           fi
           cat >> "$AVD_CONFIG" <<EOF
-          hw.device.name=Galaxy S26 Ultra
-          hw.device.manufacturer=samsung
-          avd.ini.displayname=Samsung Galaxy S26 Ultra - Android 17
+          hw.device.name=$DEVICE_NAME
+          hw.device.manufacturer=$DEVICE_MANUFACTURER
+          avd.ini.displayname=$DEVICE_DISPLAY_NAME
           hw.ramSize=$RAM_MB
           hw.cpu.ncore=$CPU_CORES
           hw.lcd.width=$WIDTH
@@ -210,7 +230,7 @@ jobs:
           else
             grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=false/' "$AVD_CONFIG" || echo 'PlayStore.enabled=false' >> "$AVD_CONFIG"
           fi
-          echo "Configured Samsung Galaxy S26 Ultra-style Android 17 API 37 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
+          echo "Configured $DEVICE_DISPLAY_NAME device identity preset (Android 17 API 37) at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
           grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.lcd.density|hw.gpu.mode)=' "$AVD_CONFIG"
       - name: Restore Android 17 snapshot from Git
         shell: bash
@@ -221,8 +241,19 @@ jobs:
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
           STORAGE_GB: ${{ inputs.storage_gb || '8' }}
+          DEVICE_MODEL: ${{ inputs.device_model || 'samsung_s26_ultra' }}
         run: |
           set -euo pipefail
+          case "$DEVICE_MODEL" in
+            samsung_s26_ultra) DEVICE_NAME="Galaxy S26 Ultra"; DEVICE_MANUFACTURER="samsung" ;;
+            samsung_s25_ultra) DEVICE_NAME="Galaxy S25 Ultra"; DEVICE_MANUFACTURER="samsung" ;;
+            samsung_z_fold7) DEVICE_NAME="Galaxy Z Fold7"; DEVICE_MANUFACTURER="samsung" ;;
+            pixel_10_pro) DEVICE_NAME="Pixel 10 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            pixel_9_pro) DEVICE_NAME="Pixel 9 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            pixel_8_pro) DEVICE_NAME="Pixel 8 Pro"; DEVICE_MANUFACTURER="Google" ;;
+            *) echo "Unsupported device model: $DEVICE_MODEL"; exit 1 ;;
+          esac
+          DEVICE_DISPLAY_NAME="$DEVICE_MANUFACTURER $DEVICE_NAME - Android 17"
           STORE="$RUNNER_TEMP/android17-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
@@ -237,7 +268,7 @@ jobs:
                 rm -f "$ANDROID_AVD_HOME/android17-image-flavor.txt"
                 IFS=x read -r WIDTH HEIGHT DENSITY <<< "${RESOLUTION:-720x1280x320}"
                 AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android17_API37.avd/config.ini"
-                for setting in "hw.device.name=Galaxy S26 Ultra" "hw.device.manufacturer=samsung" "avd.ini.displayname=Samsung Galaxy S26 Ultra - Android 17" "hw.ramSize=${RAM_MB:-6144}" "hw.cpu.ncore=${CPU_CORES:-2}" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=${GRAPHICS:-swiftshader_indirect}" "hw.keyboard=yes" "disk.dataPartition.size=${STORAGE_GB}G"; do
+                for setting in "hw.device.name=$DEVICE_NAME" "hw.device.manufacturer=$DEVICE_MANUFACTURER" "avd.ini.displayname=$DEVICE_DISPLAY_NAME" "hw.ramSize=${RAM_MB:-6144}" "hw.cpu.ncore=${CPU_CORES:-2}" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=${GRAPHICS:-swiftshader_indirect}" "hw.keyboard=yes" "disk.dataPartition.size=${STORAGE_GB}G"; do
                   key="${setting%%=*}"
                   grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
                 done
@@ -617,7 +648,7 @@ jobs:
           # GitHub Actions gives every step a fresh environment. Re-select the
           # Xvfb display so a scrcpy restart can actually create a desktop window.
           export DISPLAY=:99
-          echo "Samsung Galaxy S26 Ultra-style Android 17 browser session is live for up to $SESSION_MINUTES minutes."
+          echo "Selected device identity preset: ${{ inputs.device_model || 'samsung_s26_ultra' }} (stock Android 17 system image). Session is live for up to $SESSION_MINUTES minutes."
           echo "Google apps image flavor: $ANDROID_IMAGE_FLAVOR"
           echo "Browser: $ANDROID_BROWSER_URL"
           echo "Custom Control Center: ${ANDROID_BROWSER_URL%%/vnc.html*}/control/"
