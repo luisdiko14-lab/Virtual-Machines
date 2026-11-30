@@ -344,13 +344,21 @@ jobs:
             adb shell uiautomator dump /sdcard/android17-first-run.xml >/dev/null 2>&1 || true
             adb pull /sdcard/android17-first-run.xml /tmp/android17-first-run.xml >/dev/null 2>&1 || true
             adb logcat -d -t 2500 2>/dev/null | grep -iE 'setupwizard|setup wizard|provision|AndroidRuntime|FATAL EXCEPTION|ActivityTaskManager|GooglePlayServices' | tail -300 > /tmp/android17-setup-logcat.txt || true
+            # Show an unmistakable first-run prompt on the Android device itself.
+            # The setup wizard package may be installed without an exported activity,
+            # so provide a visible Android notification instead of pretending it launched.
+            echo "Posting Android first-run welcome prompt..."
+            adb shell cmd notification post -t "Start first Android?" android-first-run "Welcome to Android 17. Open this notification when you're ready to begin." || {
+              echo "Notification shell command unavailable; recording fallback prompt in log."
+              adb log -t AndroidFirstRun "START FIRST ANDROID? Welcome to Android 17." || true
+            }
           else
             echo "Existing Android user data restored; preserving setup completion and device state."
           fi
 
           # Mirror the real Android display as a borderless fullscreen phone.
           echo "Starting fullscreen Android phone display with scrcpy..."
-          scrcpy --fullscreen --window-borderless --window-title 'Android Phone' --no-audio --stay-awake >/tmp/scrcpy.log 2>&1 &
+          scrcpy --fullscreen --window-borderless --window-title 'Android Phone' --stay-awake >/tmp/scrcpy.log 2>&1 &
           echo $! >/tmp/scrcpy.pid
           PHONE_WINDOW=""
           for attempt in $(seq 1 30); do
