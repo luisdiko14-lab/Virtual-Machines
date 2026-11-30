@@ -17,7 +17,7 @@ KEYS = {
     "+": "shift-equal", ".": "dot", ",": "comma", "/": "slash",
     "\\": "backslash", ":": "shift-semicolon", ";": "semicolon",
     "'": "apostrophe", '"': "shift-apostrophe", "(": "shift-9",
-    ")": "shift-0", "[": "bracket_left", "]": "bracket_right",
+    ")": "shift-0", "[": "bracket_left", "]": "bracket_right", "{": "shift-bracket_left", "}": "shift-bracket_right",
     "&": "shift-7", "%": "shift-5", "#": "shift-3", "@": "shift-2",
     "!": "shift-1", "?": "shift-slash", "$": "shift-4", "^": "shift-6",
     "*": "shift-8", "<": "shift-comma", ">": "shift-dot",
@@ -62,16 +62,16 @@ def _monitor_command(sock, command):
 
 
 def type_text(value):
-    if not isinstance(value, str) or len(value) > 240:
-        raise ValueError("Command is too long (maximum 240 characters).")
+    if not isinstance(value, str) or len(value) > 360:
+        raise ValueError("Command is too long (maximum 360 characters).")
     if not value or any(ch not in KEYS for ch in value.lower()):
         raise ValueError("Use plain English letters, numbers and supported punctuation only.")
     if '"' in value:
         raise ValueError('Double quotes are not supported in commands yet.')
 
     launch = 'powershell.exe -NoLogo -NoProfile -NoExit -Command "' + value + '"'
-    if len(launch) > 300:
-        raise ValueError("Expanded command is too long.")
+    if len(launch) > 420:
+        raise ValueError("Expanded command is too long (maximum 420 characters).")
     keys = []
     for ch in launch.lower():
         key = KEYS.get(ch)
