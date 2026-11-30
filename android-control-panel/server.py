@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Public, allowlisted Android emulator control API. Never exposes arbitrary shell."""
-import json, os, re, subprocess
+import json, os, re, shlex, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -78,9 +78,9 @@ def action(data):
         security = data.get("security", "wpa2")
         if security not in {"open", "wpa2", "wpa3", "owe"}: raise ValueError("Invalid Wi-Fi security type")
         if security in {"open", "owe"}:
-            adb("shell", "cmd", "wifi", "connect-network", ssid, security)
+            adb("shell", "cmd wifi connect-network " + shlex.quote(ssid) + " " + security)
         else:
-            adb("shell", "cmd", "wifi", "connect-network", ssid, security, password)
+            adb("shell", "cmd wifi connect-network " + shlex.quote(ssid) + " " + security + " " + shlex.quote(password))
     elif name == "wifi_disconnect":
         adb("shell", "cmd", "wifi", "disconnect")
     elif name == "airplane":
@@ -117,13 +117,13 @@ def action(data):
         adb("emu", "gsm", "cancel", number)
     elif name == "sms":
         number = str(data.get("number", "5550100"))[:24]
-        message = str(data.get("message", "Hello from Android Control Center"))[:300]
+        message = str(data.get("message", "Hello from your Android VM!"))[:300].replace("\\r", " ").replace("\\n", " ")
         if not re.fullmatch(r"[0-9+*#]{1,24}", number): raise ValueError("Invalid phone number")
         adb("emu", "sms", "send", number, message)
     elif name == "notification":
         title = str(data.get("title", "VM Control Center"))[:80]
         message = str(data.get("message", "Hello from your VM!"))[:300]
-        adb("shell", "cmd", "notification", "post", "-t", title, "vm-control", message)
+        adb("shell", "cmd notification post -t " + shlex.quote(title) + " vm-control " + shlex.quote(message))
     elif name == "key":
         keys = {"home": "KEYCODE_HOME", "back": "KEYCODE_BACK", "recent": "KEYCODE_APP_SWITCH",
                 "power": "KEYCODE_POWER", "volume_up": "KEYCODE_VOLUME_UP",
