@@ -345,6 +345,16 @@ jobs:
           sleep 3
           adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | tail -5 || true
 
+          # Enable privileged ADB on emulator images that support adbd root.
+          # Google Play images may reject this; reversible user-0 app controls still work.
+          if adb root 2>&1; then
+            adb wait-for-device
+            sleep 2
+            echo "ADB shell identity: $(adb shell id | tr -d '\r')"
+          else
+            echo "This Android image does not expose adbd root; continuing with Package Manager user-0 controls."
+          fi
+
           # Wait for the real Android Emulator GUI window (not just its ADB
           # process) and position it inside the VNC desktop.
           EMULATOR_WINDOW=""
