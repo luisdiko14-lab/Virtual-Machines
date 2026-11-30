@@ -141,7 +141,7 @@ jobs:
           done
 
       - name: Save ChromiumOS disk snapshot
-        if: always()
+        if: success()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
