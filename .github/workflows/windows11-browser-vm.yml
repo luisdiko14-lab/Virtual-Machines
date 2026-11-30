@@ -112,6 +112,20 @@ jobs:
           echo "Windows 11 Home: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
+      - name: Prepare APT package cache directory
+        shell: bash
+        run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo chown -R "$USER:$USER" /var/cache/apt/archives
+
+      - name: Cache QEMU and VNC packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/windows11-browser-vm.yml') }}
+          restore-keys: |
+            qemu-vnc-apt-${{ runner.os }}-
+
       - name: Install QEMU and browser gateway
         shell: bash
         run: |
@@ -129,7 +143,6 @@ jobs:
         run: |
           set -euo pipefail
           sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
-          sudo apt-get clean
           df -h /
           FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
           [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
