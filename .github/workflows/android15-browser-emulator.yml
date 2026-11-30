@@ -82,6 +82,9 @@ jobs:
           [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
           if [[ "$RAM_MB" -gt $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]]; then echo "RAM selection leaves less than ${MIN_HOST_RAM_MB} MB for the host and desktop; choose less RAM."; exit 1; fi
 
+      - name: Checkout shared Android control panel
+        uses: actions/checkout@v4
+
       - name: Prepare APT package cache directory
         shell: bash
         run: |
@@ -99,7 +102,7 @@ jobs:
       - name: Install browser desktop and VNC bridge
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb fluxbox x11vnc novnc websockify curl jq libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb fluxbox x11vnc novnc websockify nginx curl jq libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
 
       - name: Set up Java 17
         uses: actions/setup-java@v6
@@ -283,19 +286,76 @@ jobs:
           [[ -n "$NOVNC_HTML" ]] || { echo "noVNC vnc.html was not found after installing novnc"; dpkg -L novnc || true; exit 1; }
           NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
           echo "NOVNC_WEB_DIR=$NOVNC_WEB_DIR" >> "$GITHUB_ENV"
-          websockify --web="$NOVNC_WEB_DIR" 6080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
+          websockify --web="$NOVNC_WEB_DIR" 6081 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
           echo $! >/tmp/websockify.pid
           for attempt in $(seq 1 30); do
-            if curl --fail --silent --max-time 3 http://127.0.0.1:6080/vnc.html >/dev/null; then
-              echo "noVNC HTTP gateway is responding on port 6080"
+            if curl --fail --silent --max-time 3 http://127.0.0.1:6081/vnc.html >/dev/null; then
+              echo "noVNC HTTP gateway is responding on port 6081"
               exit 0
             fi
             if ! kill -0 "$(cat /tmp/websockify.pid)" 2>/dev/null; then cat /tmp/websockify.log; exit 1; fi
             sleep 1
           done
-          echo "noVNC did not become ready on port 6080"
+          echo "noVNC did not become ready on port 6081"
           cat /tmp/websockify.log
           exit 1
+      - name: Start custom Android control panel and unified browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/android-control-panel/server.py" >/tmp/android-control.log 2>&1 &
+          echo $! >/tmp/android-control.pid
+          for attempt in $(seq 1 20); do
+            curl --fail --silent --max-time 2 http://127.0.0.1:8765/health >/dev/null && break
+            kill -0 "$(cat /tmp/android-control.pid)" 2>/dev/null || { cat /tmp/android-control.log; exit 1; }
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/health >/dev/null || { cat /tmp/android-control.log; exit 1; }
+
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          sudo tee /etc/nginx/sites-available/android-vm >/dev/null <<NGINX
+          server {
+            listen 6080;
+            server_name _;
+            root ${NOVNC_WEB_DIR};
+            client_max_body_size 16k;
+            location = /control { return 302 /control/; }
+            location /control/ {
+              proxy_pass http://127.0.0.1:8765/;
+              proxy_set_header Host \$host;
+              proxy_set_header X-Real-IP \$remote_addr;
+            }
+            location /api/ {
+              proxy_pass http://127.0.0.1:8765/api/;
+              proxy_set_header Host \$host;
+              proxy_set_header X-Real-IP \$remote_addr;
+            }
+            location = /health { proxy_pass http://127.0.0.1:8765/health; }
+            location /websockify {
+              proxy_pass http://127.0.0.1:6081;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade \$http_upgrade;
+              proxy_set_header Connection "Upgrade";
+              proxy_read_timeout 3600s;
+            }
+            location / {
+              try_files \$uri \$uri/ =404;
+            }
+          }
+          NGINX
+          sudo ln -sf /etc/nginx/sites-available/android-vm /etc/nginx/sites-enabled/android-vm
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo nginx -t
+          sudo systemctl restart nginx
+          for attempt in $(seq 1 20); do
+            curl --fail --silent --max-time 3 http://127.0.0.1:6080/control/ >/dev/null && break
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:6080/control/ >/dev/null
+          curl --fail --silent http://127.0.0.1:6080/vnc.html >/dev/null
+          echo "Custom Android Control Center: http://127.0.0.1:6080/control/"
+
       - name: Start public Cloudflare Quick Tunnel
         shell: bash
         run: |
@@ -362,6 +422,7 @@ jobs:
           fi
           echo "::notice title=Android 15 public browser emulator::Open $PUBLIC_BROWSER_URL"
           echo "PUBLIC_BROWSER_URL: $PUBLIC_BROWSER_URL"
+          echo "ANDROID_CONTROL_URL: ${URL}/control/"
           echo "Android 15 is booted. Anyone with this public URL can access the emulator; no email verification is configured."
       - name: Keep emulator session alive
         shell: bash
@@ -373,7 +434,7 @@ jobs:
           echo "Google apps image flavor: $ANDROID_IMAGE_FLAVOR"
           echo "Browser: $ANDROID_BROWSER_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid; do
+            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/android-control.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
             done
             sleep 60
@@ -396,6 +457,7 @@ jobs:
             /tmp/fluxbox.log
             /tmp/x11vnc.log
             /tmp/websockify.log
+            /tmp/android-control.log
             /tmp/cloudflared.log
           if-no-files-found: ignore
           retention-days: 2
