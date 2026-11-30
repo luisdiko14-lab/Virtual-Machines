@@ -16,6 +16,7 @@ BLOCKED = {
     "com.android.launcher3", "com.google.android.apps.nexuslauncher",
     "com.google.android.setupwizard", "com.google.android.googlesdksetup",
     "com.google.android.gms", "com.google.android.gsf",
+    "com.google.android.inputmethod.latin", "com.android.inputmethod.latin",
 }
 PKG_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
 
@@ -56,7 +57,7 @@ def packages(kind):
     output = adb(*args)
     result = sorted({line.split(":", 1)[1].strip() for line in output.splitlines()
                      if line.startswith("package:")})
-    return [{"package": p, "protected": p in BLOCKED} for p in result]
+    return [{"package": p, "label": p.rsplit(".", 1)[-1].replace("_", " ").title(), "protected": p in BLOCKED} for p in result]
 
 def action(data):
     name = data.get("action")
@@ -64,6 +65,18 @@ def action(data):
         adb("shell", "svc", "wifi", "enable" if data.get("enabled") else "disable")
     elif name == "mobile":
         adb("shell", "svc", "data", "enable" if data.get("enabled") else "disable")
+    elif name == "wifi_connect":
+        ssid = str(data.get("ssid", ""))[:32]
+        password = str(data.get("password", ""))[:63]
+        if not ssid or any(ord(ch) < 32 for ch in ssid): raise ValueError("Enter a valid Wi-Fi network name")
+        security = data.get("security", "wpa2")
+        if security not in {"open", "wpa2", "wpa3", "owe"}: raise ValueError("Invalid Wi-Fi security type")
+        if security in {"open", "owe"}:
+            adb("shell", "cmd", "wifi", "connect-network", ssid, security)
+        else:
+            adb("shell", "cmd", "wifi", "connect-network", ssid, security, password)
+    elif name == "wifi_disconnect":
+        adb("shell", "cmd", "wifi", "disconnect")
     elif name == "airplane":
         enabled = bool(data.get("enabled"))
         adb("shell", "settings", "put", "global", "airplane_mode_on", "1" if enabled else "0")
