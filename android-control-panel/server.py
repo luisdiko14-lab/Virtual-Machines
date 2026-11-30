@@ -117,7 +117,7 @@ def action(data):
         adb("emu", "gsm", "cancel", number)
     elif name == "sms":
         number = str(data.get("number", "5550100"))[:24]
-        message = str(data.get("message", "Hello from your Android VM!"))[:300].replace("\\r", " ").replace("\\n", " ")
+        message = str(data.get("message", "Hello from your Android VM!"))[:300].replace(chr(13), " ").replace(chr(10), " ")
         if not re.fullmatch(r"[0-9+*#]{1,24}", number): raise ValueError("Invalid phone number")
         adb("emu", "sms", "send", number, message)
     elif name == "notification":
