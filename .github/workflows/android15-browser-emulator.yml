@@ -82,6 +82,20 @@ jobs:
           [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
           if [[ "$RAM_MB" -gt $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]]; then echo "RAM selection leaves less than ${MIN_HOST_RAM_MB} MB for the host and desktop; choose less RAM."; exit 1; fi
 
+      - name: Prepare APT package cache directory
+        shell: bash
+        run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo chown -R "$USER:$USER" /var/cache/apt/archives
+
+      - name: Cache QEMU and VNC packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/android15-browser-emulator.yml') }}
+          restore-keys: |
+            qemu-vnc-apt-${{ runner.os }}-
+
       - name: Install browser desktop and VNC bridge
         run: |
           sudo apt-get update
