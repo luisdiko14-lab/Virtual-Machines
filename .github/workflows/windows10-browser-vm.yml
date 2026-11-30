@@ -77,6 +77,9 @@ jobs:
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
       FULLSCREEN: ${{ inputs.fullscreen }}
     steps:
+      - name: Checkout VM control panel
+        uses: actions/checkout@v4
+
       - name: Validate configuration and runner capacity
         shell: bash
         run: |
@@ -137,7 +140,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg; then
               installed=1
               break
             fi
@@ -302,10 +305,9 @@ jobs:
           [[ "$READY" == "1" ]] || { echo "::error::QEMU VNC did not start."; cat /tmp/win-qemu.log; exit 1; }
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
-          websockify --web="$(dirname "$NOVNC_HTML")" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
+          websockify --web="$(dirname "$NOVNC_HTML")" 6081 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
           echo $! >/tmp/win-websockify.pid
-          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
-          curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null
+          echo 'noVNC backend started on port 6081'
           sudo umount /mnt/win10iso || true
           rm -f "$WORK/windows10.iso"
           echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
@@ -339,6 +341,50 @@ jobs:
           echo "::notice title=Windows 10 installation complete::The unattended installation reached the Windows desktop."
           echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
           echo "Windows 10 installation confirmed by desktop OCR."
+
+      - name: Start Windows Control Center and unified browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WINDOWS_PANEL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "WINDOWS_PANEL_TOKEN=$WINDOWS_PANEL_TOKEN" >> "$GITHUB_ENV"
+          python3 "$GITHUB_WORKSPACE/windows-control-panel/server.py" >/tmp/windows-control.log 2>&1 &
+          echo $! >/tmp/windows-control.pid
+          for attempt in $(seq 1 20); do
+            curl --fail --silent --max-time 2 http://127.0.0.1:8765/health >/dev/null && break
+            kill -0 "$(cat /tmp/windows-control.pid)" 2>/dev/null || { cat /tmp/windows-control.log; exit 1; }
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/health >/dev/null
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          sudo tee /etc/nginx/sites-available/windows-vm >/dev/null <<NGINX
+          server {
+            listen 6080;
+            server_name _;
+            root ${NOVNC_WEB_DIR};
+            client_max_body_size 8k;
+            location = /control { return 302 /control/; }
+            location /control/ { proxy_pass http://127.0.0.1:8765/; proxy_set_header Host $host; }
+            location /api/ { proxy_pass http://127.0.0.1:8765/api/; proxy_set_header Host $host; }
+            location = /health { proxy_pass http://127.0.0.1:8765/health; }
+            location /websockify {
+              proxy_pass http://127.0.0.1:6081;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "Upgrade";
+              proxy_read_timeout 3600s;
+            }
+            location / { try_files $uri $uri/ =404; }
+          }
+          NGINX
+          sudo ln -sf /etc/nginx/sites-available/windows-vm /etc/nginx/sites-enabled/windows-vm
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo nginx -t
+          sudo systemctl restart nginx
+          curl --fail --silent http://127.0.0.1:6080/control/ >/dev/null
+          curl --fail --silent http://127.0.0.1:6080/vnc.html >/dev/null
+          echo "Windows Control Center ready at http://127.0.0.1:6080/control/"
 
       - name: Publish temporary browser desktop
         shell: bash
@@ -379,7 +425,9 @@ jobs:
           done
           [[ -n "$URL" ]] || { echo "::error::Cloudflare Quick Tunnel remained rate-limited after 4 attempts. Wait before rerunning, or configure an account-backed named tunnel."; exit 1; }
           PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          CONTROL_URL="$URL/control/"
           echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          echo "PUBLIC_CONTROL_URL=$CONTROL_URL" >> "$GITHUB_ENV"
           echo "Waiting for public tunnel DNS/HTTP..."
           READY=0
           for attempt in $(seq 1 60); do
@@ -390,6 +438,7 @@ jobs:
           [[ "$READY" == "1" ]] || { echo "::error::Cloudflare public route did not become reachable."; cat /tmp/win-cloudflared-attempt-*.log; exit 1; }
           echo "::notice title=Windows 10 browser VM::Open $PUBLIC_URL"
           echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
+          echo "WINDOWS_CONTROL_CENTER: $CONTROL_URL"
           echo "Windows installation is unattended and may take several minutes on first boot."
           echo "Anyone with this public URL can control the VM. Treat it as a password."
 
@@ -400,12 +449,13 @@ jobs:
           echo "Windows 10 session available for up to $SESSION_MINUTES minutes."
           echo "Browser: $PUBLIC_WINDOWS_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid; do
+            for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid /tmp/windows-control.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required service stopped: $pidfile"; exit 1; }
             done
             sleep 60
             if (( minute % 5 == 0 )); then
               curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null
+              curl -fsS --max-time 5 http://127.0.0.1:6080/control/ >/dev/null
               echo "Session healthy: $minute / $SESSION_MINUTES minutes"
             fi
           done
@@ -471,6 +521,7 @@ jobs:
           path: |
             /tmp/win-qemu.log
             /tmp/win-websockify.log
+            /tmp/windows-control.log
             /tmp/win-cloudflared.log
             ${{ runner.temp }}/win10/autounattend.xml
           if-no-files-found: ignore
