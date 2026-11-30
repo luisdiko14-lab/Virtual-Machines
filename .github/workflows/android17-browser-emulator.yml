@@ -407,7 +407,7 @@ jobs:
             if ! kill -0 "$(cat /tmp/websockify.pid)" 2>/dev/null; then cat /tmp/websockify.log; exit 1; fi
             sleep 1
           done
-          echo "noVNC did not become ready on port 6080"
+          echo "noVNC did not become ready on port 6081"
           cat /tmp/websockify.log
           exit 1
       - name: Start custom Android control panel and unified browser gateway
@@ -533,6 +533,10 @@ jobs:
           fi
           echo "::notice title=Android 17 public browser emulator::Open $PUBLIC_BROWSER_URL"
           echo "PUBLIC_BROWSER_URL: $PUBLIC_BROWSER_URL"
+          PUBLIC_CONTROL_URL="${URL}/control/"
+          echo "PUBLIC_CONTROL_URL: $PUBLIC_CONTROL_URL"
+          echo "::notice title=Android Control Center::Open $PUBLIC_CONTROL_URL"
+          echo "Android Control Center: $PUBLIC_CONTROL_URL" >> "$GITHUB_STEP_SUMMARY"
           echo "Android 17 is booted. Anyone with this public URL can access the emulator; no email verification is configured."
       - name: Keep emulator session alive
         shell: bash
