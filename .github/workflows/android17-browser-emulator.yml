@@ -326,9 +326,27 @@ jobs:
           adb shell settings put system show_touches 1 || true
           echo "Skipping forced first-run setup; keeping the normal Android launcher and user state."
 
+          # Android 17 emulator images can expose an H.264 encoder that fails
+          # during screen capture. Prefer an advertised software H.264 encoder,
+          # as recommended by scrcpy maintainers for Pending dequeue failures.
+          ENCODER_LIST="$(scrcpy --list-encoders 2>&1 || true)"
+          echo "Available Android video encoders:"
+          printf '%s\n' "$ENCODER_LIST"
+          VIDEO_ENCODER="$(printf '%s\n' "$ENCODER_LIST" | sed -nE '/--video-codec=h264/ { /\(sw\)/ { s/.*--video-encoder=([^[:space:]]+).*/\1/p; } }' | head -1)"
+          if [[ -z "$VIDEO_ENCODER" ]]; then
+            VIDEO_ENCODER="$(printf '%s\n' "$ENCODER_LIST" | sed -nE '/--video-codec=h264/ { s/.*--video-encoder=([^[:space:]]+).*/\1/p; }' | head -1)"
+          fi
+          printf '%s' "$VIDEO_ENCODER" >/tmp/scrcpy-video-encoder
+          if [[ -n "$VIDEO_ENCODER" ]]; then
+            echo "Selected Android H.264 encoder: $VIDEO_ENCODER"
+            SCRCPY_VIDEO_ARGS=(--video-codec=h264 --video-encoder="$VIDEO_ENCODER")
+          else
+            echo "No H.264 encoder was listed; allowing scrcpy to select its default."
+            SCRCPY_VIDEO_ARGS=()
+          fi
           # Show Android in a normal movable window on the original Linux desktop.
           echo "Starting Android phone window on the Linux desktop with scrcpy..."
-          scrcpy --window-title 'Android Phone' --window-x 120 --window-y 80 --no-audio --stay-awake >/tmp/scrcpy.log 2>&1 &
+          scrcpy --window-title 'Android Phone' --window-x 120 --window-y 80 --no-audio --stay-awake "${SCRCPY_VIDEO_ARGS[@]}" >/tmp/scrcpy.log 2>&1 &
           echo $! >/tmp/scrcpy.pid
           PHONE_WINDOW=""
           for attempt in $(seq 1 30); do
@@ -522,7 +540,13 @@ jobs:
               echo "--- Previous scrcpy diagnostics ---"
               tail -40 /tmp/scrcpy.log 2>/dev/null || true
               kill "$SCRCPY_PID" 2>/dev/null || true
-              scrcpy --window-title 'Android Phone' --window-x 120 --window-y 80 --no-audio --stay-awake >>/tmp/scrcpy.log 2>&1 &
+              VIDEO_ENCODER="$(cat /tmp/scrcpy-video-encoder 2>/dev/null || true)"
+              SCRCPY_VIDEO_ARGS=()
+              if [[ -n "$VIDEO_ENCODER" ]]; then
+                SCRCPY_VIDEO_ARGS=(--video-codec=h264 --video-encoder="$VIDEO_ENCODER")
+                echo "Reusing Android H.264 encoder: $VIDEO_ENCODER"
+              fi
+              scrcpy --window-title 'Android Phone' --window-x 120 --window-y 80 --no-audio --stay-awake "${SCRCPY_VIDEO_ARGS[@]}" >>/tmp/scrcpy.log 2>&1 &
               echo $! >/tmp/scrcpy.pid
             fi
             sleep 60
