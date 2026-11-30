@@ -431,6 +431,34 @@ jobs:
           fi
           echo "QEMU Windows VM and noVNC gateway are ready."
 
+      - name: Handle the Windows UEFI DVD boot prompt
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Checking the guest display for Windows' 'Press any key to boot from CD or DVD' prompt..."
+          PROMPT_SEEN=0
+          for attempt in $(seq 1 45); do
+            rm -f /tmp/win-boot-prompt.ppm /tmp/win-boot-prompt.txt
+            if [[ -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win-boot-prompt.ppm\n' | socat -T 5 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+              if [[ -s /tmp/win-boot-prompt.ppm ]]; then
+                tesseract /tmp/win-boot-prompt.ppm stdout 2>/dev/null > /tmp/win-boot-prompt.txt || true
+                if grep -Eiq 'press any key to boot from CD or DVD|press any key to boot' /tmp/win-boot-prompt.txt; then
+                  echo "Windows DVD boot prompt detected; sending Enter so setup can start."
+                  printf 'sendkey ret\n' | socat -T 5 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+                  PROMPT_SEEN=1
+                  break
+                fi
+              fi
+            fi
+            sleep 1
+          done
+          if [[ "$PROMPT_SEEN" == "1" ]]; then
+            echo "Windows UEFI optical boot prompt handled."
+          else
+            echo "No interactive Windows DVD prompt detected; continuing without interrupting the guest."
+          fi
+
       - name: Wait for unattended Windows 10 installation and desktop
         shell: bash
         run: |
