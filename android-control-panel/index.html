@@ -25,7 +25,7 @@ main{max-width:1180px;margin:auto;padding:24px clamp(14px,3vw,30px) 60px}.warnin
 let apps=[];
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}
 function say(s){document.getElementById('result').textContent=s}
-async function act(data){say('Working…');try{const r=await api('/api/action',{method:'POST',body:JSON.stringify(data)});say('✓ '+r.action+' completed');setTimeout(refresh,800)}catch(e){say('⚠ '+e.message)}}
+async async function act(data){say('Working…');try{const r=await api('/api/action',{method:'POST',body:JSON.stringify(data)});say('✓ '+r.action+' completed');setTimeout(refresh,800)}catch(e){say('⚠ '+e.message)}}
 function setBattery(){act({action:'battery',level:+batteryLevel.value,state:batteryMode.value})}
 async function refresh(){try{const s=await api('/api/status');deviceName.textContent=s.model+' · Android '+s.android; if(s.battery!==null){batteryMetric.innerHTML=s.battery+'<small>%</small>';batteryBar.style.width=s.battery+'%';batteryLevel.value=s.battery;batteryVal.textContent=s.battery+'%'}batteryState.textContent=({2:'Charging',3:'Discharging',4:'Not charging',5:'Full'})[s.batteryStatus]||'Unknown';wifiToggle.checked=/enabled/i.test(s.wifi);mobileToggle.checked=s.mobileData;airToggle.checked=s.airplane}catch(e){deviceName.textContent='Connection error';say(e.message)}}
 async function loadApps(){appList.innerHTML='<div class="muted">Loading package list…</div>';try{const r=await api('/api/apps?kind='+appKind.value);apps=r.apps;renderApps()}catch(e){appList.textContent=e.message}}
