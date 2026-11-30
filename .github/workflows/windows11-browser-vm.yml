@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       windows_iso_url:
-        description: Direct Windows 11 multi-edition x64 ISO URL from Microsoft (not the download webpage)
+        description: Direct Windows 11 x64 ISO URL (Microsoft or Internet Archive)
         type: string
         required: true
-        default: 'https://software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_en-us_26300_9457.iso?t=75c22da0-3f32-40fa-aa1b-003b75d4e1e4&P1=1796118103&P2=602&P3=2&P4=tV%2fH1CrCte0%2f%2f0bpSx95iekab6KrrYvDjTvQeIqL6FYk0HB4RQZ%2bo20S44EDpZaEK47MxDRzm6iqabrh9Ieyp97XP5VhBExegVMJby1%2fgN9PeshvSTwPepJHXE68ZhQJs3wgQ%2bEwkr6ErgUEw590cxtIkxXzalkPaVr%2b2MNF9CACGYNAMkzJ8r7IZCuuCB1YT4W%2fa2AeIwoUhvkBODf%2bzXsQZwZJEmoj9mmLY8wbBKPdLh9O0KLXFCMcY8cm3UV9p0wNpDplo7lj2RSOBbT0KkvIAR1tPwvwDoTYApMCL2SU%2bSpqr%2fvfoEdyH%2bOm%2fnzJmwfaEiKazWUK58F7re5sUg%3d%3d'
+        default: 'https://archive.org/download/windows-11-24h2-iso_202501/Win11_24H2_English_x64.iso'
       edition:
         description: Windows edition
         type: choice
@@ -100,7 +100,7 @@ jobs:
           [[ "$DISK_GB" =~ ^(64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$EDITION" == "Home" ]] || { echo "::error::This workflow is configured for Windows 11 Home."; exit 1; }
-          [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide a direct HTTPS Windows 11 ISO download URL from Microsoft."; exit 1; }
+          [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide a direct HTTPS Windows 11 ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
           [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com || "$ISO_HOST" == "archive.org" || "$ISO_HOST" == *.archive.org ]] || { echo "::error::ISO host must be Microsoft or Internet Archive."; exit 1; }
           [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
@@ -134,7 +134,7 @@ jobs:
           FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
           [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
-      - name: Download and inspect official Windows 11 ISO
+      - name: Download and inspect Windows 11 24H2 ISO
         shell: bash
         run: |
           set -euo pipefail
@@ -142,7 +142,7 @@ jobs:
           mkdir -p "$WORK"
           curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$WORK/windows11.iso"
           SIZE=$(stat -c%s "$WORK/windows11.iso")
-          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 11 ISO. Check the direct Microsoft download link."; file "$WORK/windows11.iso"; exit 1; }
+          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 11 ISO. Check the direct ISO download link."; file "$WORK/windows11.iso"; exit 1; }
           sudo mkdir -p /mnt/win11iso
           sudo mount -o loop,ro "$WORK/windows11.iso" /mnt/win11iso
           IMAGE_FILE=""
