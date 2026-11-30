@@ -368,7 +368,7 @@ jobs:
           echo "Requested Windows session duration completed."
 
       - name: Save and push Windows 10 ZIP snapshot
-        if: always()
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
