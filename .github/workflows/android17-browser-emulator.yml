@@ -156,6 +156,7 @@ jobs:
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
+          STORAGE_GB: ${{ inputs.storage_gb || '8' }}
           GOOGLE_VARIANT: ${{ inputs.google_variant || 'play_store' }}
         run: |
           set -euo pipefail
@@ -171,7 +172,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          AVD_NAME=VM_Android16_API37
+          AVD_NAME=VM_Android17_API37
           AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
           if ! printf 'no\n' | avdmanager create avd --name "$AVD_NAME" --package "system-images;android-37;${IMAGE_FLAVOR};x86_64" --device pixel_2 --path "$AVD_DIR" --force 2>&1 | tee /tmp/avd-create.log; then
             echo "avdmanager failed to create $AVD_NAME"
@@ -230,7 +231,7 @@ jobs:
                 touch "$RUNNER_TEMP/android17-snapshot-restored"
                 rm -f "$ANDROID_AVD_HOME/android17-image-flavor.txt"
                 IFS=x read -r WIDTH HEIGHT DENSITY <<< "${RESOLUTION:-720x1280x320}"
-                AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android16_API37.avd/config.ini"
+                AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android17_API37.avd/config.ini"
                 for setting in "hw.ramSize=${RAM_MB:-6144}" "hw.cpu.ncore=${CPU_CORES:-2}" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=${GRAPHICS:-swiftshader_indirect}" "hw.keyboard=yes" "disk.dataPartition.size=${STORAGE_GB}G"; do
                   key="${setting%%=*}"
                   grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
@@ -238,7 +239,7 @@ jobs:
                 echo "Restored the previous Android 17 device and user data."
               else
                 echo "Snapshot image flavor differs; starting a clean Android device."
-                rm -rf "$ANDROID_AVD_HOME/VM_Android16_API37.avd" "$ANDROID_AVD_HOME/VM_Android16_API37.ini"
+                rm -rf "$ANDROID_AVD_HOME/VM_Android17_API37.avd" "$ANDROID_AVD_HOME/VM_Android17_API37.ini"
               fi
             else
               echo "Snapshot branch exists but contains no Android snapshot."
@@ -285,7 +286,7 @@ jobs:
           x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
           echo $! >/tmp/x11vnc.pid
           adb start-server
-          emulator -avd VM_Android16_API37 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          emulator -avd VM_Android17_API37 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
           echo $! >/tmp/emulator.pid
           if ! timeout 180 adb wait-for-device; then
             echo "ADB did not detect the emulator within 3 minutes"
@@ -457,7 +458,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          AVD_NAME=VM_Android16_API37
+          AVD_NAME=VM_Android17_API37
           AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
           if [[ ! -d "$AVD_DIR" ]]; then
             echo "No Android AVD exists; snapshot push skipped."
