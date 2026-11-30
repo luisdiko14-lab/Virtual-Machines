@@ -37,7 +37,7 @@ on:
         type: choice
         required: true
         default: "40"
-        options: ["40", "64", "100"]
+        options: ["40", "64", "100", "135"]
       session_minutes:
         description: Session duration
         type: choice
@@ -87,7 +87,7 @@ jobs:
           [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
-          [[ "$DISK_GB" =~ ^(40|64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
+          [[ "$DISK_GB" =~ ^(40|64|100|135)$ ]] || { echo "Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
@@ -208,7 +208,38 @@ jobs:
           FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
           [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
+      - name: Restore Windows 10 ZIP snapshot from Git
+        id: restore
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          STORE="$RUNNER_TEMP/windows10-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windows10; then
+            git -C "$STORE" checkout -q -B vm-snapshots-windows10 FETCH_HEAD
+            if compgen -G "$STORE/windows10-disk.zip.part-*" >/dev/null; then
+              mkdir -p "$RUNNER_TEMP/win10-restore"
+              cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
+              unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
+              test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
+              touch "$RUNNER_TEMP/windows10-snapshot-restored"
+              echo "restored=true" >> "$GITHUB_OUTPUT"
+              echo "Restored previous Windows 10 virtual disk from Git."
+            else
+              echo "restored=false" >> "$GITHUB_OUTPUT"
+              echo "Snapshot branch has no Windows disk archive."
+            fi
+          else
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            echo "No previous Windows snapshot yet; first run will create one."
+          fi
+
       - name: Download and inspect official Windows 10 ISO
+        if: steps.restore.outputs.restored != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -246,32 +277,6 @@ jobs:
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
           echo "Windows 10 Pro image index: $IMAGE_INDEX"
 
-      - name: Restore Windows 10 ZIP snapshot from Git
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          STORE="$RUNNER_TEMP/windows10-snapshot-store"
-          mkdir -p "$STORE"
-          git -C "$STORE" init -q
-          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windows10; then
-            git -C "$STORE" checkout -q -B vm-snapshots-windows10 FETCH_HEAD
-            if compgen -G "$STORE/windows10-disk.zip.part-*" >/dev/null; then
-              mkdir -p "$RUNNER_TEMP/win10-restore"
-              cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
-              unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
-              test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
-              touch "$RUNNER_TEMP/windows10-snapshot-restored"
-              echo "Restored previous Windows 10 virtual disk from Git."
-            else
-              echo "Snapshot branch has no Windows disk archive."
-            fi
-          else
-            echo "No previous Windows snapshot yet; first run will create one."
-          fi
-
       - name: Create VM disk and unattended Windows setup media
         shell: bash
         run: |
@@ -285,12 +290,16 @@ jobs:
             REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
             if (( REQUESTED_BYTES > CURRENT_BYTES )); then
               qemu-img resize "$WORK/windows10.qcow2" "${DISK_GB}G"
+              echo "Expanded the restored virtual disk to ${DISK_GB}GB."
+            elif (( REQUESTED_BYTES < CURRENT_BYTES )); then
+              echo "Saved disk is larger than the selected ${DISK_GB}GB; keeping its existing size to protect installed data."
             fi
             echo "Previous Windows installation and user files restored."
           else
             qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
             echo "No saved Windows disk found; creating a fresh installation."
           fi
+          if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <unattend xmlns="urn:schemas-microsoft-com:unattend">
@@ -321,6 +330,9 @@ jobs:
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
           genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
           echo "Created ${DISK_GB}GB sparse VM disk and Windows unattended setup answer media."
+          else
+            echo "Saved Windows installation restored; skipping unattended setup media creation."
+          fi
 
       - name: Start Windows 10 VM and noVNC gateway
         shell: bash
@@ -349,9 +361,11 @@ jobs:
           websockify --web="$(dirname "$NOVNC_HTML")" 6081 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
           echo $! >/tmp/win-websockify.pid
           echo 'noVNC backend started on port 6081'
-          sudo umount /mnt/win10iso || true
-          rm -f "$WORK/windows10.iso"
-          echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
+          if [[ -f "$WORK/windows10.iso" ]]; then
+            sudo umount /mnt/win10iso || true
+            rm -f "$WORK/windows10.iso"
+          fi
+          echo "QEMU Windows VM and noVNC gateway are ready."
 
       - name: Wait for unattended Windows 10 installation and desktop
         shell: bash
