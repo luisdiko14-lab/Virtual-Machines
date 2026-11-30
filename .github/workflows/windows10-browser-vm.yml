@@ -237,8 +237,8 @@ jobs:
               cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
               unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
               test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
-              if [[ "$DISK_GB" == "10000" && ! -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
-                echo "::error::The saved snapshot uses the old BIOS/MBR layout. Rerun once with Fresh install enabled to create the 10 TB GPT/UEFI layout."
+              if [[ "$DISK_GB" == "10000" && ( ! -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" || ! -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ) ]]; then
+                echo "::error::The saved snapshot is missing the 9.9 TB GPT/UEFI system disk or separate 100 GB data disk. Enable Fresh install once."
                 exit 1
               fi
               touch "$RUNNER_TEMP/windows10-snapshot-restored"
@@ -311,22 +311,27 @@ jobs:
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
             if [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"; fi
             CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows10.qcow2" | jq -r '."virtual-size"')"
-            if [[ "$DISK_GB" == "10000" ]]; then REQUESTED_BYTES=$((10 * 1024 * 1024 * 1024 * 1024)); else REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024)); fi
+            if [[ "$DISK_GB" == "10000" ]]; then REQUESTED_BYTES=$(python3 -c 'print(int(9.9 * 1024**4))'); else REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024)); fi
             if (( REQUESTED_BYTES > CURRENT_BYTES )); then
-              if [[ "$DISK_GB" == "10000" ]]; then qemu-img resize "$WORK/windows10.qcow2" 10T; else qemu-img resize "$WORK/windows10.qcow2" "${DISK_GB}G"; fi
-              echo "Expanded the restored virtual disk to ${DISK_GB}GB."
+              if [[ "$DISK_GB" == "10000" ]]; then qemu-img resize "$WORK/windows10.qcow2" 9.9T; else qemu-img resize "$WORK/windows10.qcow2" "${DISK_GB}G"; fi
+              echo "Expanded the restored Windows system disk."
             elif (( REQUESTED_BYTES < CURRENT_BYTES )); then
-              echo "Saved disk is larger than the selected ${DISK_GB}GB; keeping its existing size to protect installed data."
+              echo "Saved disk is larger than the selected size; keeping it unchanged to protect installed data."
+            fi
+            if [[ "$DISK_GB" == "10000" ]]; then
+              DATA_BYTES="$(qemu-img info --output=json "$WORK/windows10-data.qcow2" | jq -r '."virtual-size"')"
+              [[ "$DATA_BYTES" -eq $((100 * 1024 * 1024 * 1024)) ]] || { echo "::error::Saved data disk is not 100 GB."; exit 1; }
             fi
             echo "Previous Windows installation and user files restored."
           else
             if [[ "$DISK_GB" == "10000" ]]; then
-              qemu-img create -f qcow2 "$WORK/windows10.qcow2" 10T
+              qemu-img create -f qcow2 "$WORK/windows10.qcow2" 9.9T
+              qemu-img create -f qcow2 "$WORK/windows10-data.qcow2" 100G
               VARS_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_VARS_4M.fd" -print -quit)"
               [[ -n "$CODE_FD" && -n "$VARS_FD" ]] || { echo "::error::OVMF UEFI firmware files not found."; exit 1; }
               cp "$VARS_FD" "$WORK/OVMF_VARS.fd"
               echo "OVMF_CODE_FD=$CODE_FD" >> "$GITHUB_ENV"
-              echo "Created sparse 10 TiB QCOW2 disk."
+              echo "Created sparse 9.9 TiB Windows system disk and separate sparse 100 GiB data disk."
             else
               qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
             fi
@@ -336,7 +341,7 @@ jobs:
           INSTALL_PARTITION=2
           if [[ "$DISK_GB" == "10000" ]]; then
             INSTALL_PARTITION=3
-            DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition><CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Size>10381926</Size></CreatePartition><CreatePartition wcm:action="add"><Order>4</Order><Type>Primary</Type><Size>102400</Size></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition><ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition><ModifyPartition wcm:action="add"><Order>4</Order><PartitionID>4</PartitionID><Format>NTFS</Format><Label>Data</Label><Letter>D</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
+            DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition><CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition><ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
           else
             DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
           fi
@@ -362,6 +367,9 @@ jobs:
                 <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><NetworkLocation>Work</NetworkLocation><ProtectYourPC>3</ProtectYourPC></OOBE>
                 <UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Name>CloudUser</Name><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
                 <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
+                <FirstLogonCommands>
+                  <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>1</Order><Description>Initialize the separate 100 GB data disk as D:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-Disk -Number 1).PartitionStyle -eq 'RAW') { Initialize-Disk -Number 1 -PartitionStyle GPT }; if (-not (Get-Partition -DiskNumber 1 -ErrorAction SilentlyContinue | Where-Object DriveLetter -eq 'D')) { New-Partition -DiskNumber 1 -UseMaximumSize -DriveLetter D | Format-Volume -FileSystem NTFS -NewFileSystemLabel Data -Confirm:$false }"</CommandLine><WillReboot>false</WillReboot></SynchronousCommand>
+                </FirstLogonCommands>
               </component>
             </settings>
           </unattend>
@@ -382,6 +390,7 @@ jobs:
           if [[ "${WINDOWS_UEFI_MODE:-false}" == "true" ]]; then
             [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::UEFI variable store missing."; exit 1; }
             UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide")
+            if [[ "$DISK_GB" == "10000" ]]; then UEFI_ARGS+=(-drive "file=$WORK/windows10-data.qcow2,format=qcow2,if=ide"); fi
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
               echo "Booting restored 10 TB GPT/UEFI Windows installation."
               QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
@@ -561,7 +570,11 @@ jobs:
           fi
           echo "Creating snapshot archive (fast compression)..."
           if [[ -s "$RUNNER_TEMP/win10/OVMF_VARS.fd" ]]; then
-            (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 OVMF_VARS.fd)
+            if [[ -s "$RUNNER_TEMP/win10/windows10-data.qcow2" ]]; then
+              (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 windows10-data.qcow2 OVMF_VARS.fd)
+            else
+              (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 OVMF_VARS.fd)
+            fi
           else
             (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
           fi
