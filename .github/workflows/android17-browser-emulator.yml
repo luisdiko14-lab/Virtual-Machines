@@ -320,53 +320,11 @@ jobs:
           fi
           adb shell settings put system accelerometer_rotation 0 || true
 
-          if [[ ! -f "$RUNNER_TEMP/android17-snapshot-restored" ]]; then
-            echo "Preparing the real Android first-run setup experience..."
-            adb shell settings put global device_provisioned 0
-            adb shell settings put secure user_setup_complete 0
-            adb shell settings put secure tv_user_setup_complete 0 || true
-            adb reboot
-            timeout 180 adb wait-for-device
-            SETUP_BOOTED=0
-            for attempt in $(seq 1 180); do
-              [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] && { SETUP_BOOTED=1; break; }
-              sleep 2
-            done
-            [[ "$SETUP_BOOTED" == "1" ]] || { echo "Android did not finish rebooting"; adb logcat -d -t 300 | tail -120 || true; exit 1; }
-            # Re-apply both flags after boot: Android may reset the per-user flag during provisioning.
-            adb shell settings put global device_provisioned 0
-            adb shell settings put secure user_setup_complete 0
-            adb shell settings put secure tv_user_setup_complete 0 || true
-            adb shell settings put system show_touches 1 || true
-            echo "Android 17 provisioning flags after reboot:"
-            adb shell settings get global device_provisioned
-            adb shell settings get secure user_setup_complete
-            echo "Installed setup-related packages:"
-            adb shell pm list packages | grep -iE 'setup|provision' | tee /tmp/android17-setup-packages.txt || true
-            echo "Setup Wizard activity resolution:"
-            adb shell cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.SETUP_WIZARD 2>&1 | tee /tmp/android17-setup-activities.txt || true
-            SETUP_COMPONENT="$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.SETUP_WIZARD 2>/dev/null | tr -d '\r' | tail -1 || true)"
-            if [[ "$SETUP_COMPONENT" == */* && "$SETUP_COMPONENT" != *"No activity found"* ]]; then
-              adb shell am start -n "$SETUP_COMPONENT" || true
-            fi
-            sleep 10
-            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | tail -5 || true
-            adb shell screencap -p /sdcard/android17-first-run.png || true
-            adb pull /sdcard/android17-first-run.png /tmp/android17-first-run.png >/dev/null 2>&1 || true
-            adb shell uiautomator dump /sdcard/android17-first-run.xml >/dev/null 2>&1 || true
-            adb pull /sdcard/android17-first-run.xml /tmp/android17-first-run.xml >/dev/null 2>&1 || true
-            adb logcat -d -t 2500 2>/dev/null | grep -iE 'setupwizard|setup wizard|provision|AndroidRuntime|FATAL EXCEPTION|ActivityTaskManager|GooglePlayServices' | tail -300 > /tmp/android17-setup-logcat.txt || true
-            # Show an unmistakable first-run prompt on the Android device itself.
-            # The setup wizard package may be installed without an exported activity,
-            # so provide a visible Android notification instead of pretending it launched.
-            echo "Posting Android first-run welcome prompt..."
-            adb shell 'cmd notification post -t "Start first Android?" android-first-run "Welcome to Android 17. Tap here to begin."' || {
-              echo "Notification shell command unavailable; recording a valid Android log fallback."
-              adb shell log -t AndroidFirstRun "START FIRST ANDROID? Welcome to Android 17." || true
-            }
-          else
-            echo "Existing Android user data restored; preserving setup completion and device state."
-          fi
+          # Do not reset Android provisioning flags or force the Setup Wizard.
+          # The setup activity is not exported on this image and resetting these flags
+          # can leave Android without a usable launcher. Boot the normal Android UI.
+          adb shell settings put system show_touches 1 || true
+          echo "Skipping forced first-run setup; keeping the normal Android launcher and user state."
 
           # Show Android in a normal movable window on the original Linux desktop.
           echo "Starting Android phone window on the Linux desktop with scrcpy..."
