@@ -309,7 +309,12 @@ jobs:
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 10 system disk..."
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
-            if [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"; fi
+            if [[ "$DISK_GB" == "10000" ]]; then
+              cp "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" "$WORK/windows10-data.qcow2"
+              cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"
+            elif [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
+              cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"
+            fi
             CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows10.qcow2" | jq -r '."virtual-size"')"
             if [[ "$DISK_GB" == "10000" ]]; then REQUESTED_BYTES=$(python3 -c 'print(int(9.9 * 1024**4))'); else REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024)); fi
             if (( REQUESTED_BYTES > CURRENT_BYTES )); then
