@@ -329,12 +329,49 @@ jobs:
               exit 1
             fi
             echo "Android 17 is rebooted with device_provisioned=0 and user_setup_complete=0."
+            echo "Verifying the installed Setup Wizard and its real launch activity..."
             adb shell settings get global device_provisioned
             adb shell settings get secure user_setup_complete
-            adb shell am start -a android.intent.action.MAIN -c android.intent.category.SETUP_WIZARD || true
-            sleep 5
-            adb shell dumpsys activity activities | grep -iE 'setupwizard|setup_wizard' | tail -20 || true
-            echo "Android 17 first-run setup state prepared."
+            adb shell settings put system show_touches 1 || true
+            adb shell pm list packages | grep -iE 'setupwizard|setup\.wizard|setup_wizard' | tee /tmp/android17-setup-packages.txt || true
+
+            # Do not blindly launch the SETUP_WIZARD category: some Android 17
+            # system images do not publish an activity for that generic intent.
+            # Android's provisioning service should launch its configured wizard
+            # automatically after the unprovisioned reboot. Only use an explicit
+            # component if Package Manager can actually resolve one.
+            SETUP_COMPONENT="$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.SETUP_WIZARD 2>/dev/null | tr -d '\r' | tail -1 || true)"
+            if [[ "$SETUP_COMPONENT" == */* && "$SETUP_COMPONENT" != *"No activity found"* ]]; then
+              echo "Resolved Setup Wizard component: $SETUP_COMPONENT"
+              adb shell am start -n "$SETUP_COMPONENT" || true
+            else
+              echo "No generic SETUP_WIZARD activity is exported; relying on Android's boot-time provisioning flow."
+            fi
+
+            # Wait for the real wizard to become foreground, rather than claiming
+            # success just because the two provisioning flags were changed.
+            SETUP_VISIBLE=0
+            for attempt in $(seq 1 60); do
+              FOREGROUND="$(adb shell dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity' | tail -1 || true)"
+              echo "$FOREGROUND" | grep -qiE 'setupwizard|setup\.wizard|setup_wizard' && { SETUP_VISIBLE=1; break; }
+              sleep 2
+            done
+            echo "Android 17 foreground activity:"
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | tail -5 || true
+            echo "Android 17 Setup Wizard packages:"
+            cat /tmp/android17-setup-packages.txt || true
+            echo "Capturing first-run screen and diagnostics..."
+            adb shell screencap -p /sdcard/android17-first-run.png || true
+            adb pull /sdcard/android17-first-run.png /tmp/android17-first-run.png >/dev/null 2>&1 || true
+            adb shell uiautomator dump /sdcard/android17-first-run.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/android17-first-run.xml /tmp/android17-first-run.xml >/dev/null 2>&1 || true
+            adb logcat -d -t 2500 2>/dev/null | grep -iE 'setupwizard|setup wizard|provision|AndroidRuntime|FATAL EXCEPTION|ActivityTaskManager|GooglePlayServices' | tail -300 > /tmp/android17-setup-logcat.txt || true
+            if [[ "$SETUP_VISIBLE" == "1" ]]; then
+              echo "Android 17 Setup Wizard is confirmed in the foreground."
+            else
+              echo "::warning::Android 17 is unprovisioned, but Setup Wizard was not confirmed in the foreground. See android17-session-diagnostics artifact."
+              cat /tmp/android17-setup-logcat.txt || true
+            fi
           else
             echo "Existing Android user data restored; preserving setup completion and device state."
           fi
@@ -504,5 +541,9 @@ jobs:
             /tmp/x11vnc.log
             /tmp/websockify.log
             /tmp/cloudflared.log
+            /tmp/android17-first-run.png
+            /tmp/android17-first-run.xml
+            /tmp/android17-setup-packages.txt
+            /tmp/android17-setup-logcat.txt
           if-no-files-found: ignore
           retention-days: 2
