@@ -102,8 +102,39 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg
+          # Retry transient Ubuntu mirror/network failures instead of failing the whole VM job.
+          # Disable recommended packages to avoid unrelated extras (for example nodejs-doc).
+          APT_OPTS=(-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          updated=0
+          for attempt in 1 2 3 4 5; do
+            echo "Refreshing Ubuntu package indexes (attempt $attempt/5)..."
+            if sudo apt-get "${APT_OPTS[@]}" update; then
+              updated=1
+              break
+            fi
+            if (( attempt < 5 )); then
+              delay=$((attempt * 15))
+              echo "apt-get update failed; retrying in ${delay}s..."
+              sleep "$delay"
+            fi
+          done
+          [[ "$updated" == "1" ]] || { echo "::error::Ubuntu package indexes could not be downloaded after 5 attempts."; exit 1; }
+
+          installed=0
+          for attempt in 1 2 3 4 5; do
+            echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg; then
+              installed=1
+              break
+            fi
+            if (( attempt < 5 )); then
+              delay=$((attempt * 15))
+              echo "Package installation failed; refreshing indexes and retrying in ${delay}s..."
+              sleep "$delay"
+              sudo apt-get "${APT_OPTS[@]}" update || true
+            fi
+          done
+          [[ "$installed" == "1" ]] || { echo "::error::QEMU/browser packages could not be installed after 5 attempts."; exit 1; }
           [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
           sudo chmod 0666 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
