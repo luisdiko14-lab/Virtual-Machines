@@ -66,6 +66,20 @@ jobs:
           (( CPU_CORES <= $(nproc) )) || { echo "::error::CPU setting exceeds runner capacity"; exit 1; }
           echo "Kali Linux: RAM=$RAM_MB MB, disk=$DISK_GB GB, CPU=$CPU_CORES, session=$SESSION_MINUTES minutes"
 
+      - name: Prepare APT package cache directory
+        shell: bash
+        run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo chown -R "$USER:$USER" /var/cache/apt/archives
+
+      - name: Cache QEMU and VNC packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/kali-browser-vm.yml') }}
+          restore-keys: |
+            qemu-vnc-apt-${{ runner.os }}-
+
       - name: Install QEMU and browser gateway
         shell: bash
         run: |
@@ -81,7 +95,6 @@ jobs:
         run: |
           set -euo pipefail
           sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
-          sudo apt-get clean
           df -h /
 
       - name: Download and validate Kali Linux installer
