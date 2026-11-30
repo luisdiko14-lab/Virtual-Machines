@@ -508,52 +508,6 @@ jobs:
             /tmp/cloudflared.log
           if-no-files-found: ignore
           retention-days: 2
-            [[ -n "$PHONE_WINDOW" ]] && break
-            if ! kill -0 "$(cat /tmp/scrcpy.pid)" 2>/dev/null; then
-              echo "scrcpy exited before opening the phone display"
-              cat /tmp/scrcpy.log || true
-              exit 1
-            fi
-            sleep 1
-          done
-          if [[ -z "$PHONE_WINDOW" ]]; then
-            echo "Fullscreen Android phone window did not appear"
-            cat /tmp/scrcpy.log || true
-            exit 1
-          fi
-          wmctrl -ir "$PHONE_WINDOW" -b add,fullscreen 2>/dev/null || true
-          echo "Android phone display is fullscreen at ${WIDTH}x${HEIGHT}; browser touch input is forwarded through scrcpy."
-
-          if [[ ! -f "$RUNNER_TEMP/android16-snapshot-restored" ]]; then
-            # This AVD is newly created for every workflow run. Explicitly leave
-            # Android unprovisioned so the real first-boot Setup Wizard is shown.
-            echo "Preparing the real Android first-run setup experience..."
-            adb shell settings put global device_provisioned 0
-            adb shell settings put secure user_setup_complete 0
-            adb shell settings put secure tv_user_setup_complete 0 || true
-            adb reboot
-            timeout 180 adb wait-for-device
-            SETUP_BOOTED=0
-            for attempt in $(seq 1 180); do
-              SETUP_BOOT_STATE=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
-              if [[ "$SETUP_BOOT_STATE" == "1" ]]; then SETUP_BOOTED=1; break; fi
-              sleep 2
-            done
-            if [[ "$SETUP_BOOTED" != "1" ]]; then
-              echo "Android did not finish rebooting into its first-run setup state"
-              adb logcat -d -t 300 2>/dev/null | tail -120 || true
-              exit 1
-            fi
-            echo "Android 16 is rebooted with device_provisioned=0 and user_setup_complete=0."
-            adb shell settings get global device_provisioned
-            adb shell settings get secure user_setup_complete
-            adb shell am start -a android.intent.action.MAIN -c android.intent.category.SETUP_WIZARD || true
-            sleep 5
-            adb shell dumpsys activity activities | grep -iE 'setupwizard|setup_wizard' | tail -20 || true
-            echo "Android 16 first-run setup state prepared."
-          else
-            echo "Existing Android user data restored; preserving setup completion and device state."
-          fi
       - name: Start noVNC browser gateway
         shell: bash
         run: |
