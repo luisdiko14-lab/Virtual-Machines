@@ -59,6 +59,11 @@ on:
         type: boolean
         required: true
         default: true
+      rescue_command:
+        description: Optional command to execute inside the guest after setup detection (CMD in WinPE, PowerShell on the desktop; leave empty to disable)
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -468,6 +473,31 @@ jobs:
             tail -100 /tmp/win-qemu.log || true
           fi
 
+      - name: Execute optional Windows 11 rescue command through VNC
+        if: ${{ inputs.rescue_command != '' }}
+        shell: bash
+        env:
+          RESCUE_COMMAND: ${{ inputs.rescue_command }}
+          WINDOWS_READY: ${{ env.WINDOWS_INSTALLATION_READY }}
+        run: |
+          set -euo pipefail
+          # VNC is bound to localhost; Actions injects keyboard input without
+          # exposing a guest command listener or public control port.
+          python3 -m pip install --user --break-system-packages vncdotool
+          VNC_DO="$HOME/.local/bin/vncdo"
+          test -x "$VNC_DO" || VNC_DO="$(command -v vncdo || true)"
+          [[ -n "$VNC_DO" && -x "$VNC_DO" ]] || { echo "::error::vncdotool did not install correctly."; exit 1; }
+          printf '%s' "$RESCUE_COMMAND" > "$RUNNER_TEMP/windows11-rescue-command.txt"
+          if [[ "$WINDOWS_READY" == "true" ]]; then
+            echo "Windows desktop detected; opening PowerShell through the guest Run dialog."
+            "$VNC_DO" -s 127.0.0.1:5900 key super-r pause 2 type "powershell.exe -NoProfile -ExecutionPolicy Bypass" key enter pause 5
+          else
+            echo "Windows Setup has not reached the desktop; opening the WinPE command prompt (Shift+F10)."
+            "$VNC_DO" -s 127.0.0.1:5900 key shift-f10 pause 4
+          fi
+          # typefile supports line breaks and sends them as Enter keypresses.
+          "$VNC_DO" -s 127.0.0.1:5900 typefile "$RUNNER_TEMP/windows11-rescue-command.txt" pause 1 key enter pause 5 capture "$RUNNER_TEMP/windows11-rescue-after.png"
+          echo "Rescue command was sent to the guest. A screenshot is included in the diagnostics artifact."
       - name: Keep Windows session alive
         shell: bash
         run: |
@@ -597,5 +627,6 @@ jobs:
             /tmp/win-cloudflared.log
             ${{ runner.temp }}/win11/autounattend.xml
             ${{ runner.temp }}/windows11-guest-logs/**
+            ${{ runner.temp }}/windows11-rescue-after.png
           if-no-files-found: ignore
           retention-days: 2
