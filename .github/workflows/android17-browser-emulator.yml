@@ -294,7 +294,11 @@ jobs:
           x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
           echo $! >/tmp/x11vnc.pid
           adb start-server
-          emulator -avd VM_Android17_API37 -accel on -gpu "$GRAPHICS" -no-window -no-boot-anim -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          # Run the Android Emulator's own GUI window inside Xvfb.
+          # This avoids scrcpy's Android MediaCodec screen-capture path, which
+          # repeatedly crashes on this Android 17 image and leaves VNC showing
+          # only the empty Linux desktop.
+          emulator -avd VM_Android17_API37 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
           echo $! >/tmp/emulator.pid
           if ! timeout 180 adb wait-for-device; then
             echo "ADB did not detect the emulator within 3 minutes"
@@ -326,45 +330,30 @@ jobs:
           adb shell settings put system show_touches 1 || true
           echo "Skipping forced first-run setup; keeping the normal Android launcher and user state."
 
-          # Android 17 emulator images can expose an H.264 encoder that fails
-          # during screen capture. Prefer an advertised software H.264 encoder,
-          # as recommended by scrcpy maintainers for Pending dequeue failures.
-          ENCODER_LIST="$(scrcpy --list-encoders 2>&1 || true)"
-          echo "Available Android video encoders:"
-          printf '%s\n' "$ENCODER_LIST"
-          VIDEO_ENCODER="$(printf '%s\n' "$ENCODER_LIST" | sed -nE '/--video-codec=h264/ { /\(sw\)/ { s/.*--video-encoder=([^[:space:]]+).*/\1/p; } }' | head -1)"
-          if [[ -z "$VIDEO_ENCODER" ]]; then
-            VIDEO_ENCODER="$(printf '%s\n' "$ENCODER_LIST" | sed -nE '/--video-codec=h264/ { s/.*--video-encoder=([^[:space:]]+).*/\1/p; }' | head -1)"
-          fi
-          printf '%s' "$VIDEO_ENCODER" >/tmp/scrcpy-video-encoder
-          if [[ -n "$VIDEO_ENCODER" ]]; then
-            echo "Selected Android H.264 encoder: $VIDEO_ENCODER"
-            SCRCPY_VIDEO_ARGS=(--video-codec=h264 --video-encoder="$VIDEO_ENCODER")
-          else
-            echo "No H.264 encoder was listed; allowing scrcpy to select its default."
-            SCRCPY_VIDEO_ARGS=()
-          fi
-          # Show Android in a normal movable window on the original Linux desktop.
-          echo "Starting Android phone window on the Linux desktop with scrcpy..."
-          scrcpy --window-title 'Android Phone' --window-x 120 --window-y 80 --no-audio --stay-awake "${SCRCPY_VIDEO_ARGS[@]}" >/tmp/scrcpy.log 2>&1 &
-          echo $! >/tmp/scrcpy.pid
-          PHONE_WINDOW=""
-          for attempt in $(seq 1 30); do
-            PHONE_WINDOW="$(xdotool search --onlyvisible --name 'Android Phone' 2>/dev/null | head -1 || true)"
-            [[ -n "$PHONE_WINDOW" ]] && break
-            if ! kill -0 "$(cat /tmp/scrcpy.pid)" 2>/dev/null; then
-              echo "scrcpy exited before opening the phone display"
-              cat /tmp/scrcpy.log || true
+          # Wait for the real Android Emulator GUI window (not just its ADB
+          # process) and position it inside the VNC desktop.
+          EMULATOR_WINDOW=""
+          for attempt in $(seq 1 90); do
+            EMULATOR_WINDOW="$(wmctrl -l 2>/dev/null | awk 'tolower($0) ~ /android emulator|vm_android17_api37/ {print $1; exit}')"
+            [[ -n "$EMULATOR_WINDOW" ]] && break
+            if ! kill -0 "$(cat /tmp/emulator.pid)" 2>/dev/null; then
+              echo "Android Emulator process exited before its GUI window appeared"
+              tail -200 /tmp/emulator.log || true
               exit 1
             fi
             sleep 1
           done
-          if [[ -z "$PHONE_WINDOW" ]]; then
-            echo "Fullscreen Android phone window did not appear"
-            cat /tmp/scrcpy.log || true
+          if [[ -z "$EMULATOR_WINDOW" ]]; then
+            echo "Android Emulator GUI window did not appear on DISPLAY=$DISPLAY"
+            echo "Visible desktop windows:"
+            wmctrl -l -x || true
+            echo "Emulator diagnostics:"
+            tail -200 /tmp/emulator.log || true
             exit 1
           fi
-          echo "Android 17 phone window is visible on the 1920x1080 Linux desktop (device resolution: ${WIDTH}x${HEIGHT})."
+          wmctrl -ir "$EMULATOR_WINDOW" -e 0,80,40,-1,-1 || true
+          wmctrl -ia "$EMULATOR_WINDOW" || true
+          echo "Android Emulator GUI is visible on the 1920x1080 Linux desktop (device resolution: ${WIDTH}x${HEIGHT})."
       - name: Start noVNC browser gateway
         shell: bash
         run: |
@@ -533,22 +522,14 @@ jobs:
             for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/android-control.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
             done
-            PHONE_WINDOW="$(xdotool search --onlyvisible --name 'Android Phone' 2>/dev/null | head -1 || true)"
-            SCRCPY_PID="$(cat /tmp/scrcpy.pid 2>/dev/null || echo 0)"
-            if ! kill -0 "$SCRCPY_PID" 2>/dev/null || [[ -z "$PHONE_WINDOW" ]]; then
-              echo "Android phone window is missing; restarting scrcpy on DISPLAY=$DISPLAY."
-              echo "--- Previous scrcpy diagnostics ---"
-              tail -40 /tmp/scrcpy.log 2>/dev/null || true
-              kill "$SCRCPY_PID" 2>/dev/null || true
-              VIDEO_ENCODER="$(cat /tmp/scrcpy-video-encoder 2>/dev/null || true)"
-              SCRCPY_VIDEO_ARGS=()
-              if [[ -n "$VIDEO_ENCODER" ]]; then
-                SCRCPY_VIDEO_ARGS=(--video-codec=h264 --video-encoder="$VIDEO_ENCODER")
-                echo "Reusing Android H.264 encoder: $VIDEO_ENCODER"
-              fi
-              scrcpy --window-title 'Android Phone' --window-x 120 --window-y 80 --no-audio --stay-awake "${SCRCPY_VIDEO_ARGS[@]}" >>/tmp/scrcpy.log 2>&1 &
-              echo $! >/tmp/scrcpy.pid
+            EMULATOR_WINDOW="$(wmctrl -l 2>/dev/null | awk 'tolower($0) ~ /android emulator|vm_android17_api37/ {print $1; exit}')"
+            if [[ -z "$EMULATOR_WINDOW" ]]; then
+              echo "Android Emulator GUI window disappeared from the VNC desktop."
+              wmctrl -l -x || true
+              tail -80 /tmp/emulator.log || true
+              exit 1
             fi
+            wmctrl -ia "$EMULATOR_WINDOW" || true
             sleep 60
             if (( minute % 5 == 0 )); then
               [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] || { echo "Android stopped responding or left the booted state"; exit 1; }
