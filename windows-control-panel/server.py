@@ -54,7 +54,8 @@ def type_text(value):
     # Open the Windows Run dialog, launch an interactive PowerShell window.
     monitor("sendkey meta-r")
     time.sleep(0.6)
-    launch = 'powershell.exe -NoLogo -NoProfile -NoExit -Command "' + value.replace('"', '\"') + '"'
+    if '"' in value: raise ValueError('Double quotes are not supported in commands yet.')
+    launch = 'powershell.exe -NoLogo -NoProfile -NoExit -Command "' + value + '"'
     if len(launch) > 300:
         raise ValueError("Expanded command is too long.")
     for ch in launch.lower():
