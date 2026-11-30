@@ -93,7 +93,7 @@ jobs:
       - name: Install browser desktop and VNC bridge
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip xvfb fluxbox x11vnc novnc websockify xdotool wmctrl curl jq libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip xvfb fluxbox x11vnc novnc websockify nginx xdotool wmctrl curl jq libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
           # Ubuntu 24.04's apt package is scrcpy 1.25 and crashes against this Android 17 image.
           # Install the official upstream static Linux release instead.
           curl -fL --retry 3 https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-linux-x86_64-v5.0.1.tar.gz -o /tmp/scrcpy-linux.tar.gz
@@ -429,7 +429,7 @@ jobs:
           server {
             listen 6080;
             server_name _;
-            root \${NOVNC_WEB_DIR};
+            root ${NOVNC_WEB_DIR};
             client_max_body_size 16k;
             location = /control { return 302 /control/; }
             location /control/ {
