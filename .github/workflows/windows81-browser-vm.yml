@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       windows_iso_url:
-        description: Direct Windows 8.1 x64 ISO URL (Microsoft or Internet Archive)
+        description: Archive.org Windows 8.1 image (ZIP or ISO)
         type: string
         required: true
         default: 'https://archive.org/compress/win-8.1-english-x-64_20211019/formats=ISO%20IMAGE&file=/win-8.1-english-x-64_20211019.zip'
@@ -109,7 +109,7 @@ jobs:
           [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
           [[ "$RAM_MB" == "14336" ]] && MIN_HOST_RAM_MB=1024
           [[ "$RAM_MB" -le $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]] || { echo "::error::Selected RAM leaves less than ${MIN_HOST_RAM_MB} MB for Linux."; exit 1; }
-          echo "Windows 8.1 Home: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
+          echo "Windows 8.1 $EDITION: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
       - name: Install QEMU and browser gateway
@@ -145,10 +145,19 @@ jobs:
           [[ "$SIZE" -gt 1000000000 ]] || { echo "::error::Archive.org download is unexpectedly small."; file "$WORK/windows81-download"; exit 1; }
           mkdir -p "$WORK/extracted"
           if file "$WORK/windows81-download" | grep -Eiq 'Zip archive|PKZIP'; then
-            echo "Archive.org returned a ZIP archive; extracting the Windows 8.1 ISO..."
-            unzip -o -q "$WORK/windows81-download" '*.iso' -d "$WORK/extracted"
+            echo "Archive.org returned a ZIP archive; extracting and locating the ISO..."
+            unzip -o -q "$WORK/windows81-download" -d "$WORK/extracted"
             ISO_FOUND="$(find "$WORK/extracted" -type f -iname '*.iso' -print -quit)"
-            [[ -n "$ISO_FOUND" ]] || { echo "::error::The downloaded ZIP did not contain an ISO."; unzip -l "$WORK/windows81-download" | tail -60; exit 1; }
+            if [[ -z "$ISO_FOUND" ]]; then
+              NESTED_ZIP="$(find "$WORK/extracted" -type f -iname '*.zip' -print -quit)"
+              if [[ -n "$NESTED_ZIP" ]]; then
+                echo "Found a nested ZIP archive; extracting it..."
+                mkdir -p "$WORK/extracted/nested"
+                unzip -o -q "$NESTED_ZIP" -d "$WORK/extracted/nested"
+                ISO_FOUND="$(find "$WORK/extracted/nested" -type f -iname '*.iso' -print -quit)"
+              fi
+            fi
+            [[ -n "$ISO_FOUND" ]] || { echo "::error::No ISO was found in the downloaded archive."; find "$WORK/extracted" -maxdepth 3 -type f -printf '%P (%s bytes)\\n' | head -80; exit 1; }
             cp "$ISO_FOUND" "$WORK/windows81.iso"
           else
             echo "Archive.org returned a direct ISO image."
@@ -184,9 +193,9 @@ jobs:
           fi
           echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
-          echo "Windows 8.1 Home image index: $IMAGE_INDEX"
+          echo "Windows 8.1 $EDITION image index: $IMAGE_INDEX"
 
-      - name: Restore Windows 8.1 Home ZIP snapshot from Git
+      - name: Restore Windows 8.1 ZIP snapshot from Git
         if: ${{ inputs.fresh_install != true }}
         shell: bash
         env:
@@ -209,12 +218,12 @@ jobs:
                 cp "$RUNNER_TEMP/win81-restore/windows81-uninitialized-recovery.qcow2" "$RUNNER_TEMP/win81/windows81-uninitialized-recovery.qcow2"
               fi
               touch "$RUNNER_TEMP/windows81-snapshot-restored"
-              echo "Restored previous Windows 8.1 Home virtual disk from Git."
+              echo "Restored previous Windows 8.1 virtual disk from Git."
             else
               echo "Snapshot branch has no Windows disk archive."
             fi
           else
-            echo "No previous Windows 8.1 Home snapshot yet; first run will create one."
+            echo "No previous Windows 8.1 snapshot yet; first run will create one."
           fi
 
       - name: Create VM disk and unattended Windows setup media
@@ -337,7 +346,7 @@ jobs:
           mkdir -p "$WORK/answer"
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
           genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
-          echo "Created ${DISK_GB}GB sparse Windows 8.1 Home VM disk and unattended setup answer media."
+          echo "Created ${DISK_GB}GB sparse Windows 8.1 VM disk and unattended setup answer media."
 
       - name: Start Windows 8.1 VM and noVNC gateway
         shell: bash
@@ -473,9 +482,9 @@ jobs:
             sleep 30
           done
           if [[ "$READY" == "1" ]]; then
-            echo "::notice title=Windows 8.1 Home installation complete::The unattended installation reached the Windows desktop."
+            echo "::notice title=Windows 8.1 installation complete::The unattended installation reached the Windows desktop."
             echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
-            echo "Windows 8.1 Home installation confirmed by desktop OCR."
+            echo "Windows 8.1 installation confirmed by desktop OCR."
           else
             echo "::warning title=Windows Setup needs attention::Windows did not reach the desktop within 45 minutes. The browser tunnel is already published so you can inspect and interact with the current setup screen."
             echo "WINDOWS_INSTALLATION_READY=false" >> "$GITHUB_ENV"
@@ -512,7 +521,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Windows 8.1 Home session available for up to $SESSION_MINUTES minutes."
+          echo "Windows 8.1 session available for up to $SESSION_MINUTES minutes."
           echo "Browser: $PUBLIC_WINDOWS_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
             for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid; do
@@ -526,7 +535,7 @@ jobs:
           done
           echo "Requested Windows session duration completed."
 
-      - name: Save and push Windows 8.1 Home ZIP snapshot
+      - name: Save and push Windows 8.1 ZIP snapshot
         if: success()
         shell: bash
         env:
@@ -569,9 +578,9 @@ jobs:
           git -C "$STORE" config user.name "github-actions[bot]"
           git -C "$STORE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C "$STORE" add -A
-          git -C "$STORE" commit -m "Save Windows 8.1 Home VM snapshot"
+          git -C "$STORE" commit -m "Save Windows 8.1 VM snapshot"
           git -C "$STORE" push origin "HEAD:$SNAPSHOT_BRANCH" --force
-          echo "Windows 8.1 Home ZIP snapshot pushed to vm-snapshots-windows81-home."
+          echo "Windows 8.1 ZIP snapshot pushed to vm-snapshots-windows81-home."
 
       - name: Extract Windows Setup failure logs from saved VM disk
         if: always()
