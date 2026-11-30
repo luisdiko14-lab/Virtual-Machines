@@ -299,6 +299,11 @@ jobs:
           WORK="$RUNNER_TEMP/win10"
           mkdir -p "$WORK"
           RESTORED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
+          if [[ "$DISK_GB" == "10000" ]]; then
+            CODE_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.fd" -print -quit)"
+            [[ -n "$CODE_FD" ]] || { echo "::error::OVMF UEFI code firmware not found."; exit 1; }
+            echo "OVMF_CODE_FD=$CODE_FD" >> "$GITHUB_ENV"
+          fi
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 10 system disk..."
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
@@ -315,7 +320,6 @@ jobs:
           else
             if [[ "$DISK_GB" == "10000" ]]; then
               qemu-img create -f qcow2 "$WORK/windows10.qcow2" 10T
-              CODE_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.fd" -print -quit)"
               VARS_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_VARS_4M.fd" -print -quit)"
               [[ -n "$CODE_FD" && -n "$VARS_FD" ]] || { echo "::error::OVMF UEFI firmware files not found."; exit 1; }
               cp "$VARS_FD" "$WORK/OVMF_VARS.fd"
@@ -332,7 +336,7 @@ jobs:
             INSTALL_PARTITION=3
             DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition><CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Size>10381926</Size></CreatePartition><CreatePartition wcm:action="add"><Order>4</Order><Type>Primary</Type><Size>102400</Size></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition><ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition><ModifyPartition wcm:action="add"><Order>4</Order><PartitionID>4</PartitionID><Format>NTFS</Format><Label>Data</Label><Letter>D</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
           else
-            DISK_CONFIGURATION='$DISK_CONFIGURATION'
+            DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
           fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
@@ -343,7 +347,7 @@ jobs:
               </component>
               <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>$INSTALL_PARTITION</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
-                <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
+                $DISK_CONFIGURATION
                 <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization><ProductKey><Key></Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
               </component>
             </settings>
