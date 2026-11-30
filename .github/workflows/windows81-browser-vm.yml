@@ -1,0 +1,642 @@
+name: Launch Windows 8.1 Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      windows_iso_url:
+        description: Direct Windows 8.1 x64 ISO URL (Microsoft or Internet Archive)
+        type: string
+        required: true
+        default: 'https://archive.org/compress/win-8.1-english-x-64_20211019/formats=ISO%20IMAGE&file=/win-8.1-english-x-64_20211019.zip'
+      edition:
+        description: Windows 8.1 edition
+        type: choice
+        required: true
+        default: "Core"
+        options: ["Core", "Pro"]
+      ram_mb:
+        description: VM memory (MB)
+        type: choice
+        required: true
+        default: "6144"
+        options: ["4096", "6144", "8192", "13312", "14336"]
+      cpu_cores:
+        description: VM CPU cores
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      resolution:
+        description: Requested desktop resolution
+        type: choice
+        required: true
+        default: "1280x720"
+        options: ["1280x720", "1920x1080"]
+      disk_gb:
+        description: Virtual disk size (GB)
+        type: choice
+        required: true
+        default: "64"
+        options: ["64", "100"]
+      session_minutes:
+        description: Session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240"]
+      fresh_install:
+        description: Start a clean Windows 8.1 installation (keeps the previous snapshot)
+        type: boolean
+        required: true
+        default: true
+      touch_controls:
+        description: Enable touch-friendly pointer controls
+        type: boolean
+        required: true
+        default: true
+      fullscreen:
+        description: Prefer fullscreen remote desktop
+        type: boolean
+        required: true
+        default: true
+      rescue_command:
+        description: Optional command to execute inside the guest after setup detection (CMD in WinPE, PowerShell on the desktop; leave empty to disable)
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows81-browser-vm
+  cancel-in-progress: false
+
+jobs:
+  windows81:
+    name: Windows 8.1 · Cloud desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      RAM_MB: ${{ inputs.ram_mb }}
+      CPU_CORES: ${{ inputs.cpu_cores }}
+      RESOLUTION: ${{ inputs.resolution }}
+      DISK_GB: ${{ inputs.disk_gb }}
+      SESSION_MINUTES: ${{ inputs.session_minutes }}
+      ISO_URL: ${{ inputs.windows_iso_url }}
+      EDITION: ${{ inputs.edition }}
+      FRESH_INSTALL: ${{ inputs.fresh_install }}
+      SNAPSHOT_BRANCH: vm-snapshots-windows81
+      TOUCH_CONTROLS: ${{ inputs.touch_controls }}
+      FULLSCREEN: ${{ inputs.fullscreen }}
+    steps:
+      - name: Validate configuration and runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336)$ ]] || { echo "Invalid RAM setting"; exit 1; }
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
+          [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
+          [[ "$DISK_GB" =~ ^(64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
+          [[ "$EDITION" == "Core" || "$EDITION" == "Pro" ]] || { echo "::error::Select Windows 8.1 Core or Pro."; exit 1; }
+          [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide a direct HTTPS Windows 8.1 ISO download URL."; exit 1; }
+          ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
+          [[ "$ISO_HOST" == "archive.org" || "$ISO_HOST" == *.archive.org ]] || { echo "::error::Windows 8.1 ISO must be hosted on Internet Archive."; exit 1; }
+          [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
+          TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          MIN_HOST_RAM_MB=4096
+          [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
+          [[ "$RAM_MB" == "14336" ]] && MIN_HOST_RAM_MB=1024
+          [[ "$RAM_MB" -le $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]] || { echo "::error::Selected RAM leaves less than ${MIN_HOST_RAM_MB} MB for Linux."; exit 1; }
+          echo "Windows 8.1 Home: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
+          df -h /
+
+      - name: Install QEMU and browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg ovmf ntfs-3g
+          [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          qemu-system-x86_64 --version
+          ls -lh /dev/kvm
+
+      - name: Free runner disk space for Windows image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
+          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
+
+      - name: Download and inspect Windows 8.1 Archive.org image
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win81"
+          mkdir -p "$WORK"
+          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 2400 "$ISO_URL" -o "$WORK/windows81-download"
+          SIZE=$(stat -c%s "$WORK/windows81-download")
+          [[ "$SIZE" -gt 1000000000 ]] || { echo "::error::Archive.org download is unexpectedly small."; file "$WORK/windows81-download"; exit 1; }
+          mkdir -p "$WORK/extracted"
+          if file "$WORK/windows81-download" | grep -Eiq 'Zip archive|PKZIP'; then
+            echo "Archive.org returned a ZIP archive; extracting the Windows 8.1 ISO..."
+            unzip -o -q "$WORK/windows81-download" '*.iso' -d "$WORK/extracted"
+            ISO_FOUND="$(find "$WORK/extracted" -type f -iname '*.iso' -print -quit)"
+            [[ -n "$ISO_FOUND" ]] || { echo "::error::The downloaded ZIP did not contain an ISO."; unzip -l "$WORK/windows81-download" | tail -60; exit 1; }
+            cp "$ISO_FOUND" "$WORK/windows81.iso"
+          else
+            echo "Archive.org returned a direct ISO image."
+            cp "$WORK/windows81-download" "$WORK/windows81.iso"
+          fi
+          ISO_SIZE=$(stat -c%s "$WORK/windows81.iso")
+          [[ "$ISO_SIZE" -gt 2500000000 ]] || { echo "::error::Extracted Windows 8.1 ISO is too small."; file "$WORK/windows81.iso"; exit 1; }
+          sudo mkdir -p /mnt/win81iso
+          sudo mount -o loop,ro "$WORK/windows81.iso" /mnt/win81iso
+          IMAGE_FILE=""
+          for candidate in /mnt/win81iso/sources/install.wim /mnt/win81iso/sources/install.esd; do
+            if [[ -f "$candidate" ]]; then IMAGE_FILE="$candidate"; break; fi
+          done
+          [[ -n "$IMAGE_FILE" ]] || { echo "::error::The ISO does not contain sources/install.wim or install.esd."; exit 1; }
+          WIMINFO_FILE="$WORK/wiminfo.txt"
+          wiminfo "$IMAGE_FILE" > "$WIMINFO_FILE"
+          IMAGE_INDEX="$(awk '
+            /^Index:/ { image_index=$2 }
+            /^Name:/ {
+              image_name=$0
+              sub(/^Name:[[:space:]]*/, "", image_name)
+              if ((ENVIRON["EDITION"] == "Core" && image_name == "Windows 8.1") ||
+                  (ENVIRON["EDITION"] == "Pro" && image_name == "Windows 8.1 Pro")) {
+                print image_index
+                exit
+              }
+            }
+          ' "$WIMINFO_FILE")"
+          if [[ ! "$IMAGE_INDEX" =~ ^[0-9]+$ ]]; then
+            echo "::error::Windows 8.1 $EDITION image was not found in this ISO. Available editions:"
+            awk '/^Index:/ { idx=$2 } /^Name:/ { name=$0; sub(/^Name:[[:space:]]*/, "", name); print "  " idx ": " name }' "$WIMINFO_FILE"
+            exit 1
+          fi
+          echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
+          echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
+          echo "Windows 8.1 Home image index: $IMAGE_INDEX"
+
+      - name: Restore Windows 8.1 Home ZIP snapshot from Git
+        if: ${{ inputs.fresh_install != true }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          STORE="$RUNNER_TEMP/windows81-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" 2>/dev/null || git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$STORE" fetch --depth=1 origin "$SNAPSHOT_BRANCH"; then
+            git -C "$STORE" checkout -q -B "$SNAPSHOT_BRANCH" FETCH_HEAD
+            if compgen -G "$STORE/windows81-disk.zip.part-*" >/dev/null; then
+              mkdir -p "$RUNNER_TEMP/win81-restore"
+              cat "$STORE"/windows81-disk.zip.part-* > "$RUNNER_TEMP/windows81-disk.zip"
+              unzip -q "$RUNNER_TEMP/windows81-disk.zip" -d "$RUNNER_TEMP/win81-restore"
+              test -s "$RUNNER_TEMP/win81-restore/windows81.qcow2"
+              if [[ -s "$RUNNER_TEMP/win81-restore/windows81-uninitialized-recovery.qcow2" ]]; then
+                mkdir -p "$RUNNER_TEMP/win81"
+                cp "$RUNNER_TEMP/win81-restore/windows81-uninitialized-recovery.qcow2" "$RUNNER_TEMP/win81/windows81-uninitialized-recovery.qcow2"
+              fi
+              touch "$RUNNER_TEMP/windows81-snapshot-restored"
+              echo "Restored previous Windows 8.1 Home virtual disk from Git."
+            else
+              echo "Snapshot branch has no Windows disk archive."
+            fi
+          else
+            echo "No previous Windows 8.1 Home snapshot yet; first run will create one."
+          fi
+
+      - name: Create VM disk and unattended Windows setup media
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win81"
+          test -s /usr/share/OVMF/OVMF_CODE_4M.fd || { echo "::error::Secure Boot OVMF firmware image is missing"; exit 1; }
+          test -s /usr/share/OVMF/OVMF_VARS_4M.fd || { echo "::error::Microsoft Secure Boot key template is missing"; exit 1; }
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd "$WORK/OVMF_VARS.fd"
+          echo "UEFI enabled; Secure Boot disabled for Windows 8.1 compatibility"
+          RESTORED_DISK="$RUNNER_TEMP/win81-restore/windows81.qcow2"
+          if [[ -s "$RESTORED_DISK" ]]; then
+            echo "Restoring the previous Windows 8.1 system disk..."
+            cp "$RESTORED_DISK" "$WORK/windows81.qcow2"
+            qemu-img check "$WORK/windows81.qcow2"
+            CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows81.qcow2" | jq -r '."virtual-size"')"
+            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+            if (( REQUESTED_BYTES > CURRENT_BYTES )); then
+              qemu-img resize "$WORK/windows81.qcow2" "${DISK_GB}G"
+            fi
+
+            # The saved OVMF NVRAM can contain a stale SATA device path (Boot####).
+            # Keep the Windows disk, but start with clean Microsoft Secure Boot
+            # variables so OVMF rediscovers the standard Windows EFI fallback loader.
+            sudo modprobe nbd max_part=8
+            sudo qemu-nbd --connect=/dev/nbd0 "$WORK/windows81.qcow2"
+            cleanup_nbd() {
+              if mountpoint -q /mnt/win81-efi; then sudo umount /mnt/win81-efi; fi
+              sudo qemu-nbd --disconnect /dev/nbd0 >/dev/null 2>&1 || true
+            }
+            trap cleanup_nbd EXIT
+            sudo partprobe /dev/nbd0
+            sleep 2
+            EFI_PART="$(lsblk -rpn -o NAME,PARTTYPE /dev/nbd0 | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')"
+            if [[ -z "$EFI_PART" ]]; then
+              # A newly-created, otherwise empty QCOW2 can be saved when the
+              # first setup attempt is interrupted. Do not mistake that for a
+              # damaged Windows installation. Only reinitialize when the
+              # actually allocated guest data is tiny; preserve the exact
+              # original image as a recovery copy in the next snapshot.
+              sudo qemu-nbd --disconnect /dev/nbd0 >/dev/null 2>&1 || true
+              trap - EXIT
+              ALLOCATED_BYTES="$(qemu-img map --output=json "$WORK/windows81.qcow2" | jq '[.[] | select(.data == true) | .length] | add // 0')"
+              echo "No GPT EFI partition. Allocated guest data: $ALLOCATED_BYTES bytes."
+              if (( ALLOCATED_BYTES <= 67108864 )); then
+                cp "$WORK/windows81.qcow2" "$WORK/windows81-uninitialized-recovery.qcow2"
+                rm -f "$WORK/windows81.qcow2"
+                rm -f "$RUNNER_TEMP/windows81-snapshot-restored"
+                qemu-img create -f qcow2 "$WORK/windows81.qcow2" "${DISK_GB}G"
+                echo "::warning title=Fresh Windows setup required::The restored disk was uninitialized (under 64 MiB allocated). Its original image is retained in the snapshot recovery copy; starting Windows Setup on a fresh disk."
+              else
+                echo "::error::No GPT EFI partition was found, but the disk contains substantial allocated data. Original disk preserved; refusing automatic reinitialization."
+                lsblk -f /dev/nbd0 || true
+                exit 1
+              fi
+            else
+              sudo mkdir -p /mnt/win81-efi
+            sudo mount "$EFI_PART" /mnt/win81-efi
+            if [[ -s /mnt/win81-efi/EFI/Microsoft/Boot/bootmgfw.efi ]]; then
+              sudo mkdir -p /mnt/win81-efi/EFI/Boot
+              sudo cp -f /mnt/win81-efi/EFI/Microsoft/Boot/bootmgfw.efi /mnt/win81-efi/EFI/Boot/BOOTX64.EFI
+              echo "Rebuilt the standard Windows UEFI fallback bootloader path."
+            elif [[ -s /mnt/win81-efi/EFI/Boot/BOOTX64.EFI ]]; then
+              echo "Existing UEFI fallback bootloader found."
+            else
+              echo "::error::The restored EFI partition contains neither Windows Boot Manager nor the UEFI fallback loader. Disk preserved; automated repair stopped."
+              find /mnt/win81-efi/EFI -maxdepth 4 -type f -printf '%P\\n' 2>/dev/null || true
+              exit 1
+            fi
+              cleanup_nbd
+              trap - EXIT
+              echo "Previous Windows disk restored; stale firmware boot entries discarded."
+            fi
+          else
+            qemu-img create -f qcow2 "$WORK/windows81.qcow2" "${DISK_GB}G"
+            echo "No saved Windows disk found; creating a fresh installation."
+          fi
+          if [[ "$EDITION" == "Pro" ]]; then SETUP_KEY="XHQ8N-C3MCJ-RQXB6-WCHYG-C9WKB"; else SETUP_KEY="334NH-RXG76-64THK-C7CKG-D3VPT"; fi
+          cat > "$WORK/autounattend.xml" <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <unattend xmlns="urn:schemas-microsoft-com:unattend">
+            <settings pass="windowsPE">
+              <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
+              </component>
+              <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <DiskConfiguration>
+                  <Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+                    <DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk>
+                    <CreatePartitions>
+                      <CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition>
+                      <CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition>
+                      <CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
+                    </CreatePartitions>
+                    <ModifyPartitions>
+                      <ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition>
+                      <ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition>
+                    </ModifyPartitions>
+                  </Disk>
+                  <WillShowUI>OnError</WillShowUI>
+                </DiskConfiguration>
+                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
+                <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization><ProductKey><Key>$SETUP_KEY</Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
+              </component>
+            </settings>
+            <settings pass="specialize">
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN81-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
+            </settings>
+            <settings pass="oobeSystem">
+              <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><NetworkLocation>Work</NetworkLocation><ProtectYourPC>3</ProtectYourPC></OOBE>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Name>CloudUser</Name><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+                <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
+              </component>
+            </settings>
+          </unattend>
+          EOF
+          mkdir -p "$WORK/answer"
+          cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
+          genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
+          echo "Created ${DISK_GB}GB sparse Windows 8.1 Home VM disk and unattended setup answer media."
+
+      - name: Start Windows 8.1 VM and noVNC gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win81"
+          if [[ -f "$RUNNER_TEMP/windows81-snapshot-restored" ]]; then
+            echo "Booting the restored Windows installation directly from its virtual disk."
+            QEMU_ARGS=(-name Windows81Cloud -machine q35,smm=on,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive "if=pflash,format=raw,unit=1,file=$WORK/OVMF_VARS.fd" -drive "file=$WORK/windows81.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          else
+            echo "Booting Windows Setup from the installation ISO."
+            QEMU_ARGS=(-name Windows81Cloud -machine q35,smm=on,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive "if=pflash,format=raw,unit=1,file=$WORK/OVMF_VARS.fd" -drive "file=$WORK/windows81.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows81.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          fi
+          if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
+          qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
+          echo $! >/tmp/win-qemu.pid
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { cat /tmp/win-qemu.log; exit 1; }
+            if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then READY=1; break; fi
+            sleep 2
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::QEMU VNC did not start."; cat /tmp/win-qemu.log; exit 1; }
+          # Windows setup's "Press any key" DVD prompt expires quickly. Answer it
+          # immediately after QEMU starts, before Cloudflare tunnel setup and OCR.
+          if [[ ! -f "$RUNNER_TEMP/windows81-snapshot-restored" ]]; then
+            echo "Sending early Enter keypresses to catch the Windows ISO boot prompt..."
+            for key_attempt in $(seq 1 14); do
+              if [[ -S /tmp/win-monitor.sock ]]; then
+                printf 'sendkey ret 100\n' | socat -T 3 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+              fi
+              sleep 1
+            done
+            echo "Early Windows ISO boot-key window completed."
+          fi
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
+          websockify --web="$(dirname "$NOVNC_HTML")" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
+          echo $! >/tmp/win-websockify.pid
+          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null
+          sudo umount /mnt/win81iso || true
+          rm -f "$WORK/windows81.iso"
+          echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
+
+      - name: Publish temporary browser desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          URL=""
+          for tunnel_attempt in 1 2 3 4; do
+            LOG="/tmp/win-cloudflared-attempt-${tunnel_attempt}.log"
+            echo "Requesting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/4)..."
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            TUNNEL_PID=$!
+            echo "$TUNNEL_PID" >/tmp/win-cloudflared.pid
+            for attempt in $(seq 1 45); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              [[ -n "$URL" ]] && break
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ -n "$URL" ]]; then
+              echo "Cloudflare issued tunnel URL: $URL"
+              break
+            fi
+            cat "$LOG"
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            wait "$TUNNEL_PID" 2>/dev/null || true
+            if grep -qE 'status 429|Too Many Requests|Tunnelstore request failed' "$LOG"; then
+              if (( tunnel_attempt < 4 )); then
+                COOLDOWN=$((tunnel_attempt * 20))
+                echo "Cloudflare rate-limited Quick Tunnel creation; retrying in ${COOLDOWN}s."
+                sleep "$COOLDOWN"
+              fi
+            else
+              echo "::error::Cloudflare Quick Tunnel exited without issuing a URL."
+              exit 1
+            fi
+          done
+          [[ -n "$URL" ]] || { echo "::error::Cloudflare Quick Tunnel remained rate-limited after 4 attempts. Wait before rerunning, or configure an account-backed named tunnel."; exit 1; }
+          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          echo "Waiting for public tunnel DNS/HTTP..."
+          READY=0
+          for attempt in $(seq 1 60); do
+            if curl -fsSL --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            echo "Tunnel route not ready (attempt $attempt/60)"
+            sleep 3
+          done
+          [[ "$READY" == "1" ]] || { echo "::error::Cloudflare public route did not become reachable."; cat /tmp/win-cloudflared-attempt-*.log; exit 1; }
+          echo "::notice title=Windows 8.1 browser VM::Open $PUBLIC_URL"
+          echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
+          echo "Windows installation is unattended and may take several minutes on first boot."
+          echo "Anyone with this public URL can control the VM. Treat it as a password."
+
+      - name: Wait for unattended Windows 8.1 installation and desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Waiting for the Windows desktop (up to 45 minutes; restored installations boot from disk)..."
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
+            rm -f /tmp/win-screen.ppm /tmp/win-screen.txt
+            if [[ -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            fi
+            if [[ -s /tmp/win-screen.ppm ]]; then
+              tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
+              SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
+              echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              # Windows installation media pauses at this prompt before starting
+              # Windows PE. A VM has no physical keyboard, so press Enter through
+              # the QEMU monitor once when the prompt is detected.
+              if grep -Eiq 'Press any key to boot from CD or DVD' /tmp/win-screen.txt; then
+                if [[ ! -f /tmp/win81-boot-prompt-answered ]]; then
+                  echo "Windows ISO boot prompt detected; sending Enter through QEMU monitor."
+                  printf 'sendkey ret\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+                  touch /tmp/win81-boot-prompt-answered
+                  sleep 5
+                fi
+              fi
+              if grep -Eiq 'Recycle Bin|Type here to search|Search the web and Windows|Cloud User' /tmp/win-screen.txt; then
+                READY=1
+                break
+              fi
+            else
+              echo "Waiting for Windows display output ($attempt/90)..."
+            fi
+            sleep 30
+          done
+          if [[ "$READY" == "1" ]]; then
+            echo "::notice title=Windows 8.1 Home installation complete::The unattended installation reached the Windows desktop."
+            echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
+            echo "Windows 8.1 Home installation confirmed by desktop OCR."
+          else
+            echo "::warning title=Windows Setup needs attention::Windows did not reach the desktop within 45 minutes. The browser tunnel is already published so you can inspect and interact with the current setup screen."
+            echo "WINDOWS_INSTALLATION_READY=false" >> "$GITHUB_ENV"
+            echo "Last QEMU log:"
+            tail -100 /tmp/win-qemu.log || true
+          fi
+
+      - name: Execute optional Windows 8.1 rescue command through VNC
+        if: ${{ inputs.rescue_command != '' }}
+        shell: bash
+        env:
+          RESCUE_COMMAND: ${{ inputs.rescue_command }}
+          WINDOWS_READY: ${{ env.WINDOWS_INSTALLATION_READY }}
+        run: |
+          set -euo pipefail
+          # VNC is bound to localhost; Actions injects keyboard input without
+          # exposing a guest command listener or public control port.
+          python3 -m pip install --user --break-system-packages vncdotool
+          VNC_DO="$HOME/.local/bin/vncdo"
+          test -x "$VNC_DO" || VNC_DO="$(command -v vncdo || true)"
+          [[ -n "$VNC_DO" && -x "$VNC_DO" ]] || { echo "::error::vncdotool did not install correctly."; exit 1; }
+          printf '%s' "$RESCUE_COMMAND" > "$RUNNER_TEMP/windows81-rescue-command.txt"
+          if [[ "$WINDOWS_READY" == "true" ]]; then
+            echo "Windows desktop detected; opening PowerShell through the guest Run dialog."
+            "$VNC_DO" -s 127.0.0.1:5900 key ctrl-esc pause 2 type "powershell.exe" key enter pause 5
+          else
+            echo "Windows Setup has not reached the desktop; opening the WinPE command prompt (Shift+F10)."
+            "$VNC_DO" -s 127.0.0.1:5900 key shift-f10 pause 4
+          fi
+          # typefile supports line breaks and sends them as Enter keypresses.
+          "$VNC_DO" -s 127.0.0.1:5900 typefile "$RUNNER_TEMP/windows81-rescue-command.txt" pause 1 key enter pause 5 capture "$RUNNER_TEMP/windows81-rescue-after.png"
+          echo "Rescue command was sent to the guest. A screenshot is included in the diagnostics artifact."
+      - name: Keep Windows session alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Windows 8.1 Home session available for up to $SESSION_MINUTES minutes."
+          echo "Browser: $PUBLIC_WINDOWS_URL"
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null
+              echo "Session healthy: $minute / $SESSION_MINUTES minutes"
+            fi
+          done
+          echo "Requested Windows session duration completed."
+
+      - name: Save and push Windows 8.1 Home ZIP snapshot
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DISK="$RUNNER_TEMP/win81/windows81.qcow2"
+          if [[ ! -s "$DISK" ]]; then
+            echo "No Windows virtual disk exists; snapshot push skipped."
+            exit 0
+          fi
+          if [[ -S /tmp/win-monitor.sock ]] && kill -0 "$(cat /tmp/win-qemu.pid 2>/dev/null || echo 0)" 2>/dev/null; then
+            printf 'quit\n' | socat -T 15 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            for attempt in $(seq 1 60); do
+              PID="$(cat /tmp/win-qemu.pid 2>/dev/null || true)"
+              [[ -z "$PID" ]] || ! kill -0 "$PID" 2>/dev/null && break
+              sleep 1
+            done
+            PID="$(cat /tmp/win-qemu.pid 2>/dev/null || true)"
+            if [[ -n "$PID" ]] && kill -0 "$PID" 2>/dev/null; then
+              kill -TERM "$PID" || true
+              sleep 5
+            fi
+          fi
+          ZIP_INPUTS=(windows81.qcow2 OVMF_VARS.fd)
+          if [[ -s "$RUNNER_TEMP/win81/windows81-uninitialized-recovery.qcow2" ]]; then
+            ZIP_INPUTS+=(windows81-uninitialized-recovery.qcow2)
+          fi
+          (cd "$RUNNER_TEMP/win81" && zip -9 -q "$RUNNER_TEMP/windows81-disk.zip" "${ZIP_INPUTS[@]}")
+          # Use a fresh repository so this pusher never inherits the origin
+          # remote or checked-out branch from the earlier snapshot-restore step.
+          STORE="$RUNNER_TEMP/windows81-snapshot-save"
+          rm -rf "$STORE"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" 2>/dev/null || git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -C "$STORE" checkout -q --orphan vm-snapshots-windows81
+          find "$STORE" -maxdepth 1 -type f -name 'windows81-disk.zip.part-*' -delete
+          split -b 90m -d -a 3 "$RUNNER_TEMP/windows81-disk.zip" "$STORE/windows81-disk.zip.part-"
+          git -C "$STORE" config user.name "github-actions[bot]"
+          git -C "$STORE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$STORE" add -A
+          git -C "$STORE" commit -m "Save Windows 8.1 Home VM snapshot"
+          git -C "$STORE" push origin "HEAD:$SNAPSHOT_BRANCH" --force
+          echo "Windows 8.1 Home ZIP snapshot pushed to vm-snapshots-windows81-home."
+
+      - name: Extract Windows Setup failure logs from saved VM disk
+        if: always()
+        shell: bash
+        run: |
+          set -u
+          WORK="$RUNNER_TEMP/win81"
+          DISK="$WORK/windows81.qcow2"
+          OUT="$RUNNER_TEMP/windows81-guest-logs"
+          mkdir -p "$OUT"
+          if [[ ! -s "$DISK" ]]; then
+            echo "Windows disk is unavailable; guest log extraction skipped." | tee "$OUT/extraction-status.txt"
+            exit 0
+          fi
+          if [[ -s /tmp/win-qemu.pid ]] && kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null; then
+            echo "QEMU is still running; refusing to inspect a live disk. Snapshot step may not have shut it down." | tee "$OUT/extraction-status.txt"
+            exit 0
+          fi
+          sudo modprobe nbd max_part=8 || { echo "Could not load nbd module." | tee "$OUT/extraction-status.txt"; exit 0; }
+          sudo qemu-nbd --read-only --connect=/dev/nbd0 "$DISK" || { echo "Could not attach Windows disk read-only." | tee "$OUT/extraction-status.txt"; exit 0; }
+          cleanup_guest_disk() {
+            mountpoint -q /mnt/win81-guest-logs && sudo umount /mnt/win81-guest-logs || true
+            sudo qemu-nbd --disconnect /dev/nbd0 >/dev/null 2>&1 || true
+          }
+          trap cleanup_guest_disk EXIT
+          sudo partprobe /dev/nbd0 || true
+          sleep 2
+          sudo mkdir -p /mnt/win81-guest-logs
+          FOUND=0
+          while read -r PART FSTYPE; do
+            [[ "$FSTYPE" == "ntfs" ]] || continue
+            if sudo mount -t ntfs-3g -o ro "$PART" /mnt/win81-guest-logs 2>/dev/null; then
+              FOUND=1
+              for LOGDIR in \
+                /mnt/win81-guest-logs/Windows/Panther \
+                '/mnt/win81-guest-logs/$WINDOWS.~BT/Sources/Panther' \
+                /mnt/win81-guest-logs/Windows/Logs/MoSetup \
+                /mnt/win81-guest-logs/Windows/INF; do
+                if [[ -d "$LOGDIR" ]]; then
+                  DEST="$OUT/$(basename "$(dirname "$LOGDIR")")-$(basename "$LOGDIR")"
+                  mkdir -p "$DEST"
+                  find "$LOGDIR" -maxdepth 2 -type f \( -iname 'setupact.log' -o -iname 'setuperr.log' -o -iname '*.log' -o -iname '*.xml' \) -exec cp --parents -t "$DEST" {} + 2>/dev/null || true
+                fi
+              done
+              sudo umount /mnt/win81-guest-logs || true
+            fi
+          done < <(lsblk -lnpo NAME,FSTYPE /dev/nbd0 | awk 'NF>=2 {print $1, $2}')
+          if [[ "$FOUND" == "1" ]]; then
+            echo "Read-only guest partition scan completed. Panther and setup logs copied when present." | tee "$OUT/extraction-status.txt"
+          else
+            echo "No mountable NTFS guest partition was found. Disk may still be in early setup." | tee "$OUT/extraction-status.txt"
+            lsblk -f /dev/nbd0 > "$OUT/partition-layout.txt" 2>&1 || true
+          fi
+
+      - name: Upload Windows VM diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows81-home-vm-diagnostics
+          path: |
+            /tmp/win-qemu.log
+            /tmp/win-websockify.log
+            /tmp/win-cloudflared.log
+            ${{ runner.temp }}/win81/autounattend.xml
+            ${{ runner.temp }}/windows81-guest-logs/**
+            ${{ runner.temp }}/windows81-rescue-after.png
+          if-no-files-found: ignore
+          retention-days: 2
