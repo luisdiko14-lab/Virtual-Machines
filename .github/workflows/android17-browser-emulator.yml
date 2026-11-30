@@ -1,0 +1,507 @@
+name: Launch Android 17 Browser Emulator
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android17-browser-emulator.yml'
+  workflow_dispatch:
+    inputs:
+      ram_mb:
+        description: Emulator RAM (Android 17 requires at least 4 GB; runner has about 16 GB total)
+        type: choice
+        required: true
+        default: "6144"
+        options: ["4096", "6144", "8192", "10240", "12288", "13312"]
+      cpu_cores:
+        description: Emulator CPU cores (runner has 4 vCPUs)
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      resolution:
+        description: Emulator screen resolution
+        type: choice
+        required: true
+        default: "720x1280x320"
+        options: ["360x800x240", "480x800x240", "720x1280x320", "1080x1920x420", "1344x2992x480", "1440x3120x560"]
+      storage_gb:
+        description: Virtual internal storage capacity
+        type: choice
+        required: true
+        default: "8"
+        options: ["4", "8", "16", "32"]
+      graphics:
+        description: Graphics renderer
+        type: choice
+        required: true
+        default: "swiftshader_indirect"
+        options: ["swiftshader_indirect", "auto"]
+      google_variant:
+        description: Google apps configuration
+        type: choice
+        required: true
+        default: "play_store"
+        options: ["play_store", "play_services", "aosp"]
+      session_minutes:
+        description: How long to keep this temporary session alive
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240", "300"]
+
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android17-browser-emulator
+  cancel-in-progress: false
+
+jobs:
+  emulator:
+    name: Android 17 · Browser session
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Validate selected runner resources
+        shell: bash
+        env:
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+          STORAGE_GB: ${{ inputs.storage_gb || '8' }}
+        run: |
+          set -euo pipefail
+          [[ "$RAM_MB" =~ ^(4096|6144|8192|10240|12288|13312)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Unsupported CPU selection"; exit 1; }
+          [[ "$RESOLUTION" =~ ^(360x800x240|480x800x240|720x1280x320|1080x1920x420|1344x2992x480|1440x3120x560)$ ]] || { echo "Unsupported resolution"; exit 1; }
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]] || { echo "Unsupported session duration"; exit 1; }
+          echo "Selected emulator RAM: $RAM_MB MB"
+          echo "Selected emulator CPU cores: $CPU_CORES"
+          echo "Selected resolution: $RESOLUTION"
+          [[ "$STORAGE_GB" =~ ^(4|8|16|32)$ ]] || { echo "Unsupported storage selection"; exit 1; }
+          echo "Selected session: $SESSION_MINUTES minutes"
+          echo "Selected internal storage: ${STORAGE_GB} GB"
+          echo "Runner: $(nproc) vCPU(s), $(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}' /proc/meminfo) RAM"
+          if [[ "$CPU_CORES" -gt "$(nproc)" ]]; then echo "Requested CPU exceeds runner capacity"; exit 1; fi
+          TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          MIN_HOST_RAM_MB=4096
+          [[ "$RAM_MB" -ge 10240 ]] && MIN_HOST_RAM_MB=2048
+          if [[ "$RAM_MB" -gt $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]]; then echo "RAM selection leaves less than ${MIN_HOST_RAM_MB} MB for the host and desktop; choose less RAM."; exit 1; fi
+
+      - name: Install browser desktop and VNC bridge
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip xvfb fluxbox x11vnc novnc websockify curl jq libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure preinstalled Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          [[ -d "$SDK_ROOT" ]] || { echo "Android SDK not found at $SDK_ROOT"; exit 1; }
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          [[ -n "$SDKMANAGER" ]] || { echo "sdkmanager not found in $SDK_ROOT/cmdline-tools"; exit 1; }
+          SDK_TOOLS_DIR="$(dirname "$SDKMANAGER")"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_TOOLS_DIR" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/emulator" >> "$GITHUB_PATH"
+          echo "Using SDK manager: $SDKMANAGER"
+          "$SDKMANAGER" --version
+
+      - name: Install Android 17 SDK and emulator image
+        shell: bash
+        env:
+          GOOGLE_VARIANT: ${{ inputs.google_variant || 'play_store' }}
+        run: |
+          set -euo pipefail
+          case "$GOOGLE_VARIANT" in
+            play_store) IMAGE_FLAVOR="google_apis_playstore"; IMAGE_LABEL="Google Play Store + Play services" ;;
+            play_services) IMAGE_FLAVOR="google_apis"; IMAGE_LABEL="Google Play services only (no Play Store)" ;;
+            aosp) IMAGE_FLAVOR="default"; IMAGE_LABEL="AOSP (no Google apps or services)" ;;
+            *) echo "::error::Unsupported Google apps configuration: $GOOGLE_VARIANT"; exit 1 ;;
+          esac
+          echo "Selected Android image: $IMAGE_LABEL"
+          echo "ANDROID_IMAGE_FLAVOR=$IMAGE_FLAVOR" >> "$GITHUB_ENV"
+          set +e
+          yes | sdkmanager --licenses >/dev/null
+          LICENSE_STATUS=${PIPESTATUS[1]}
+          set -e
+          if [[ "$LICENSE_STATUS" -ne 0 ]]; then
+            echo "Android SDK license acceptance failed (sdkmanager exit $LICENSE_STATUS)"
+            exit "$LICENSE_STATUS"
+          fi
+          sdkmanager --install \
+            "platform-tools" \
+            "emulator" \
+            "platforms;android-37" \
+            "system-images;android-37;${IMAGE_FLAVOR};x86_64"
+          adb version
+          emulator -version
+          
+      - name: Create and configure Android 17 virtual device
+        shell: bash
+        env:
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
+          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
+          GOOGLE_VARIANT: ${{ inputs.google_variant || 'play_store' }}
+        run: |
+          set -euo pipefail
+          case "$GOOGLE_VARIANT" in
+            play_store) IMAGE_FLAVOR="google_apis_playstore" ;;
+            play_services) IMAGE_FLAVOR="google_apis" ;;
+            aosp) IMAGE_FLAVOR="default" ;;
+            *) echo "Unsupported Google apps configuration"; exit 1 ;;
+          esac
+          IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          AVD_NAME=VM_Android16_API37
+          AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
+          if ! printf 'no\n' | avdmanager create avd --name "$AVD_NAME" --package "system-images;android-37;${IMAGE_FLAVOR};x86_64" --device pixel_2 --path "$AVD_DIR" --force 2>&1 | tee /tmp/avd-create.log; then
+            echo "avdmanager failed to create $AVD_NAME"
+            cat /tmp/avd-create.log || true
+            avdmanager list avd || true
+            exit 1
+          fi
+          AVD_CONFIG="$AVD_DIR/config.ini"
+          if [[ ! -s "$AVD_CONFIG" ]]; then
+            echo "AVD config was not created at the requested path: $AVD_CONFIG"
+            echo "AVD directory contents:"
+            find "$ANDROID_AVD_HOME" -maxdepth 4 -type f -print 2>/dev/null | sort || true
+            echo "Registered AVDs:"
+            avdmanager list avd || true
+            exit 1
+          fi
+          cat >> "$AVD_CONFIG" <<EOF
+          hw.ramSize=$RAM_MB
+          hw.cpu.ncore=$CPU_CORES
+          hw.lcd.width=$WIDTH
+          hw.lcd.height=$HEIGHT
+          hw.lcd.density=$DENSITY
+          hw.gpu.enabled=yes
+          hw.gpu.mode=$GRAPHICS
+          hw.keyboard=yes
+          disk.dataPartition.size=${STORAGE_GB}G
+          EOF
+          if [[ "$GOOGLE_VARIANT" == "play_store" ]]; then
+            grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=true/' "$AVD_CONFIG" || echo 'PlayStore.enabled=true' >> "$AVD_CONFIG"
+          else
+            grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=false/' "$AVD_CONFIG" || echo 'PlayStore.enabled=false' >> "$AVD_CONFIG"
+          fi
+          echo "Configured Android 17 API 37 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
+          grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.lcd.density|hw.gpu.mode)=' "$AVD_CONFIG"
+      - name: Restore Android 17 snapshot from Git
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
+          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
+          STORAGE_GB: ${{ inputs.storage_gb || '8' }}
+        run: |
+          set -euo pipefail
+          STORE="$RUNNER_TEMP/android17-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-android17; then
+            git -C "$STORE" checkout -q -B vm-snapshots-android17 FETCH_HEAD
+            if compgen -G "$STORE/android17-avd.zip.part-*" >/dev/null; then
+              cat "$STORE"/android17-avd.zip.part-* > "$RUNNER_TEMP/android17-avd.zip"
+              unzip -q "$RUNNER_TEMP/android17-avd.zip" -d "$ANDROID_AVD_HOME"
+              if [[ -f "$ANDROID_AVD_HOME/android17-image-flavor.txt" ]] && [[ "$(cat "$ANDROID_AVD_HOME/android17-image-flavor.txt")" == "$ANDROID_IMAGE_FLAVOR" ]]; then
+                touch "$RUNNER_TEMP/android17-snapshot-restored"
+                rm -f "$ANDROID_AVD_HOME/android17-image-flavor.txt"
+                IFS=x read -r WIDTH HEIGHT DENSITY <<< "${RESOLUTION:-720x1280x320}"
+                AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android16_API37.avd/config.ini"
+                for setting in "hw.ramSize=${RAM_MB:-6144}" "hw.cpu.ncore=${CPU_CORES:-2}" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=${GRAPHICS:-swiftshader_indirect}" "hw.keyboard=yes" "disk.dataPartition.size=${STORAGE_GB}G"; do
+                  key="${setting%%=*}"
+                  grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
+                done
+                echo "Restored the previous Android 17 device and user data."
+              else
+                echo "Snapshot image flavor differs; starting a clean Android device."
+                rm -rf "$ANDROID_AVD_HOME/VM_Android16_API37.avd" "$ANDROID_AVD_HOME/VM_Android16_API37.ini"
+              fi
+            else
+              echo "Snapshot branch exists but contains no Android snapshot."
+            fi
+          else
+            echo "No previous Android snapshot yet; first run will create one."
+          fi
+
+      - name: Enable and verify KVM hardware acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::error::This GitHub runner does not expose /dev/kvm. Android 17 x86_64 requires hardware acceleration with this emulator version."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          echo "KVM is readable and writable; hardware acceleration is enabled."
+
+      - name: Start virtual display and Android emulator
+        shell: bash
+        env:
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
+          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
+        run: |
+          set -euo pipefail
+          IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
+          export DISPLAY=:99
+          XVFB_WIDTH=$((WIDTH + 320))
+          XVFB_HEIGHT=$((HEIGHT + 240))
+          Xvfb :99 -screen 0 "${XVFB_WIDTH}x${XVFB_HEIGHT}x24" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
+          echo $! >/tmp/xvfb.pid
+          sleep 2
+          if ! kill -0 "$(cat /tmp/xvfb.pid)" 2>/dev/null; then cat /tmp/xvfb.log; exit 1; fi
+          fluxbox >/tmp/fluxbox.log 2>&1 &
+          echo $! >/tmp/fluxbox.pid
+          x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
+          echo $! >/tmp/x11vnc.pid
+          adb start-server
+          emulator -avd VM_Android16_API37 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          echo $! >/tmp/emulator.pid
+          if ! timeout 180 adb wait-for-device; then
+            echo "ADB did not detect the emulator within 3 minutes"
+            tail -200 /tmp/emulator.log || true
+            exit 1
+          fi
+          BOOTED=0
+          for attempt in $(seq 1 450); do
+            BOOT_STATE=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [[ "$BOOT_STATE" == "1" ]]; then BOOTED=1; break; fi
+            if ! kill -0 "$(cat /tmp/emulator.pid)" 2>/dev/null; then
+              echo "Emulator process exited before Android finished booting"
+              tail -250 /tmp/emulator.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ "$BOOTED" != "1" ]]; then
+            echo "Android did not finish booting within 15 minutes"
+            adb devices -l || true
+            tail -250 /tmp/emulator.log || true
+            exit 1
+          fi
+          adb shell settings put system accelerometer_rotation 0 || true
+
+          if [[ ! -f "$RUNNER_TEMP/android17-snapshot-restored" ]]; then
+            # This AVD is newly created for every workflow run. Explicitly leave
+            # Android unprovisioned so the real first-boot Setup Wizard is shown.
+            echo "Preparing the real Android first-run setup experience..."
+            adb shell settings put global device_provisioned 0
+            adb shell settings put secure user_setup_complete 0
+            adb shell settings put secure tv_user_setup_complete 0 || true
+            adb reboot
+            timeout 180 adb wait-for-device
+            SETUP_BOOTED=0
+            for attempt in $(seq 1 180); do
+              SETUP_BOOT_STATE=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              if [[ "$SETUP_BOOT_STATE" == "1" ]]; then SETUP_BOOTED=1; break; fi
+              sleep 2
+            done
+            if [[ "$SETUP_BOOTED" != "1" ]]; then
+              echo "Android did not finish rebooting into its first-run setup state"
+              adb logcat -d -t 300 2>/dev/null | tail -120 || true
+              exit 1
+            fi
+            echo "Android 17 is rebooted with device_provisioned=0 and user_setup_complete=0."
+            adb shell settings get global device_provisioned
+            adb shell settings get secure user_setup_complete
+            adb shell am start -a android.intent.action.MAIN -c android.intent.category.SETUP_WIZARD || true
+            sleep 5
+            adb shell dumpsys activity activities | grep -iE 'setupwizard|setup_wizard' | tail -20 || true
+            echo "Android 17 first-run setup state prepared."
+          else
+            echo "Existing Android user data restored; preserving setup completion and device state."
+          fi
+      - name: Start noVNC browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit 2>/dev/null || true)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "noVNC vnc.html was not found after installing novnc"; dpkg -L novnc || true; exit 1; }
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          echo "NOVNC_WEB_DIR=$NOVNC_WEB_DIR" >> "$GITHUB_ENV"
+          websockify --web="$NOVNC_WEB_DIR" 6080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
+          echo $! >/tmp/websockify.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 http://127.0.0.1:6080/vnc.html >/dev/null; then
+              echo "noVNC HTTP gateway is responding on port 6080"
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/websockify.pid)" 2>/dev/null; then cat /tmp/websockify.log; exit 1; fi
+            sleep 1
+          done
+          echo "noVNC did not become ready on port 6080"
+          cat /tmp/websockify.log
+          exit 1
+      - name: Start public Cloudflare Quick Tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          # Quick Tunnels are public by design: no Access application, email allow-list,
+          # OTP, or Cloudflare account login is configured here.
+          # Account-less Quick Tunnels can be rate-limited (HTTP 429), so retry with cooldowns.
+          URL=""
+          TUNNEL_PID=""
+          for tunnel_attempt in 1 2 3 4; do
+            LOG="/tmp/cloudflared-attempt-${tunnel_attempt}.log"
+            echo "Requesting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/4)..."
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            CANDIDATE_PID=$!
+            for attempt in $(seq 1 30); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              if [[ -n "$URL" ]]; then
+                TUNNEL_PID="$CANDIDATE_PID"
+                cp "$LOG" /tmp/cloudflared.log
+                break
+              fi
+              if ! kill -0 "$CANDIDATE_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ -n "$URL" ]]; then break; fi
+            wait "$CANDIDATE_PID" 2>/dev/null || true
+            cat "$LOG"
+            if [[ "$tunnel_attempt" -lt 4 ]]; then
+              DELAY=$((tunnel_attempt * 20))
+              echo "Quick Tunnel was not provisioned; waiting ${DELAY}s before retry..."
+              sleep "$DELAY"
+            fi
+          done
+          if [[ -z "$URL" ]]; then
+            echo "::error::Cloudflare did not provision a Quick Tunnel after 4 attempts. HTTP 429 is a Cloudflare-side rate limit; retry this workflow later."
+            cat /tmp/cloudflared-attempt-*.log
+            exit 1
+          fi
+          echo "$TUNNEL_PID" >/tmp/cloudflared.pid
+          PUBLIC_BROWSER_URL="${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "ANDROID_BROWSER_URL=$PUBLIC_BROWSER_URL" >> "$GITHUB_ENV"
+          echo "Checking public browser URL responds through Cloudflare..."
+          # Quick Tunnel DNS can take longer to propagate than the tunnel process
+          # takes to print its URL. Retry DNS and transient edge errors for up to
+          # three minutes before declaring the session unavailable.
+          PUBLIC_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --max-time 20 "$URL/vnc.html" -o /dev/null; then
+              PUBLIC_READY=1
+              break
+            fi
+            echo "Public route not ready yet (attempt $attempt/60); waiting for DNS/edge propagation..."
+            sleep 3
+          done
+          if [[ "$PUBLIC_READY" != "1" ]]; then
+            echo "The tunnel URL was issued, but DNS/HTTP did not become reachable after 3 minutes."
+            echo "Cloudflare tunnel diagnostics:"
+            cat /tmp/cloudflared.log
+            echo "DNS diagnostics:"
+            getent ahosts "$(printf '%s' "$URL" | sed 's#https://##')" || true
+            exit 1
+          fi
+          echo "::notice title=Android 17 public browser emulator::Open $PUBLIC_BROWSER_URL"
+          echo "PUBLIC_BROWSER_URL: $PUBLIC_BROWSER_URL"
+          echo "Android 17 is booted. Anyone with this public URL can access the emulator; no email verification is configured."
+      - name: Keep emulator session alive
+        shell: bash
+        env:
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          echo "Android 17 browser session is live for up to $SESSION_MINUTES minutes."
+          echo "Google apps image flavor: $ANDROID_IMAGE_FLAVOR"
+          echo "Browser: $ANDROID_BROWSER_URL"
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] || { echo "Android stopped responding or left the booted state"; exit 1; }
+              curl --fail --silent --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null || { echo "noVNC HTTP gateway stopped responding"; cat /tmp/websockify.log; exit 1; }
+              echo "Session healthy: $minute / $SESSION_MINUTES minutes"
+            fi
+          done
+          echo "Requested session duration completed."
+      - name: Save and push Android 17 ZIP snapshot
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          AVD_NAME=VM_Android16_API37
+          AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
+          if [[ ! -d "$AVD_DIR" ]]; then
+            echo "No Android AVD exists; snapshot push skipped."
+            exit 0
+          fi
+          adb emu kill >/dev/null 2>&1 || true
+          for attempt in $(seq 1 30); do
+            PID="$(cat /tmp/emulator.pid 2>/dev/null || true)"
+            [[ -z "$PID" ]] || ! kill -0 "$PID" 2>/dev/null && break
+            sleep 2
+          done
+          printf '%s\n' "$ANDROID_IMAGE_FLAVOR" > "$RUNNER_TEMP/android17-image-flavor.txt"
+          STAGE="$RUNNER_TEMP/android17-snapshot-stage"
+          mkdir -p "$STAGE"
+          cp -a "$AVD_DIR" "$STAGE/"
+          cp "$ANDROID_AVD_HOME/${AVD_NAME}.ini" "$STAGE/"
+          cp "$RUNNER_TEMP/android17-image-flavor.txt" "$STAGE/"
+          (cd "$STAGE" && zip -9 -qr "$RUNNER_TEMP/android17-avd.zip" .)
+          STORE="$RUNNER_TEMP/android17-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -C "$STORE" checkout -q --orphan vm-snapshots-android17
+          find "$STORE" -maxdepth 1 -type f -name 'android17-avd.zip.part-*' -delete
+          split -b 90m -d -a 3 "$RUNNER_TEMP/android17-avd.zip" "$STORE/android17-avd.zip.part-"
+          git -C "$STORE" config user.name "github-actions[bot]"
+          git -C "$STORE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$STORE" add -A
+          git -C "$STORE" commit -m "Save Android 17 VM snapshot"
+          git -C "$STORE" push origin HEAD:vm-snapshots-android17 --force
+          echo "Android 17 ZIP snapshot pushed to vm-snapshots-android17."
+      
+      - name: Save emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android17-session-diagnostics
+          path: |
+            /tmp/avd-create.log
+            /tmp/emulator.log
+            /tmp/xvfb.log
+            /tmp/fluxbox.log
+            /tmp/x11vnc.log
+            /tmp/websockify.log
+            /tmp/cloudflared.log
+          if-no-files-found: ignore
+          retention-days: 2
