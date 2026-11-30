@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       windows_iso_url:
-        description: Microsoft Windows 11 English x64 ISO (temporary signed URL; may expire)
+        description: Direct Windows 11 multi-edition x64 ISO URL from Microsoft (not the download webpage)
         type: string
         required: true
-        default: 'https://archive.org/download/windows-11-pro-x64-iso-usb/Windows%2011%20PRO%20x64%20ISO.iso'
+        default: ''
       edition:
         description: Windows edition
         type: choice
         required: true
-        default: "Pro"
-        options: ["Pro"]
+        default: "Home"
+        options: ["Home"]
       ram_mb:
         description: VM memory (MB)
         type: choice
@@ -44,6 +44,11 @@ on:
         required: true
         default: "60"
         options: ["30", "60", "120", "240"]
+      fresh_install:
+        description: Start a clean Windows 11 Home installation (keeps the old Pro snapshot)
+        type: boolean
+        required: true
+        default: true
       touch_controls:
         description: Enable touch-friendly pointer controls
         type: boolean
@@ -64,7 +69,7 @@ concurrency:
 
 jobs:
   windows11:
-    name: Windows 11 Pro · Cloud desktop
+    name: Windows 11 Home · Cloud desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
@@ -74,6 +79,9 @@ jobs:
       DISK_GB: ${{ inputs.disk_gb }}
       SESSION_MINUTES: ${{ inputs.session_minutes }}
       ISO_URL: ${{ inputs.windows_iso_url }}
+      EDITION: ${{ inputs.edition }}
+      FRESH_INSTALL: ${{ inputs.fresh_install }}
+      SNAPSHOT_BRANCH: vm-snapshots-windows11-home
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
       FULLSCREEN: ${{ inputs.fullscreen }}
     steps:
@@ -86,7 +94,8 @@ jobs:
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
           [[ "$DISK_GB" =~ ^(64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
-          [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
+          [[ "$EDITION" == "Home" ]] || { echo "::error::This workflow is configured for Windows 11 Home."; exit 1; }
+          [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide a direct HTTPS Windows 11 ISO download URL from Microsoft."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
           [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com || "$ISO_HOST" == "archive.org" || "$ISO_HOST" == *.archive.org ]] || { echo "::error::ISO host must be Microsoft or Internet Archive."; exit 1; }
           [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
@@ -95,7 +104,7 @@ jobs:
           [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
           [[ "$RAM_MB" == "14336" ]] && MIN_HOST_RAM_MB=1024
           [[ "$RAM_MB" -le $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]] || { echo "::error::Selected RAM leaves less than ${MIN_HOST_RAM_MB} MB for Linux."; exit 1; }
-          echo "Windows 11 Pro: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
+          echo "Windows 11 Home: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
       - name: Install QEMU and browser gateway
@@ -143,22 +152,23 @@ jobs:
             /^Name:/ {
               image_name=$0
               sub(/^Name:[[:space:]]*/, "", image_name)
-              if (image_name == "Windows 11 Pro") {
+              if (image_name == "Windows 11 Home") {
                 print image_index
                 exit
               }
             }
           ' "$WIMINFO_FILE")"
           if [[ ! "$IMAGE_INDEX" =~ ^[0-9]+$ ]]; then
-            echo "::error::Windows 11 Pro image was not found in this ISO. Available editions:"
+            echo "::error::Windows 11 Home image was not found in this ISO. Available editions:"
             awk '/^Index:/ { idx=$2 } /^Name:/ { name=$0; sub(/^Name:[[:space:]]*/, "", name); print "  " idx ": " name }' "$WIMINFO_FILE"
             exit 1
           fi
           echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
-          echo "Windows 11 Pro image index: $IMAGE_INDEX"
+          echo "Windows 11 Home image index: $IMAGE_INDEX"
 
-      - name: Restore Windows 11 ZIP snapshot from Git
+      - name: Restore Windows 11 Home ZIP snapshot from Git
+        if: ${{ inputs.fresh_install != true }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -168,8 +178,8 @@ jobs:
           mkdir -p "$STORE"
           git -C "$STORE" init -q
           git -C "$STORE" remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" 2>/dev/null || git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windows11; then
-            git -C "$STORE" checkout -q -B vm-snapshots-windows11 FETCH_HEAD
+          if git -C "$STORE" fetch --depth=1 origin "$SNAPSHOT_BRANCH"; then
+            git -C "$STORE" checkout -q -B "$SNAPSHOT_BRANCH" FETCH_HEAD
             if compgen -G "$STORE/windows11-disk.zip.part-*" >/dev/null; then
               mkdir -p "$RUNNER_TEMP/win11-restore"
               cat "$STORE"/windows11-disk.zip.part-* > "$RUNNER_TEMP/windows11-disk.zip"
@@ -180,12 +190,12 @@ jobs:
                 cp "$RUNNER_TEMP/win11-restore/windows11-uninitialized-recovery.qcow2" "$RUNNER_TEMP/win11/windows11-uninitialized-recovery.qcow2"
               fi
               touch "$RUNNER_TEMP/windows11-snapshot-restored"
-              echo "Restored previous Windows 11 virtual disk from Git."
+              echo "Restored previous Windows 11 Home virtual disk from Git."
             else
               echo "Snapshot branch has no Windows disk archive."
             fi
           else
-            echo "No previous Windows snapshot yet; first run will create one."
+            echo "No previous Windows 11 Home snapshot yet; first run will create one."
           fi
 
       - name: Create VM disk and unattended Windows setup media
@@ -312,7 +322,7 @@ jobs:
           mkdir -p "$WORK/answer"
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
           genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
-          echo "Created ${DISK_GB}GB sparse VM disk and Windows unattended setup answer media."
+          echo "Created ${DISK_GB}GB sparse Windows 11 Home VM disk and unattended setup answer media."
 
       - name: Start Windows 11 VM and noVNC gateway
         shell: bash
@@ -448,9 +458,9 @@ jobs:
             sleep 30
           done
           if [[ "$READY" == "1" ]]; then
-            echo "::notice title=Windows 11 installation complete::The unattended installation reached the Windows desktop."
+            echo "::notice title=Windows 11 Home installation complete::The unattended installation reached the Windows desktop."
             echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
-            echo "Windows 11 installation confirmed by desktop OCR."
+            echo "Windows 11 Home installation confirmed by desktop OCR."
           else
             echo "::warning title=Windows Setup needs attention::Windows did not reach the desktop within 45 minutes. The browser tunnel is already published so you can inspect and interact with the current setup screen."
             echo "WINDOWS_INSTALLATION_READY=false" >> "$GITHUB_ENV"
@@ -462,7 +472,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Windows 11 session available for up to $SESSION_MINUTES minutes."
+          echo "Windows 11 Home session available for up to $SESSION_MINUTES minutes."
           echo "Browser: $PUBLIC_WINDOWS_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
             for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid; do
@@ -476,7 +486,7 @@ jobs:
           done
           echo "Requested Windows session duration completed."
 
-      - name: Save and push Windows 11 ZIP snapshot
+      - name: Save and push Windows 11 Home ZIP snapshot
         if: always()
         shell: bash
         env:
@@ -519,9 +529,9 @@ jobs:
           git -C "$STORE" config user.name "github-actions[bot]"
           git -C "$STORE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C "$STORE" add -A
-          git -C "$STORE" commit -m "Save Windows 11 VM snapshot"
-          git -C "$STORE" push origin HEAD:vm-snapshots-windows11 --force
-          echo "Windows 11 ZIP snapshot pushed to vm-snapshots-windows11."
+          git -C "$STORE" commit -m "Save Windows 11 Home VM snapshot"
+          git -C "$STORE" push origin "HEAD:$SNAPSHOT_BRANCH" --force
+          echo "Windows 11 Home ZIP snapshot pushed to vm-snapshots-windows11-home."
 
       - name: Extract Windows Setup failure logs from saved VM disk
         if: always()
@@ -580,7 +590,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: windows11-vm-diagnostics
+          name: windows11-home-vm-diagnostics
           path: |
             /tmp/win-qemu.log
             /tmp/win-websockify.log
