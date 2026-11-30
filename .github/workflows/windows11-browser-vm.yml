@@ -7,7 +7,7 @@ on:
         description: Microsoft Windows 11 English x64 ISO (temporary signed URL; may expire)
         type: string
         required: true
-        default: 'https://software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_en-us_26300_9457.iso?t=073a22fe-b338-4b4e-8def-80b2b0e1ab91&P1=1796063716&P2=602&P3=2&P4=jsBxJcEIrFsLXgtfX3w2iHsZdl3vrMFWTHAYLiDzgv%2bJhYFHpL5VXpPjeQcAHqiCfPVpMLGYRFjLkPU4%2bajwvy7ft6fu8AZHaeU%2fe2%2fXEi%2bb515fCHFHH7iYPHJkmiDKK9C6j9uBpV8hFDVcViXHrQwMi2IUpw60a6dq%2fqv%2fB%2ftvC2joa4RjnkDMoRU3m1cKesLnosu0w9gAJZgFCZRq1b415jW0LZUys%2f%2f91s2755Zb5b%2bkfsnyx1h4uiWOWniTIwPX7YtjdQ3PcIRpxJHnxLZPVT7c7AeznFUEVUAa4oKEgK5qgWzSIwBplE2UyP5rtUHDupzzetMWICg8PJUehg%3d%3d'
+        default: 'https://software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_en-us_26300_9457.iso?t=41277356-2dc3-4370-8517-397a3d13ef00&P1=1796114104&P2=602&P3=2&P4=mVD2Q%2fWqCJrUtMdEcJUfB6WiZQq6tTOnFh72QLgNusGd1HBLSxjYOePUMkXRjI%2fbB4%2b2Cwunk8SfcvDpj1YTv9z%2fkA2n6p8m%2ffWTq5DAFSqKC1kMSiDpE%2foUJqIjekJ4p3ZaHyvmeLaiTYt55dh7qt3EBCz%2bW2RRnWBy%2fxNAzC3UWddQjQq3%2f9JvJ81h6a8mq0eNFPMWFdxxL5DZGKIBxN%2bTjuhafKQ3qmextzY33wRGMptBImT9cijR%2bWMTcuHl2VjF8lpiAgMnuz6O0WFQlLNGEWiQgkYMU2mzYgBgA44mg6zwQLetQL0jhbeRw2B5jLQrTogy3V9daTVECfX91g%3d%3d'
       edition:
         description: Windows edition
         type: choice
