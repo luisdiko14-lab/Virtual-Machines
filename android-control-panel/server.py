@@ -30,6 +30,11 @@ def adb(*args, timeout=15, binary=False):
     return out
 
 def status():
+    # Fail loudly when the emulator is not attached instead of presenting
+    # empty properties as if a device were connected.
+    state = adb("get-state", timeout=8).strip()
+    if state != "device":
+        raise RuntimeError(f"Android emulator is not ready (ADB state: {state or 'no device'}).")
     def shell(*args):
         try: return adb("shell", *args).strip()
         except Exception: return ""
@@ -48,6 +53,7 @@ def status():
         "wifi": wifi, "airplane": airplane == "1",
         "mobileData": mobile == "1",
         "device": shell("getprop", "sys.boot_completed") == "1",
+        "adbState": state,
     }
 
 def packages(kind):
