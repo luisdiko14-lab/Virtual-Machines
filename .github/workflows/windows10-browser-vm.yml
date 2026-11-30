@@ -270,6 +270,11 @@ jobs:
             if [[ -f "$candidate" ]]; then IMAGE_FILE="$candidate"; break; fi
           done
           [[ -n "$IMAGE_FILE" ]] || { echo "::error::The ISO does not contain sources/install.wim or install.esd."; exit 1; }
+          if [[ "$DISK_GB" == "10000" ]]; then
+            EFI_BOOT_FILE="$(find /mnt/win10iso -type f -ipath '*/efi/boot/bootx64.efi' -print -quit)"
+            [[ -n "$EFI_BOOT_FILE" ]] || { echo "::error::The selected Windows ISO has no x64 UEFI bootloader (EFI/BOOT/BOOTX64.EFI). Choose a UEFI-capable Windows 10 x64 ISO."; exit 1; }
+            echo "Verified Windows UEFI bootloader: $EFI_BOOT_FILE"
+          fi
           WIMINFO_FILE="$WORK/wiminfo.txt"
           wiminfo "$IMAGE_FILE" > "$WIMINFO_FILE"
           IMAGE_INDEX="$(awk '
@@ -432,12 +437,13 @@ jobs:
           echo "QEMU Windows VM and noVNC gateway are ready."
 
       - name: Handle the Windows UEFI DVD boot prompt
+        if: env.DISK_GB == '10000' && steps.restore.outputs.restored != 'true'
         shell: bash
         run: |
           set -euo pipefail
           echo "Checking the guest display for Windows' 'Press any key to boot from CD or DVD' prompt..."
           PROMPT_SEEN=0
-          for attempt in $(seq 1 45); do
+          for attempt in $(seq 1 60); do
             rm -f /tmp/win-boot-prompt.ppm /tmp/win-boot-prompt.txt
             if [[ -S /tmp/win-monitor.sock ]]; then
               printf 'screendump /tmp/win-boot-prompt.ppm\n' | socat -T 5 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
