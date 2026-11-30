@@ -507,9 +507,20 @@ jobs:
           echo "Browser: $ANDROID_BROWSER_URL"
           echo "Custom Control Center: ${ANDROID_BROWSER_URL%%/vnc.html*}/control/"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/emulator.pid /tmp/scrcpy.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/android-control.pid; do
+            # scrcpy is a best-effort phone mirror, not a core session service.
+            # Android 17's virtual display/encoder can terminate scrcpy with
+            # Pending dequeue output buffer request cancelled / DeadSystemException.
+            # Keep the desktop, VNC, emulator and Control Center alive regardless.
+            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/android-control.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
             done
+            if ! kill -0 "$(cat /tmp/scrcpy.pid 2>/dev/null || echo 0)" 2>/dev/null; then
+              echo "scrcpy phone mirror stopped; attempting a non-fatal restart (session remains available)."
+              echo "--- Previous scrcpy diagnostics ---"
+              tail -40 /tmp/scrcpy.log 2>/dev/null || true
+              scrcpy --window-title 'Android Phone' --window-x 120 --window-y 80 --no-audio --stay-awake >>/tmp/scrcpy.log 2>&1 &
+              echo $! >/tmp/scrcpy.pid
+            fi
             sleep 60
             if (( minute % 5 == 0 )); then
               [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] || { echo "Android stopped responding or left the booted state"; exit 1; }
