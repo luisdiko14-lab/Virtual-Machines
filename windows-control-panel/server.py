@@ -34,39 +34,69 @@ ACTIONS = {
     "disk": "Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize",
 }
 
-def monitor(command):
-    if not os.path.exists(MONITOR):
-        raise RuntimeError("QEMU monitor socket is not available.")
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(3)
-        s.connect(MONITOR)
-        s.sendall((command + "\n").encode("ascii"))
+def _read_monitor_prompt(sock, timeout=8):
+    """Read QEMU HMP output until its next prompt."""
+    sock.settimeout(timeout)
+    chunks = []
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
-            return s.recv(4096).decode("utf-8", "replace")
+            chunk = sock.recv(4096)
         except socket.timeout:
-            return ""
+            break
+        if not chunk:
+            raise RuntimeError("QEMU monitor closed the connection.")
+        chunks.append(chunk)
+        output = b"".join(chunks)
+        if b"(qemu)" in output:
+            return output.decode("utf-8", "replace")
+    output = b"".join(chunks).decode("utf-8", "replace")
+    if "(qemu)" not in output:
+        raise RuntimeError("QEMU monitor did not return its command prompt.")
+    return output
+
+
+def _monitor_command(sock, command):
+    sock.sendall((command + "\\n").encode("ascii"))
+    return _read_monitor_prompt(sock)
+
 
 def type_text(value):
-    if len(value) > 240:
+    if not isinstance(value, str) or len(value) > 240:
         raise ValueError("Command is too long (maximum 240 characters).")
     if not value or any(ch not in KEYS for ch in value.lower()):
         raise ValueError("Use plain English letters, numbers and supported punctuation only.")
-    # Open the Windows Run dialog, launch an interactive PowerShell window.
-    monitor("sendkey meta_r-r")
-    time.sleep(0.6)
-    if '"' in value: raise ValueError('Double quotes are not supported in commands yet.')
+    if '"' in value:
+        raise ValueError('Double quotes are not supported in commands yet.')
+
     launch = 'powershell.exe -NoLogo -NoProfile -NoExit -Command "' + value + '"'
     if len(launch) > 300:
         raise ValueError("Expanded command is too long.")
+    keys = []
     for ch in launch.lower():
         key = KEYS.get(ch)
         if not key:
             raise ValueError("Unsupported character: " + repr(ch))
-        monitor("sendkey " + key)
-        time.sleep(0.025)
-    time.sleep(0.15)
-    monitor("sendkey ret")
-    return "Command typed into a new PowerShell window. View its output in the Windows desktop."
+        keys.append(key)
+
+    if not os.path.exists(MONITOR):
+        raise RuntimeError("QEMU monitor socket is not available.")
+
+    # Keep one HMP session for the complete shortcut and typing sequence.
+    # QEMU sendkey chord syntax uses a hyphen: meta-r (Windows key + R).
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(8)
+        sock.connect(MONITOR)
+        _read_monitor_prompt(sock)
+        _monitor_command(sock, "sendkey meta-r")
+        time.sleep(0.6)
+        for key in keys:
+            _monitor_command(sock, "sendkey " + key)
+            time.sleep(0.025)
+        time.sleep(0.15)
+        _monitor_command(sock, "sendkey ret")
+
+    return "QEMU processed the keyboard sequence. Check the Windows desktop for the PowerShell window."
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
