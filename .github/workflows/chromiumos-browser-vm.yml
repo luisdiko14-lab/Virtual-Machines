@@ -64,6 +64,20 @@ jobs:
           (( RAM_MB <= TOTAL-4096 )) || { echo "::error::Selected RAM leaves less than 4 GB for Linux"; exit 1; }
           (( CPU_CORES <= $(nproc) )) || { echo "::error::CPU setting exceeds runner capacity"; exit 1; }
 
+      - name: Prepare APT package cache directory
+        shell: bash
+        run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo chown -R "$USER:$USER" /var/cache/apt/archives
+
+      - name: Cache QEMU and VNC packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/chromiumos-browser-vm.yml') }}
+          restore-keys: |
+            qemu-vnc-apt-${{ runner.os }}-
+
       - name: Install QEMU and archive tools
         run: |
           set -euo pipefail

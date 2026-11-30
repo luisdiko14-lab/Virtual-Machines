@@ -99,6 +99,20 @@ jobs:
       - name: Checkout control panel
         uses: actions/checkout@v4
 
+      - name: Prepare APT package cache directory
+        shell: bash
+        run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo chown -R "$USER:$USER" /var/cache/apt/archives
+
+      - name: Cache QEMU and VNC packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/android17-browser-emulator.yml') }}
+          restore-keys: |
+            qemu-vnc-apt-${{ runner.os }}-
+
       - name: Install browser desktop and VNC bridge
         run: |
           sudo apt-get update
