@@ -95,8 +95,9 @@ jobs:
           # Install the official upstream static Linux release instead.
           curl -fL --retry 3 https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-linux-x86_64-v5.0.1.tar.gz -o /tmp/scrcpy-linux.tar.gz
           sudo tar -xzf /tmp/scrcpy-linux.tar.gz -C /opt
-          SCRCPY_DIR="$(find /opt -maxdepth 2 -type f -name scrcpy -printf '%h\\n' | head -1)"
-          [[ -n "$SCRCPY_DIR" && -x "$SCRCPY_DIR/scrcpy" ]] || { echo "Official scrcpy binary was not extracted"; find /opt -maxdepth 3 -iname '*scrcpy*' -print; exit 1; }
+          SCRCPY_BIN="$(find /opt -maxdepth 3 -type f -name scrcpy -print -quit)"
+          SCRCPY_DIR="$(dirname "$SCRCPY_BIN")"
+          [[ -n "$SCRCPY_BIN" && -x "$SCRCPY_BIN" ]] || { echo "Official scrcpy binary was not extracted"; find /opt -maxdepth 3 -iname '*scrcpy*' -print; exit 1; }
           echo "$SCRCPY_DIR" >> "$GITHUB_PATH"
           "$SCRCPY_DIR/scrcpy" --version
 
@@ -366,7 +367,7 @@ jobs:
 
           # Mirror the real Android display as a borderless fullscreen phone.
           echo "Starting fullscreen Android phone display with scrcpy..."
-          scrcpy --fullscreen --window-borderless --window-title 'Android Phone' --stay-awake >/tmp/scrcpy.log 2>&1 &
+          scrcpy --fullscreen --window-borderless --window-title 'Android Phone' --no-audio --stay-awake >/tmp/scrcpy.log 2>&1 &
           echo $! >/tmp/scrcpy.pid
           PHONE_WINDOW=""
           for attempt in $(seq 1 30); do
