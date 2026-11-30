@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Public, allowlisted Android emulator control API. Never exposes arbitrary shell."""
-import json, os, re, shlex, subprocess
+import base64, json, os, re, shlex, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -156,6 +156,7 @@ def action(data):
     elif name == "force_stop":
         package = str(data.get("package", ""))
         if not PKG_RE.fullmatch(package): raise ValueError("Invalid package name")
+        if package in BLOCKED: raise ValueError("This essential Android package is protected")
         adb("shell", "am", "force-stop", package)
     elif name == "reboot":
         adb("shell", "reboot")
@@ -180,6 +181,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path == "/api/apps":
                 kind = parse_qs(path.query).get("kind", ["system"])[0]
                 self.send_json(200, {"apps": packages(kind)})
+            elif path.path == "/api/logs":
+                logs = adb("logcat", "-d", "-t", "250", "*:E", timeout=20)
+                self.send_json(200, {"logs": logs[-18000:]})
+            elif path.path == "/api/processes":
+                processes = adb("shell", "ps", "-A", timeout=15)
+                self.send_json(200, {"processes": processes[-18000:]})
+            elif path.path == "/api/screenshot":
+                shot = adb("exec-out", "screencap", "-p", binary=True, timeout=20)
+                self.send_json(200, {"image": base64.b64encode(shot).decode("ascii")})
             elif path.path == "/health": self.send_json(200, {"ok": True})
             elif path.path == "/" or path.path == "/index.html":
                 with open(os.path.join(os.path.dirname(__file__), "index.html"), "rb") as f: body=f.read()
