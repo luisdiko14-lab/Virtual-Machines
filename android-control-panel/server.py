@@ -18,6 +18,7 @@ BLOCKED = {
     "com.google.android.gms", "com.google.android.gsf",
     "com.google.android.inputmethod.latin", "com.android.inputmethod.latin",
 }
+UNINSTALL_BLOCKED = BLOCKED | {"com.android.launcher3", "com.google.android.apps.nexuslauncher"}
 PKG_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
 
 def adb(*args, timeout=15, binary=False):
@@ -54,6 +55,7 @@ def status():
         "mobileData": mobile == "1",
         "device": shell("getprop", "sys.boot_completed") == "1",
         "adbState": state,
+        "root": shell("id").startswith("uid=0"),
     }
 
 def packages(kind):
@@ -154,15 +156,17 @@ def action(data):
         package = str(data.get("package", ""))
         if not PKG_RE.fullmatch(package): raise ValueError("Invalid package name")
         if name == "uninstall":
-            if package in BLOCKED: raise ValueError("This essential Android package is protected")
-            # Remove only for the emulator's primary user; the system image is untouched.
-            adb("shell", "pm", "uninstall", "--user", "0", package, timeout=45)
+            if package in UNINSTALL_BLOCKED: raise ValueError("This critical Android package is protected from removal")
+            # Reversible per-user removal works for system apps too; the system image stays intact.
+            result = adb("shell", "pm", "uninstall", "--user", "0", package, timeout=60)
+            if "Success" not in result: raise RuntimeError(result.strip() or "Package Manager did not confirm removal")
         else:
             adb("shell", "cmd", "package", "install-existing", "--user", "0", package, timeout=45)
     elif name == "force_stop":
         package = str(data.get("package", ""))
         if not PKG_RE.fullmatch(package): raise ValueError("Invalid package name")
-        if package in BLOCKED: raise ValueError("This essential Android package is protected")
+        if package in {"android", "com.android.systemui", "com.android.settings", "com.android.phone", "com.android.server.telecom"}: raise ValueError("This core Android service cannot be force-stopped from the panel")
+        # Launchers are intentionally allowed; Android may automatically restart them.
         adb("shell", "am", "force-stop", package)
     elif name == "reboot":
         adb("shell", "reboot")
