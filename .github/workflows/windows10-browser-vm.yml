@@ -392,19 +392,31 @@ jobs:
               sleep 5
             fi
           fi
-          (cd "$RUNNER_TEMP/win10" && zip -9 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
+          echo "Creating snapshot archive (fast compression)..."
+          (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
+          ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
           git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git -C "$STORE" checkout -q --orphan vm-snapshots-windows10
           find "$STORE" -maxdepth 1 -type f -name 'windows10-disk.zip.part-*' -delete
+          echo "Splitting archive into GitHub-safe 90 MiB chunks..."
           split -b 90m -d -a 3 "$RUNNER_TEMP/windows10-disk.zip" "$STORE/windows10-disk.zip.part-"
+          echo "Snapshot chunks:"
+          ls -lh "$STORE"/windows10-disk.zip.part-*
           git -C "$STORE" config user.name "github-actions[bot]"
           git -C "$STORE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The ZIP is already compressed; avoid Git recompressing large binary chunks.
+          git -C "$STORE" config core.compression 0
+          git -C "$STORE" config pack.window 0
+          git -C "$STORE" config pack.depth 0
+          git -C "$STORE" config http.postBuffer 524288000
           git -C "$STORE" add -A
-          git -C "$STORE" commit -m "Save Windows 10 VM snapshot"
-          git -C "$STORE" push origin HEAD:vm-snapshots-windows10 --force
+          echo "Committing snapshot chunks..."
+          git -C "$STORE" -c core.compression=0 commit -m "Save Windows 10 VM snapshot"
+          echo "Pushing snapshot branch (Git progress enabled)..."
+          timeout --foreground 30m git -C "$STORE" -c core.compression=0 push --progress origin HEAD:vm-snapshots-windows10 --force
           echo "Windows 10 ZIP snapshot pushed to vm-snapshots-windows10."
 
       - name: Upload Windows VM diagnostics
