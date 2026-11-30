@@ -1,6 +1,6 @@
 # Virtual Machines
 
-A free, temporary browser-based virtual machine project. It contains Android 14, Android 15 and Android 16 emulator workflows, Windows 10 and Windows 11 Pro QEMU/KVM browser VM workflows, and the existing local WPF Android device manager.
+A free, temporary browser-based virtual machine project. It contains Android 14, Android 15, Android 16 and Android 17 emulator workflows, Windows 10 and Windows 11 Pro QEMU/KVM browser VM workflows, and the existing local WPF Android device manager.
 
 ## Windows 10 browser VM
 
@@ -71,6 +71,19 @@ Open **Actions → Launch Android 16 Browser Emulator → Run workflow**. It pro
 
 The workflow creates an Android 16 x86_64 emulator and publishes its noVNC desktop through a temporary Cloudflare Quick Tunnel. After the first session, AVD user data is restored from the Git-backed ZIP snapshot on later launches, preserving apps, settings and setup progress. Android 14 and Android 15 remain separate launchers.
 
+### Android 17 browser emulator
+
+Open **Actions → Launch Android 17 Browser Emulator → Run workflow**. It uses the Android 17 API 37 x86_64 emulator image and provides expanded settings:
+- RAM: 4, 6, 8, 10, 12 or 13 GB (API 37 requires at least 4 GB).
+- CPU: 1, 2 or 4 virtual cores.
+- Resolution: 360p-style, 480p, 720p, 1080p, 1344 × 2992 or 1440p-style.
+- Internal storage: 4, 8, 16 or 32 GB.
+- Graphics: SwiftShader or automatic.
+- Google apps: Google Play Store, Google Play services only, or AOSP without Google apps.
+- Session: 30 minutes up to 5 hours.
+
+Android 17 runs in its own emulator workflow, noVNC browser desktop and temporary Cloudflare Quick Tunnel. Its persistent AVD data is saved to the separate `vm-snapshots-android17` branch, so Android 16 snapshots and settings remain untouched. Android 17 API 37 has a 4 GB minimum emulator RAM requirement; the workflow validates the selected memory against the GitHub runner's available capacity.
+
 ## Android 2.3 Gingerbread browser VM
 
 Open [the Android 2.3 Gingerbread launcher](android23.html), or go to **Actions → Launch Android 2.3 Gingerbread Browser VM → Run workflow**.
@@ -106,9 +119,10 @@ The Cloudflare URLs are public while active. Anyone with the random URL can cont
 
 ## Persistent VM snapshots
 
-Windows 10, Windows 11 and Android 16 save their VM data as ZIP archives when each workflow session ends, then push the archive to a dedicated Git branch:
+Windows 10, Windows 11, Android 16 and Android 17 save their VM data as ZIP archives when each workflow session ends, then push the archive to a dedicated Git branch:
 - Android 2.3: `vm-snapshots-android23`
 - Android 16: `vm-snapshots-android16`
+- Android 17: `vm-snapshots-android17`
 - Windows 10: `vm-snapshots-windows10`
 - Windows 11: `vm-snapshots-windows11`
 - Ubuntu 24.04: `vm-snapshots-ubuntu2404`
@@ -132,7 +146,7 @@ GitHub-hosted sessions are temporary and end when the workflow completes, is can
 
 ## Local Windows manager
 
-The `VirtualMachines` WPF application remains available as an optional local Android SDK / AVD manager for Windows 11 x64. It supports Android versions 10–16 and configurable RAM, CPU, display resolution and graphics. Run `scripts\\install.ps1` to publish the Windows app.
+The `VirtualMachines` WPF application remains available as an optional local Android SDK / AVD manager for Windows 11 x64. It supports Android versions 10–17 and configurable RAM, CPU, display resolution and graphics. Run `scripts\\install.ps1` to publish the Windows app.
 
 ## Privacy and access
 
