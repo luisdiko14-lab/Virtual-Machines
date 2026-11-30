@@ -37,13 +37,18 @@ on:
         type: choice
         required: true
         default: "40"
-        options: ["40", "64", "100", "135"]
+        options: ["40", "64", "100", "135", "10000"]
       session_minutes:
         description: Session duration
         type: choice
         required: true
         default: "60"
         options: ["30", "60", "120", "240"]
+      fresh_install:
+        description: Fresh GPT/UEFI install; select once when moving from an older BIOS/MBR disk to 10 TB
+        type: boolean
+        required: true
+        default: false
       touch_controls:
         description: Enable touch-friendly pointer controls
         type: boolean
@@ -72,6 +77,7 @@ jobs:
       CPU_CORES: ${{ inputs.cpu_cores }}
       RESOLUTION: ${{ inputs.resolution }}
       DISK_GB: ${{ inputs.disk_gb }}
+      FRESH_INSTALL: ${{ inputs.fresh_install }}
       SESSION_MINUTES: ${{ inputs.session_minutes }}
       ISO_URL: ${{ inputs.windows_iso_url }}
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
@@ -87,7 +93,7 @@ jobs:
           [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
-          [[ "$DISK_GB" =~ ^(40|64|100|135)$ ]] || { echo "Invalid disk size"; exit 1; }
+          [[ "$DISK_GB" =~ ^(40|64|100|135|10000)$ ]] || { echo "Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
@@ -140,7 +146,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg; then
               installed=1
               break
             fi
@@ -215,6 +221,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$FRESH_INSTALL" == "true" ]]; then
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            echo "Fresh install selected; skipping the saved Windows disk."
+            exit 0
+          fi
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
@@ -226,6 +237,10 @@ jobs:
               cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
               unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
               test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
+              if [[ "$DISK_GB" == "10000" && ! -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
+                echo "::error::The saved snapshot uses the old BIOS/MBR layout. Rerun once with Fresh install enabled to create the 10 TB GPT/UEFI layout."
+                exit 1
+              fi
               touch "$RUNNER_TEMP/windows10-snapshot-restored"
               echo "restored=true" >> "$GITHUB_OUTPUT"
               echo "Restored previous Windows 10 virtual disk from Git."
@@ -287,20 +302,38 @@ jobs:
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 10 system disk..."
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
+            if [[ "$DISK_GB" == "10000" ]]; then cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"; fi
             CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows10.qcow2" | jq -r '."virtual-size"')"
-            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+            if [[ "$DISK_GB" == "10000" ]]; then REQUESTED_BYTES=$((10 * 1024 * 1024 * 1024 * 1024)); else REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024)); fi
             if (( REQUESTED_BYTES > CURRENT_BYTES )); then
-              qemu-img resize "$WORK/windows10.qcow2" "${DISK_GB}G"
+              if [[ "$DISK_GB" == "10000" ]]; then qemu-img resize "$WORK/windows10.qcow2" 10T; else qemu-img resize "$WORK/windows10.qcow2" "${DISK_GB}G"; fi
               echo "Expanded the restored virtual disk to ${DISK_GB}GB."
             elif (( REQUESTED_BYTES < CURRENT_BYTES )); then
               echo "Saved disk is larger than the selected ${DISK_GB}GB; keeping its existing size to protect installed data."
             fi
             echo "Previous Windows installation and user files restored."
           else
-            qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
+            if [[ "$DISK_GB" == "10000" ]]; then
+              qemu-img create -f qcow2 "$WORK/windows10.qcow2" 10T
+              CODE_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.fd" -print -quit)"
+              VARS_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_VARS_4M.fd" -print -quit)"
+              [[ -n "$CODE_FD" && -n "$VARS_FD" ]] || { echo "::error::OVMF UEFI firmware files not found."; exit 1; }
+              cp "$VARS_FD" "$WORK/OVMF_VARS.fd"
+              echo "OVMF_CODE_FD=$CODE_FD" >> "$GITHUB_ENV"
+              echo "Created sparse 10 TiB QCOW2 disk."
+            else
+              qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
+            fi
             echo "No saved Windows disk found; creating a fresh installation."
           fi
           if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
+          INSTALL_PARTITION=2
+          if [[ "$DISK_GB" == "10000" ]]; then
+            INSTALL_PARTITION=3
+            DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition><CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Size>10381926</Size></CreatePartition><CreatePartition wcm:action="add"><Order>4</Order><Type>Primary</Type><Size>102400</Size></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition><ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition><ModifyPartition wcm:action="add"><Order>4</Order><PartitionID>4</PartitionID><Format>NTFS</Format><Label>Data</Label><Letter>D</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
+          else
+            DISK_CONFIGURATION='$DISK_CONFIGURATION'
+          fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <unattend xmlns="urn:schemas-microsoft-com:unattend">
@@ -309,7 +342,7 @@ jobs:
                 <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
               </component>
               <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>2</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
+                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>$INSTALL_PARTITION</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
                 <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
                 <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization><ProductKey><Key></Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
               </component>
@@ -340,7 +373,10 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
-          if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
+          if [[ "$DISK_GB" == "10000" ]]; then
+            [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::UEFI variable store missing."; exit 1; }
+            QEMU_ARGS=(-name Windows10Cloud -machine q35,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+          elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Booting the restored Windows installation directly from its virtual disk."
             QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           else
@@ -511,7 +547,11 @@ jobs:
             fi
           fi
           echo "Creating snapshot archive (fast compression)..."
-          (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
+          if [[ "$DISK_GB" == "10000" ]]; then
+            (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 OVMF_VARS.fd)
+          else
+            (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2)
+          fi
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
           mkdir -p "$STORE"
