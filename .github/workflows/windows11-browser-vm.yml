@@ -153,7 +153,9 @@ jobs:
           set -euo pipefail
           WORK="$RUNNER_TEMP/win11"
           mkdir -p "$WORK"
-          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$WORK/windows11.iso"
+          # Resume partial ISO downloads (especially useful for slower archive.org mirrors).
+          # Retries preserve the bytes already received instead of restarting a multi-GB transfer.
+          curl --fail --location --continue-at - --retry 8 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 7200 --speed-time 90 --speed-limit 1024 "$ISO_URL" -o "$WORK/windows11.iso"
           SIZE=$(stat -c%s "$WORK/windows11.iso")
           [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 11 ISO. Check the direct ISO download link."; file "$WORK/windows11.iso"; exit 1; }
           sudo mkdir -p /mnt/win11iso
