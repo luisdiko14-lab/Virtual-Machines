@@ -343,7 +343,7 @@ jobs:
           echo $! >/tmp/scrcpy.pid
           PHONE_WINDOW=""
           for attempt in $(seq 1 30); do
-            PHONE_WINDOW="$(xdotool search --onlyvisible --name '^Android Phone
+            PHONE_WINDOW="$(xdotool search --onlyvisible --name 'Android Phone' 2>/dev/null | head -1 || true)"
             [[ -n "$PHONE_WINDOW" ]] && break
             if ! kill -0 "$(cat /tmp/scrcpy.pid)" 2>/dev/null; then
               echo "scrcpy exited before opening the phone display"
@@ -539,7 +539,6 @@ jobs:
             /tmp/cloudflared.log
           if-no-files-found: ignore
           retention-days: 2
- 2>/dev/null | head -1 || true)"
             [[ -n "$PHONE_WINDOW" ]] && break
             if ! kill -0 "$(cat /tmp/scrcpy.pid)" 2>/dev/null; then
               echo "scrcpy exited before opening the phone display"
