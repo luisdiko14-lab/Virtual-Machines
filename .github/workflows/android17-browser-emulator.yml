@@ -194,7 +194,7 @@ jobs:
           cat >> "$AVD_CONFIG" <<EOF
           hw.device.name=Galaxy S26 Ultra
           hw.device.manufacturer=samsung
-          avd.ini.displayname=Google Galaxy S26 Ultra - Android 17
+          avd.ini.displayname=Samsung Galaxy S26 Ultra - Android 17
           hw.ramSize=$RAM_MB
           hw.cpu.ncore=$CPU_CORES
           hw.lcd.width=$WIDTH
@@ -210,7 +210,7 @@ jobs:
           else
             grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=false/' "$AVD_CONFIG" || echo 'PlayStore.enabled=false' >> "$AVD_CONFIG"
           fi
-          echo "Configured Google Galaxy S26 Ultra-style Android 17 API 37 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
+          echo "Configured Samsung Galaxy S26 Ultra-style Android 17 API 37 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
           grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.lcd.density|hw.gpu.mode)=' "$AVD_CONFIG"
       - name: Restore Android 17 snapshot from Git
         shell: bash
@@ -237,7 +237,7 @@ jobs:
                 rm -f "$ANDROID_AVD_HOME/android17-image-flavor.txt"
                 IFS=x read -r WIDTH HEIGHT DENSITY <<< "${RESOLUTION:-720x1280x320}"
                 AVD_CONFIG="$ANDROID_AVD_HOME/VM_Android17_API37.avd/config.ini"
-                for setting in "hw.device.name=Galaxy S26 Ultra" "hw.device.manufacturer=samsung" "avd.ini.displayname=Google Galaxy S26 Ultra - Android 17" "hw.ramSize=${RAM_MB:-6144}" "hw.cpu.ncore=${CPU_CORES:-2}" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=${GRAPHICS:-swiftshader_indirect}" "hw.keyboard=yes" "disk.dataPartition.size=${STORAGE_GB}G"; do
+                for setting in "hw.device.name=Galaxy S26 Ultra" "hw.device.manufacturer=samsung" "avd.ini.displayname=Samsung Galaxy S26 Ultra - Android 17" "hw.ramSize=${RAM_MB:-6144}" "hw.cpu.ncore=${CPU_CORES:-2}" "hw.lcd.width=$WIDTH" "hw.lcd.height=$HEIGHT" "hw.lcd.density=$DENSITY" "hw.gpu.enabled=yes" "hw.gpu.mode=${GRAPHICS:-swiftshader_indirect}" "hw.keyboard=yes" "disk.dataPartition.size=${STORAGE_GB}G"; do
                   key="${setting%%=*}"
                   grep -q "^$key=" "$AVD_CONFIG" && sed -i "s#^$key=.*#$setting#" "$AVD_CONFIG" || echo "$setting" >> "$AVD_CONFIG"
                 done
@@ -617,7 +617,7 @@ jobs:
           # GitHub Actions gives every step a fresh environment. Re-select the
           # Xvfb display so a scrcpy restart can actually create a desktop window.
           export DISPLAY=:99
-          echo "Google Galaxy S26 Ultra-style Android 17 browser session is live for up to $SESSION_MINUTES minutes."
+          echo "Samsung Galaxy S26 Ultra-style Android 17 browser session is live for up to $SESSION_MINUTES minutes."
           echo "Google apps image flavor: $ANDROID_IMAGE_FLAVOR"
           echo "Browser: $ANDROID_BROWSER_URL"
           echo "Custom Control Center: ${ANDROID_BROWSER_URL%%/vnc.html*}/control/"
