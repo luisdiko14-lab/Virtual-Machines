@@ -210,7 +210,7 @@ jobs:
           done
 
       - name: Save Ubuntu 24.04 LTS disk snapshot
-        if: always()
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
