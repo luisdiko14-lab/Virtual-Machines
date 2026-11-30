@@ -49,7 +49,7 @@ def monitor(command):
 def type_text(value):
     if len(value) > 240:
         raise ValueError("Command is too long (maximum 240 characters).")
-    if not value or any(ch not in KEYS for ch in value):
+    if not value or any(ch not in KEYS for ch in value.lower()):
         raise ValueError("Use plain English letters, numbers and supported punctuation only.")
     # Open the Windows Run dialog, launch an interactive PowerShell window.
     monitor("sendkey meta-r")
