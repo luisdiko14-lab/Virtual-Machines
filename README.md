@@ -2,6 +2,25 @@
 
 A free, temporary browser-based virtual machine project. It contains Android 14, Android 15, Android 16 and Android 17 emulator workflows, Windows 10 and Windows 11 Pro QEMU/KVM browser VM workflows, and the existing local WPF Android device manager.
 
+
+## Compatibility status
+
+### Good systems that work
+- Windows 10
+- Android 12
+- Android 13
+- Android 14
+- Android 15
+
+### Hard to run or currently not working reliably
+- Linux
+- Android 16
+- Android 17
+- iOS
+- Windows 11
+
+This is the project's current observed status. Results can vary with GitHub-hosted runner capacity, graphics acceleration, emulator compatibility and browser streaming performance.
+
 ## Windows 10 browser VM
 
 Open [the Windows 10 setup page](windows10.html) for the touch-friendly configuration UI, or open **Actions → Launch Windows 10 Browser VM** directly.
