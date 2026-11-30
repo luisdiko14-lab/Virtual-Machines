@@ -318,9 +318,38 @@ jobs:
           fi
           adb shell settings put system accelerometer_rotation 0 || true
 
+          # Android boot_completed does not mean the foreground user's
+          # credential-encrypted storage is unlocked. Nexus Launcher queries
+          # widget providers during startup and can repeatedly fail while user
+          # 0 is still locked. Dismiss the emulator keyguard, then wait for
+          # Android to confirm that user 0 is unlocked before starting HOME.
+          adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+          adb shell input keyevent 82 >/dev/null 2>&1 || true
+          USER_UNLOCKED=0
+          for attempt in $(seq 1 90); do
+            UNLOCK_STATE="$(adb shell cmd user is-user-unlocked 0 2>/dev/null | tr -d '\r' | tail -1 || true)"
+            CE_STATE="$(adb shell getprop sys.user.0.ce_available 2>/dev/null | tr -d '\r' || true)"
+            if [[ "$UNLOCK_STATE" == "true" || "$CE_STATE" == "true" ]]; then
+              USER_UNLOCKED=1
+              break
+            fi
+            if (( attempt % 10 == 0 )); then
+              adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+              adb shell input keyevent 82 >/dev/null 2>&1 || true
+              echo "Waiting for Android user 0 to unlock ($attempt/90); cmd=$UNLOCK_STATE ce=$CE_STATE"
+            fi
+            sleep 2
+          done
+          if [[ "$USER_UNLOCKED" != "1" ]]; then
+            echo "::error::Android booted, but user 0 credential-encrypted storage never became available. HOME was not launched to avoid the Nexus Launcher widget startup loop."
+            adb shell dumpsys user | tail -100 || true
+            adb shell dumpsys trust | tail -80 || true
+            adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mDreamingLockscreen' | tail -20 || true
+            exit 1
+          fi
+          echo "Android user 0 is unlocked; credential-encrypted storage is available."
+
           # Complete Android provisioning without opening the Setup Wizard.
-          # Mark the device and current user as configured so a fresh AVD or a
-          # restored snapshot cannot get stuck on the first-run welcome flow.
           # Keep existing app/user data; do not factory-reset or clear user state.
           for attempt in $(seq 1 30); do
             if adb shell settings put global device_provisioned 1 >/dev/null 2>&1 &&
@@ -334,15 +363,15 @@ jobs:
           adb shell settings put system show_touches 1 || true
           echo "Android first-run provisioning marked complete; preserving existing user data."
 
-          # Explicitly open the device's normal HOME activity. Do not launch
-          # SetupWizard or any onboarding activity.
+          # Start the normal HOME activity only after user unlock. Retry once
+          # if Package Manager is still resolving the default launcher.
           HOME_COMPONENT="$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tr -d '\r' | tail -1 || true)"
           if [[ -n "$HOME_COMPONENT" && "$HOME_COMPONENT" == */* ]]; then
             adb shell am start -W -n "$HOME_COMPONENT" || true
           else
-            adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME || true
+            adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME || true
           fi
-          sleep 3
+          sleep 5
           adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | tail -5 || true
 
           # Enable privileged ADB on emulator images that support adbd root.
