@@ -1,10 +1,6 @@
 name: Launch Android 17 Browser Emulator
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/android17-browser-emulator.yml'
   workflow_dispatch:
     inputs:
       ram_mb:
@@ -144,8 +140,8 @@ jobs:
           sdkmanager --install \
             "platform-tools" \
             "emulator" \
-            "platforms;android-37" \
-            "system-images;android-37;${IMAGE_FLAVOR};x86_64"
+            "platforms;android-37.0" \
+            "system-images;android-37.0;${IMAGE_FLAVOR};x86_64"
           adb version
           emulator -version
           
@@ -174,7 +170,7 @@ jobs:
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           AVD_NAME=VM_Android17_API37
           AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
-          if ! printf 'no\n' | avdmanager create avd --name "$AVD_NAME" --package "system-images;android-37;${IMAGE_FLAVOR};x86_64" --device pixel_2 --path "$AVD_DIR" --force 2>&1 | tee /tmp/avd-create.log; then
+          if ! printf 'no\n' | avdmanager create avd --name "$AVD_NAME" --package "system-images;android-37.0;${IMAGE_FLAVOR};x86_64" --device pixel_2 --path "$AVD_DIR" --force 2>&1 | tee /tmp/avd-create.log; then
             echo "avdmanager failed to create $AVD_NAME"
             cat /tmp/avd-create.log || true
             avdmanager list avd || true
@@ -456,8 +452,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ANDROID_AVD_HOME: ${{ env.ANDROID_AVD_HOME }}
+          ANDROID_IMAGE_FLAVOR: ${{ env.ANDROID_IMAGE_FLAVOR }}
         run: |
           set -euo pipefail
+          ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+          ANDROID_IMAGE_FLAVOR="${ANDROID_IMAGE_FLAVOR:-unknown}"
           AVD_NAME=VM_Android17_API37
           AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
           if [[ ! -d "$AVD_DIR" ]]; then
