@@ -12,7 +12,7 @@ on:
         type: choice
         required: true
         default: "6144"
-        options: ["2048", "3072", "4096", "6144", "8192", "13312"]
+        options: ["1024", "2048", "3072", "4096", "6144", "8192", "13312"]
       cpu_cores:
         description: Emulator CPU cores (runner has 4 vCPUs)
         type: choice
@@ -67,7 +67,7 @@ jobs:
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
         run: |
           set -euo pipefail
-          [[ "$RAM_MB" =~ ^(2048|3072|4096|6144|8192|13312)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
+          [[ "$RAM_MB" =~ ^(1024|2048|3072|4096|6144|8192|13312)$ ]] || { echo "Unsupported RAM selection"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Unsupported CPU selection"; exit 1; }
           [[ "$RESOLUTION" =~ ^(480x800x240|720x1280x320|1080x1920x420|1344x2992x480)$ ]] || { echo "Unsupported resolution"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]] || { echo "Unsupported session duration"; exit 1; }
