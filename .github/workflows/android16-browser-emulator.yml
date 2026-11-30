@@ -385,7 +385,7 @@ jobs:
           server {
             listen 6080;
             server_name _;
-            root \${NOVNC_WEB_DIR};
+            root ${NOVNC_WEB_DIR};
             client_max_body_size 16k;
             location = /control { return 302 /control/; }
             location /control/ {
