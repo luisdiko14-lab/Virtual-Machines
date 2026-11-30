@@ -52,7 +52,7 @@ def type_text(value):
     if not value or any(ch not in KEYS for ch in value.lower()):
         raise ValueError("Use plain English letters, numbers and supported punctuation only.")
     # Open the Windows Run dialog, launch an interactive PowerShell window.
-    monitor("sendkey meta-r")
+    monitor("sendkey meta_r-r")
     time.sleep(0.6)
     if '"' in value: raise ValueError('Double quotes are not supported in commands yet.')
     launch = 'powershell.exe -NoLogo -NoProfile -NoExit -Command "' + value + '"'
