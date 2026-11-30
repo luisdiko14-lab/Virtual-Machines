@@ -374,20 +374,56 @@ jobs:
           sleep 5
           adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | tail -5 || true
 
-          # Enable privileged ADB on emulator images that support adbd root.
-          # Google Play images may reject this; reversible user-0 app controls still work.
-          if adb root 2>&1; then
-            adb wait-for-device
+          # Only userdebug/eng Android builds support adbd root. Google Play
+          # images are production builds; probing adb root there can restart
+          # adbd even though root is denied, interrupting Android services.
+          BUILD_TYPE="$(adb shell getprop ro.build.type 2>/dev/null | tr -d '\r' || true)"
+          case "$BUILD_TYPE" in
+            userdebug|eng)
+              echo "Android build type is $BUILD_TYPE; checking whether adbd root is supported."
+              if adb root 2>&1; then
+                timeout 30 adb wait-for-device || true
+                ROOT_ID=""
+                for attempt in $(seq 1 15); do
+                  ROOT_ID="$(adb shell id 2>/dev/null | tr -d '\r' || true)"
+                  [[ "$ROOT_ID" == uid=0* ]] && break
+                  sleep 2
+                done
+                echo "ADB shell identity: ${ROOT_ID:-unavailable}"
+              else
+                echo "adbd root is unavailable; continuing with Package Manager user-0 controls."
+              fi
+              ;;
+            *)
+              echo "Skipping adb root on production Android build type '$BUILD_TYPE'; continuing with Package Manager user-0 controls."
+              ;;
+          esac
+
+          # Wait for the Settings Binder service to be available before reading
+          # provisioning state. This also gives Android time to settle after any
+          # supported adbd restart on userdebug/eng images.
+          SETTINGS_READY=0
+          for attempt in $(seq 1 30); do
+            if adb shell settings get global device_provisioned >/tmp/android17-device-provisioned.txt 2>/tmp/android17-settings-error.txt; then
+              SETTINGS_READY=1
+              break
+            fi
+            if (( attempt % 5 == 0 )); then
+              echo "Waiting for Android Settings service ($attempt/30): $(tail -1 /tmp/android17-settings-error.txt 2>/dev/null || true)"
+            fi
             sleep 2
-            echo "ADB shell identity: $(adb shell id | tr -d '\r')"
-          else
-            echo "This Android image does not expose adbd root; continuing with Package Manager user-0 controls."
+          done
+          if [[ "$SETTINGS_READY" != "1" ]]; then
+            echo "::error::Android booted, but the Settings service did not become available."
+            cat /tmp/android17-settings-error.txt || true
+            adb shell service check settings || true
+            adb logcat -d -t 1000 | grep -Ei 'system_server|settings|FATAL EXCEPTION|Watchdog' | tail -100 || true
+            exit 1
           fi
+          adb shell settings get secure user_setup_complete | tee /tmp/android17-user-setup-complete.txt
 
           # Capture the actual Android UI after provisioning so the artifact
           # proves whether the phone is at the launcher or an onboarding screen.
-          adb shell settings get global device_provisioned | tee /tmp/android17-device-provisioned.txt
-          adb shell settings get secure user_setup_complete | tee /tmp/android17-user-setup-complete.txt
           adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | tee /tmp/android17-focus.txt || true
           adb shell pm list packages -u | grep -Ei 'setupwizard|googlesdksetup|launcher' > /tmp/android17-setup-packages.txt || true
           adb logcat -d -t 2500 | grep -Ei 'setupwizard|provision|launcher|FATAL EXCEPTION' > /tmp/android17-setup-logcat.txt || true
