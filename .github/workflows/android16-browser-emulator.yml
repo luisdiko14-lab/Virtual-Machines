@@ -453,7 +453,7 @@ jobs:
           done
           echo "Requested session duration completed."
       - name: Save and push Android 16 ZIP snapshot
-        if: always()
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -618,7 +618,7 @@ jobs:
           done
           echo "Requested session duration completed."
       - name: Save and push Android 16 ZIP snapshot
-        if: always()
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
