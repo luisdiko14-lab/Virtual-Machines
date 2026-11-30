@@ -264,9 +264,9 @@ jobs:
           set -euo pipefail
           IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
           export DISPLAY=:99
-          # Match the virtual desktop to the phone's exact portrait dimensions.
-          # scrcpy will be the only visible application, so no Linux desktop surrounds it.
-          Xvfb :99 -screen 0 "${WIDTH}x${HEIGHT}x24" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
+          # Keep the original landscape Linux desktop with Android shown in its own window.
+          # The Android device itself keeps the selected portrait resolution.
+          Xvfb :99 -screen 0 1920x1080x24 -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
           echo $! >/tmp/xvfb.pid
           sleep 2
           if ! kill -0 "$(cat /tmp/xvfb.pid)" 2>/dev/null; then cat /tmp/xvfb.log; exit 1; fi
@@ -321,9 +321,9 @@ jobs:
             echo "Existing Android user data restored; preserving setup completion and device state."
           fi
 
-          # Mirror the real Android display as a borderless fullscreen phone.
-          echo "Starting fullscreen Android phone display with scrcpy..."
-          scrcpy --fullscreen --window-borderless --window-title 'Android Phone' --no-audio --stay-awake >/tmp/scrcpy.log 2>&1 &
+          # Show Android in a normal movable window on the original Linux desktop.
+          echo "Starting Android phone window on the Linux desktop with scrcpy..."
+          scrcpy --window-title 'Android Phone' --window-x 120 --window-y 80 --no-audio --stay-awake >/tmp/scrcpy.log 2>&1 &
           echo $! >/tmp/scrcpy.pid
           PHONE_WINDOW=""
           for attempt in $(seq 1 30); do
@@ -341,8 +341,7 @@ jobs:
             cat /tmp/scrcpy.log || true
             exit 1
           fi
-          wmctrl -ir "$PHONE_WINDOW" -b add,fullscreen 2>/dev/null || true
-          echo "Fullscreen Android 16 phone display ready at ${WIDTH}x${HEIGHT}."
+          echo "Android 16 phone window is visible on the 1920x1080 Linux desktop (device resolution: ${WIDTH}x${HEIGHT})."
       - name: Start noVNC browser gateway
         shell: bash
         run: |
