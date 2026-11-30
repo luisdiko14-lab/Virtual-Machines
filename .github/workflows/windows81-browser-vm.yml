@@ -86,7 +86,7 @@ jobs:
       ISO_URL: ${{ inputs.windows_iso_url }}
       EDITION: ${{ inputs.edition }}
       FRESH_INSTALL: ${{ inputs.fresh_install }}
-      SNAPSHOT_BRANCH: vm-snapshots-windows81
+      SNAPSHOT_BRANCH: vm-snapshots-windows81-${{ inputs.edition }}
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
       FULLSCREEN: ${{ inputs.fullscreen }}
     steps:
@@ -231,8 +231,8 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win81"
-          test -s /usr/share/OVMF/OVMF_CODE_4M.fd || { echo "::error::Secure Boot OVMF firmware image is missing"; exit 1; }
-          test -s /usr/share/OVMF/OVMF_VARS_4M.fd || { echo "::error::Microsoft Secure Boot key template is missing"; exit 1; }
+          test -s /usr/share/OVMF/OVMF_CODE_4M.fd || { echo "::error::Standard OVMF UEFI firmware image is missing"; exit 1; }
+          test -s /usr/share/OVMF/OVMF_VARS_4M.fd || { echo "::error::Standard OVMF UEFI variables template is missing"; exit 1; }
           cp /usr/share/OVMF/OVMF_VARS_4M.fd "$WORK/OVMF_VARS.fd"
           echo "UEFI enabled; Secure Boot disabled for Windows 8.1 compatibility"
           RESTORED_DISK="$RUNNER_TEMP/win81-restore/windows81.qcow2"
@@ -247,8 +247,8 @@ jobs:
             fi
 
             # The saved OVMF NVRAM can contain a stale SATA device path (Boot####).
-            # Keep the Windows disk, but start with clean Microsoft Secure Boot
-            # variables so OVMF rediscovers the standard Windows EFI fallback loader.
+            # Keep the Windows disk, but start with clean UEFI variables so OVMF
+            # rediscovers the standard Windows EFI fallback loader.
             sudo modprobe nbd max_part=8
             sudo qemu-nbd --connect=/dev/nbd0 "$WORK/windows81.qcow2"
             cleanup_nbd() {
