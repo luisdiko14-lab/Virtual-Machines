@@ -116,7 +116,7 @@ jobs:
       - name: Install browser desktop and VNC bridge
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip xvfb fluxbox x11vnc novnc websockify nginx xdotool wmctrl curl jq libpulse0 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip xvfb fluxbox x11vnc novnc websockify nginx xdotool wmctrl curl jq libpulse0 pulseaudio pulseaudio-utils libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
           # Android is rendered by the emulator's own GUI window inside Xvfb.
           # Do not install or launch scrcpy: its virtual-display capture crashes
           # against this Android 17 system image and is no longer part of the display path.
@@ -203,6 +203,12 @@ jobs:
             aosp) IMAGE_FLAVOR="default" ;;
             *) echo "Unsupported Google apps configuration"; exit 1 ;;
           esac
+          # Provide a headless PulseAudio sink so Android audio is not disabled on the runner.
+          pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
+          pactl info >/dev/null
+          pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          pactl set-default-sink vm_audio
+          export PULSE_SINK=vm_audio
           IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
           export ANDROID_USER_HOME="$HOME/.android"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
@@ -324,6 +330,12 @@ jobs:
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
         run: |
           set -euo pipefail
+          # Provide a headless PulseAudio sink so Android audio is not disabled on the runner.
+          pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
+          pactl info >/dev/null
+          pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          pactl set-default-sink vm_audio
+          export PULSE_SINK=vm_audio
           IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
           export DISPLAY=:99
           # Keep the original landscape Linux desktop with Android shown in its own window.
@@ -341,7 +353,7 @@ jobs:
           # This avoids scrcpy's Android MediaCodec screen-capture path, which
           # repeatedly crashes on this Android 17 image and leaves VNC showing
           # only the empty Linux desktop.
-          emulator -avd VM_Android17_API37 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-audio -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          emulator -avd VM_Android17_API37 -accel on -gpu "$GRAPHICS" -no-boot-anim -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
           echo $! >/tmp/emulator.pid
           if ! timeout 180 adb wait-for-device; then
             echo "ADB did not detect the emulator within 3 minutes"
