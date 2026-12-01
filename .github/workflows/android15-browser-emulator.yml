@@ -261,7 +261,7 @@ jobs:
           hw.gpu.enabled=yes
           hw.gpu.mode=$GRAPHICS
           hw.keyboard=yes
-          disk.dataPartition.size=32G
+          disk.dataPartition.size=1024G
           userdata.useQcow2=no
           EOF
           if [[ "$GOOGLE_VARIANT" == "play_store" ]]; then
@@ -303,52 +303,94 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           echo "KVM is readable and writable; hardware acceleration is enabled."
 
-      - name: Bootstrap and expand MAIN userdata to sparse 1 TB ext4
+      - name: Initialize and verify 1 TiB MAIN /data storage
         shell: bash
         env:
           RAM_MB: ${{ inputs.ram_mb || '6144' }}
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
-          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           AVD_DIR="${ANDROID_AVD_HOME:-$HOME/.android/avd}/VM_Android15_API35.avd"
-          # Keep the base userdata image as raw ext4; prevent downloadable snapshot conversion.
-          mkdir -p "$ANDROID_USER_HOME"
-          FEATURES_INI="$ANDROID_USER_HOME/advancedFeatures.ini"
-          if grep -Eq '^[[:space:]]*DownloadableSnapshot[[:space:]]*=' "$FEATURES_INI" 2>/dev/null; then
-            sed -i -E 's/^[[:space:]]*DownloadableSnapshot[[:space:]]*=.*/DownloadableSnapshot = off/' "$FEATURES_INI"
-          else
-            printf '\\nDownloadableSnapshot = off\\n' >> "$FEATURES_INI"
-          fi
           BASE="$AVD_DIR/userdata-qemu.img"
           OVERLAY="$BASE.qcow2"
-          MERGED=/tmp/android-userdata-merged.raw
-          EXPANDED=/tmp/android-userdata-1tb.ext4
-          ROOT=/tmp/android-userdata-root
-          mkdir -p "$ROOT"
-          echo "First boot at 32 GiB to let the Android emulator initialize a valid userdata filesystem."
+
+          # Android owns /data formatting and encryption. Configure the final
+          # capacity before first boot; never run host e2fsck/mount on guest data.
+          FEATURES_INI="${ANDROID_USER_HOME:-$HOME/.android}/advancedFeatures.ini"
+          mkdir -p "$(dirname "$FEATURES_INI")"
+          touch "$FEATURES_INI"
+          if grep -Eq '^[[:space:]]*DownloadableSnapshot[[:space:]]*=' "$FEATURES_INI"; then
+            sed -i -E 's/^[[:space:]]*DownloadableSnapshot[[:space:]]*=.*/DownloadableSnapshot = off/' "$FEATURES_INI"
+          else
+            printf '\nDownloadableSnapshot = off\n' >> "$FEATURES_INI"
+          fi
+          grep -E '^[[:space:]]*DownloadableSnapshot[[:space:]]*=' "$FEATURES_INI"
+
+          # The guest's MAIN /data partition is 1 TiB (1024 GiB), not the SD card.
+          if grep -q '^disk.dataPartition.size=' "$AVD_DIR/config.ini"; then
+            sed -i 's/^disk.dataPartition.size=.*/disk.dataPartition.size=1024G/' "$AVD_DIR/config.ini"
+          else
+            echo 'disk.dataPartition.size=1024G' >> "$AVD_DIR/config.ini"
+          fi
+          if grep -q '^userdata.useQcow2=' "$AVD_DIR/config.ini"; then
+            sed -i 's/^userdata.useQcow2=.*/userdata.useQcow2=no/' "$AVD_DIR/config.ini"
+          else
+            echo 'userdata.useQcow2=no' >> "$AVD_DIR/config.ini"
+          fi
+          grep -E '^(disk.dataPartition.size|userdata.useQcow2)=' "$AVD_DIR/config.ini"
+
           adb start-server
-          emulator -avd VM_Android15_API35 -accel on -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -no-snapshot -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" >/tmp/emulator-bootstrap.log 2>&1 &
+          emulator -avd VM_Android15_API35 -accel on -no-window -no-audio \
+            -gpu swiftshader_indirect -no-boot-anim -no-snapshot -no-metrics \
+            -memory "$RAM_MB" -cores "$CPU_CORES" \
+            >/tmp/emulator-bootstrap.log 2>&1 &
           BOOT_PID=$!
           echo "$BOOT_PID" >/tmp/emulator-bootstrap.pid
+
           if ! timeout 180 adb wait-for-device; then
-            echo "Bootstrap emulator did not register with ADB"
+            echo "Android 15 did not register with ADB"
             tail -200 /tmp/emulator-bootstrap.log || true
             exit 1
           fi
+
           BOOTED=0
           for attempt in $(seq 1 450); do
-            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]]; then BOOTED=1; break; fi
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]]; then
+              BOOTED=1
+              break
+            fi
             if ! kill -0 "$BOOT_PID" 2>/dev/null; then
-              echo "Bootstrap emulator exited before Android completed boot"
+              echo "Android 15 emulator exited before boot completed"
               tail -250 /tmp/emulator-bootstrap.log || true
               exit 1
             fi
             sleep 2
           done
-          [[ "$BOOTED" == "1" ]] || { echo "Android bootstrap boot timed out"; tail -250 /tmp/emulator-bootstrap.log || true; exit 1; }
-          echo "Android 15 bootstrap boot completed; stopping cleanly before offline expansion."
+          if [[ "$BOOTED" != "1" ]]; then
+            echo "Android 15 boot timed out"
+            tail -250 /tmp/emulator-bootstrap.log || true
+            exit 1
+          fi
+
+          echo "Android boot completed. Verifying the mounted MAIN /data filesystem from inside the guest:"
+          adb shell 'getprop ro.crypto.state; getprop ro.crypto.type; df -k /data; mount | grep " /data " || true'
+
+          DATA_KB="$(adb shell df -k /data | awk 'END {gsub(/\r/, ""); print $2}')"
+          if [[ ! "$DATA_KB" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not read the Android /data capacity."
+            adb shell df -k /data || true
+            tail -250 /tmp/emulator-bootstrap.log || true
+            exit 1
+          fi
+          DATA_BYTES=$((DATA_KB * 1024))
+          echo "Verified Android MAIN /data capacity: $DATA_BYTES bytes ($DATA_KB KiB)"
+          if (( DATA_BYTES < 900000000000 )); then
+            echo "::error::Android /data is smaller than the expected 1 TB target."
+            exit 1
+          fi
+
+          echo "Android reports at least 900 GB of usable MAIN /data capacity."
+          echo "Stopping the bootstrap emulator cleanly before starting the browser session."
           adb emu kill || true
           for attempt in $(seq 1 60); do
             kill -0 "$BOOT_PID" 2>/dev/null || break
@@ -361,46 +403,17 @@ jobs:
           fi
           wait "$BOOT_PID" 2>/dev/null || true
           adb kill-server || true
-          [[ -s "$BASE" ]] || { echo "Expected initialized userdata image missing: $BASE"; ls -lah "$AVD_DIR"; exit 1; }
 
-          echo "Merging the emulator's qcow2 writable overlay into its base userdata image."
+          [[ -s "$BASE" ]] || {
+            echo "Expected Android MAIN userdata image missing: $BASE"
+            ls -lah "$AVD_DIR"
+            exit 1
+          }
+          echo "Android MAIN userdata image after guest-side initialization:"
           qemu-img info "$BASE" || true
-          if [[ -s "$OVERLAY" ]]; then
-            qemu-img info "$OVERLAY"
-            qemu-img convert -p -f qcow2 -O raw -S 4k "$OVERLAY" "$MERGED"
-          else
-            cp --sparse=always "$BASE" "$MERGED"
-          fi
-          echo "---- Diagnosing merged image before fsck ----"
-          ls -lh "$MERGED"
-          sudo blkid -p "$MERGED" || true
-          echo "Bytes at offset 0 (first 32 bytes):"
-          dd if="$MERGED" bs=1 skip=0 count=32 2>/dev/null | od -An -tx1
-          echo "Bytes at offset 1024 (ext2/3/4 superblock location, first 16 bytes):"
-          dd if="$MERGED" bs=1 skip=1024 count=16 2>/dev/null | od -An -tx1
-          echo "---- End diagnosis ----"
-          e2fsck -f -y "$MERGED"
-          mountpoint -q "$ROOT" && sudo umount "$ROOT" || true
-          sudo mount -o loop,ro,noload "$MERGED" "$ROOT"
-          STAGE=/tmp/android-userdata-stage
-          mkdir -p "$STAGE"
-          sudo cp -a "$ROOT/." "$STAGE/"
-          sudo umount "$ROOT"
-
-          echo "Building a 1 TiB ext4 filesystem with a bounded inode table and sparse allocation."
-          # One million inodes is ample for an emulator userdata volume while avoiding
-          # the enormous inode table a default 1 TiB ext4 format would allocate.
-          sudo mke2fs -F -t ext4 -O encrypt -N 1048576 -m 0 -L data -J size=256 \
-            -E lazy_itable_init=1,lazy_journal_init=1 -d "$STAGE" "$EXPANDED" 1T
-          sudo e2fsck -f -y "$EXPANDED"
-          sudo mv "$EXPANDED" "$BASE"
-          rm -f "$OVERLAY"
-          sed -i 's/^disk.dataPartition.size=.*/disk.dataPartition.size=1024G/' "$AVD_DIR/config.ini"
-          echo "Expanded userdata image:"
+          if [[ -s "$OVERLAY" ]]; then qemu-img info "$OVERLAY" || true; fi
           ls -lh "$BASE"
           du -h "$BASE"
-          sudo dumpe2fs -h "$BASE" 2>/dev/null | grep -E '^(Filesystem volume name|Block count|Block size|Inode count):'
-          echo "Android main /data userdata image is now configured for 1 TiB; the emulator will create a fresh qcow2 runtime overlay on its next launch."
           echo "ANDROID_MAIN_USERDATA_IMAGE=$BASE" >> "$GITHUB_ENV"
 
       - name: Start virtual display and Android emulator
