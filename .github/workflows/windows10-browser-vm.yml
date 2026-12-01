@@ -468,11 +468,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          URL="\${CLOUDFLARE_URL:-}"
+          URL="${CLOUDFLARE_URL:-}"
           [[ -n "$URL" ]] || { echo "::error::The early Cloudflare tunnel URL is missing."; exit 1; }
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
           NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          VNC_WEB_READY=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 http://127.0.0.1:6081/vnc.html >/dev/null; then VNC_WEB_READY=1; break; fi
+            sleep 1
+          done
+          [[ "$VNC_WEB_READY" == "1" ]] || { echo "::error::The noVNC backend on port 6081 did not become ready."; cat /tmp/win-websockify.log; exit 1; }
 
           # The guest is still paused here. Bring up the complete browser path
           # before Windows Setup is allowed to execute.
@@ -480,7 +486,7 @@ jobs:
           server {
             listen 6080;
             server_name _;
-            root \${NOVNC_WEB_DIR};
+            root ${NOVNC_WEB_DIR};
             location /websockify {
               proxy_pass http://127.0.0.1:6081;
               proxy_http_version 1.1;
@@ -615,7 +621,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          URL="\${CLOUDFLARE_URL:-}"
+          URL="${CLOUDFLARE_URL:-}"
           [[ -n "$URL" ]] || { echo "::error::Cloudflare URL is missing."; exit 1; }
           CONTROL_URL="$URL/control/"
           echo "PUBLIC_CONTROL_URL=$CONTROL_URL" >> "$GITHUB_ENV"
