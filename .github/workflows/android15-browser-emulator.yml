@@ -261,7 +261,7 @@ jobs:
           hw.gpu.enabled=yes
           hw.gpu.mode=$GRAPHICS
           hw.keyboard=yes
-          disk.dataPartition.size=1024G
+          disk.dataPartition.size=32G
           userdata.useQcow2=no
           EOF
           if [[ "$GOOGLE_VARIANT" == "play_store" ]]; then
@@ -303,19 +303,69 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           echo "KVM is readable and writable; hardware acceleration is enabled."
 
-      - name: Initialize and verify 1 TiB MAIN /data storage
+      - name: Build sparse 1 TiB MAIN /data image and verify Android mount
         shell: bash
         env:
           RAM_MB: ${{ inputs.ram_mb || '6144' }}
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
         run: |
           set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          IMAGE_FLAVOR="${ANDROID_IMAGE_FLAVOR:-google_apis_playstore}"
           AVD_DIR="${ANDROID_AVD_HOME:-$HOME/.android/avd}/VM_Android15_API35.avd"
+          INITDATA="$SDK_ROOT/system-images/android-35/$IMAGE_FLAVOR/x86_64/userdata.img"
           BASE="$AVD_DIR/userdata-qemu.img"
-          OVERLAY="$BASE.qcow2"
+          ROOT=/tmp/android-initdata-root
+          STAGE=/tmp/android-initdata-stage
 
-          # Android owns /data formatting and encryption. Configure the final
-          # capacity before first boot; never run host e2fsck/mount on guest data.
+          # A new AVD asks for 1.2x its requested disk size in real free space.
+          # Seed its userdata from the clean SDK template first, so a sparse 1 TiB
+          # image already exists and the emulator does not allocate 1 TiB on-host.
+          [[ -s "$INITDATA" ]] || {
+            echo "::error::Android userdata template is missing: $INITDATA"
+            find "$SDK_ROOT/system-images/android-35" -maxdepth 4 -type f -name userdata.img -print || true
+            exit 1
+          }
+          mkdir -p "$ROOT" "$STAGE"
+
+          INITDATA_RAW=/tmp/android15-userdata-template.raw
+          if file "$INITDATA" | grep -qi 'Android sparse'; then
+            SIMG2IMG="$(find "$SDK_ROOT/build-tools" -type f -name simg2img -print 2>/dev/null | sort -V | tail -1)"
+            if [[ -z "$SIMG2IMG" ]] && command -v simg2img >/dev/null 2>&1; then
+              SIMG2IMG="$(command -v simg2img)"
+            fi
+            [[ -n "$SIMG2IMG" ]] || {
+              echo "::error::userdata.img is Android-sparse but simg2img is unavailable."
+              exit 1
+            }
+            "$SIMG2IMG" "$INITDATA" "$INITDATA_RAW"
+          else
+            cp --sparse=always "$INITDATA" "$INITDATA_RAW"
+          fi
+
+          INIT_FS="$(sudo blkid -p -s TYPE -o value "$INITDATA_RAW" 2>/dev/null || true)"
+          if [[ "$INIT_FS" != "ext4" ]]; then
+            echo "::error::Expected an ext4 SDK userdata template, detected: ${INIT_FS:-unknown}"
+            file "$INITDATA" "$INITDATA_RAW" || true
+            exit 1
+          fi
+
+          echo "Mounting the pristine SDK userdata template read-only."
+          sudo mount -o loop,ro,noload "$INITDATA_RAW" "$ROOT"
+          sudo cp -a "$ROOT/." "$STAGE/"
+          sudo umount "$ROOT"
+
+          # Android receives a normal ext4 filesystem with the fscrypt feature.
+          # Limit inode count and enable lazy initialization so the 1 TiB image
+          # remains sparse instead of allocating its full virtual capacity.
+          echo "Creating a sparse 1 TiB ext4 MAIN /data image from the clean SDK template."
+          sudo mke2fs -F -t ext4 -O encrypt -N 1048576 -m 0 -L data -J size=256 \
+            -E lazy_itable_init=1,lazy_journal_init=1 -d "$STAGE" "$BASE" 1T
+          sudo e2fsck -f -y "$BASE"
+          sudo chown "$USER:$USER" "$BASE"
+
+          # Set the guest capacity after the seeded image exists. Keep QCOW2
+          # conversion disabled so Android boots the sparse raw ext4 image.
           FEATURES_INI="${ANDROID_USER_HOME:-$HOME/.android}/advancedFeatures.ini"
           mkdir -p "$(dirname "$FEATURES_INI")"
           touch "$FEATURES_INI"
@@ -324,9 +374,6 @@ jobs:
           else
             printf '\nDownloadableSnapshot = off\n' >> "$FEATURES_INI"
           fi
-          grep -E '^[[:space:]]*DownloadableSnapshot[[:space:]]*=' "$FEATURES_INI"
-
-          # The guest's MAIN /data partition is 1 TiB (1024 GiB), not the SD card.
           if grep -q '^disk.dataPartition.size=' "$AVD_DIR/config.ini"; then
             sed -i 's/^disk.dataPartition.size=.*/disk.dataPartition.size=1024G/' "$AVD_DIR/config.ini"
           else
@@ -338,6 +385,12 @@ jobs:
             echo 'userdata.useQcow2=no' >> "$AVD_DIR/config.ini"
           fi
           grep -E '^(disk.dataPartition.size|userdata.useQcow2)=' "$AVD_DIR/config.ini"
+          grep -E '^[[:space:]]*DownloadableSnapshot[[:space:]]*=' "$FEATURES_INI"
+
+          echo "Logical and physical image sizes before boot:"
+          ls -lh "$BASE"
+          du -h "$BASE"
+          qemu-img info "$BASE" || true
 
           adb start-server
           emulator -avd VM_Android15_API35 -accel on -no-window -no-audio \
@@ -372,9 +425,8 @@ jobs:
             exit 1
           fi
 
-          echo "Android boot completed. Verifying the mounted MAIN /data filesystem from inside the guest:"
+          echo "Android boot completed. Verifying MAIN /data from inside the guest:"
           adb shell 'getprop ro.crypto.state; getprop ro.crypto.type; df -k /data; mount | grep " /data " || true'
-
           DATA_KB="$(adb shell df -k /data | awk 'END {gsub(/\r/, ""); print $2}')"
           if [[ ! "$DATA_KB" =~ ^[0-9]+$ ]]; then
             echo "::error::Could not read the Android /data capacity."
@@ -390,7 +442,6 @@ jobs:
           fi
 
           echo "Android reports at least 900 GB of usable MAIN /data capacity."
-          echo "Stopping the bootstrap emulator cleanly before starting the browser session."
           adb emu kill || true
           for attempt in $(seq 1 60); do
             kill -0 "$BOOT_PID" 2>/dev/null || break
@@ -403,17 +454,6 @@ jobs:
           fi
           wait "$BOOT_PID" 2>/dev/null || true
           adb kill-server || true
-
-          [[ -s "$BASE" ]] || {
-            echo "Expected Android MAIN userdata image missing: $BASE"
-            ls -lah "$AVD_DIR"
-            exit 1
-          }
-          echo "Android MAIN userdata image after guest-side initialization:"
-          qemu-img info "$BASE" || true
-          if [[ -s "$OVERLAY" ]]; then qemu-img info "$OVERLAY" || true; fi
-          ls -lh "$BASE"
-          du -h "$BASE"
           echo "ANDROID_MAIN_USERDATA_IMAGE=$BASE" >> "$GITHUB_ENV"
 
       - name: Start virtual display and Android emulator
