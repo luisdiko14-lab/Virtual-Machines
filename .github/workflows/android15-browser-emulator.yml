@@ -311,7 +311,7 @@ jobs:
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          AVD_DIR="${ANDROID_AVD_HOME:-$HOME/.android/avd}/${"VM_Android15_API35"}.avd"
+          AVD_DIR="${ANDROID_AVD_HOME:-$HOME/.android/avd}/VM_Android15_API35.avd"
           BASE="$AVD_DIR/userdata-qemu.img"
           OVERLAY="$BASE.qcow2"
           MERGED=/tmp/android-userdata-merged.raw
