@@ -100,6 +100,15 @@ jobs:
           fi
           for file in "${files[@]}"; do
             echo "Checking HTML: $file"
+            # HTML Tidy exits 1 for warnings (including valid SVG attributes such as fill)
+            # and 2 for actual HTML errors. Keep warnings visible but fail on errors.
+            set +e
             tidy -quiet -errors "$file"
+            tidy_status=$?
+            set -e
+            if (( tidy_status > 1 )); then
+              echo "HTML validation failed: $file"
+              exit "$tidy_status"
+            fi
           done
-          echo "HTML syntax passed for ${#files[@]} file(s)."
+          echo "HTML syntax passed (warnings reported but not treated as errors) for ${#files[@]} file(s)."
