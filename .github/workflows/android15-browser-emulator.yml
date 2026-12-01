@@ -262,6 +262,7 @@ jobs:
           hw.gpu.mode=$GRAPHICS
           hw.keyboard=yes
           disk.dataPartition.size=32G
+          userdata.useQcow2=no
           EOF
           if [[ "$GOOGLE_VARIANT" == "play_store" ]]; then
             grep -q '^PlayStore.enabled=' "$AVD_CONFIG" && sed -i 's/^PlayStore.enabled=.*/PlayStore.enabled=true/' "$AVD_CONFIG" || echo 'PlayStore.enabled=true' >> "$AVD_CONFIG"
@@ -310,15 +311,24 @@ jobs:
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           AVD_DIR="${ANDROID_AVD_HOME:-$HOME/.android/avd}/VM_Android15_API35.avd"
           BASE="$AVD_DIR/userdata-qemu.img"
           OVERLAY="$BASE.qcow2"
-          MERGED=/tmp/android-userdata-merged.raw
-          EXPANDED=/tmp/android-userdata-1tb.ext4
-          ROOT=/tmp/android-userdata-root
-          mkdir -p "$ROOT"
-          echo "First boot at 32 GiB to let the Android emulator initialize a valid userdata filesystem."
+
+          # DownloadableSnapshot converts a newly-created ext4 userdata image to
+          # QCOW2. Keep it disabled so the base remains a normal raw ext4 image,
+          # which can be safely checked, merged, and resized by the host tools.
+          mkdir -p "$ANDROID_USER_HOME"
+          FEATURES_INI="$ANDROID_USER_HOME/advancedFeatures.ini"
+          if [[ -f "$FEATURES_INI" ]] && grep -Eq '^[[:space:]]*DownloadableSnapshot[[:space:]]*=' "$FEATURES_INI"; then
+            sed -i -E 's/^[[:space:]]*DownloadableSnapshot[[:space:]]*=.*/DownloadableSnapshot = off/' "$FEATURES_INI"
+          else
+            printf '\nDownloadableSnapshot = off\n' >> "$FEATURES_INI"
+          fi
+          echo "DownloadableSnapshot disabled in $FEATURES_INI"
+          grep -E '^[[:space:]]*DownloadableSnapshot[[:space:]]*=' "$FEATURES_INI"
+
+          echo "First boot at 32 GiB to initialize Android's native ext4 userdata image."
           adb start-server
           emulator -avd VM_Android15_API35 -accel on -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -no-snapshot -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" >/tmp/emulator-bootstrap.log 2>&1 &
           BOOT_PID=$!
@@ -339,7 +349,8 @@ jobs:
             sleep 2
           done
           [[ "$BOOTED" == "1" ]] || { echo "Android bootstrap boot timed out"; tail -250 /tmp/emulator-bootstrap.log || true; exit 1; }
-          echo "Android 15 bootstrap boot completed; stopping cleanly before offline expansion."
+
+          echo "Android 15 bootstrap boot completed; stopping cleanly before resizing."
           adb emu kill || true
           for attempt in $(seq 1 60); do
             kill -0 "$BOOT_PID" 2>/dev/null || break
@@ -354,35 +365,448 @@ jobs:
           adb kill-server || true
           [[ -s "$BASE" ]] || { echo "Expected initialized userdata image missing: $BASE"; ls -lah "$AVD_DIR"; exit 1; }
 
-          echo "Merging the emulator's qcow2 writable overlay into its base userdata image."
-          if [[ -s "$OVERLAY" ]]; then
-            qemu-img info "$OVERLAY"
-            qemu-img convert -p -f qcow2 -O raw -S 4k "$OVERLAY" "$MERGED"
-          else
-            cp --sparse=always "$BASE" "$MERGED"
+          BASE_FORMAT="$(qemu-img info --output=json "$BASE" | jq -r '.format // empty')"
+          USERDATA_FS="$(blkid -p -s TYPE -o value "$BASE" 2>/dev/null || true)"
+          echo "MAIN userdata image format: $BASE_FORMAT"
+          echo "MAIN userdata filesystem: $USERDATA_FS"
+          if [[ "$BASE_FORMAT" != "raw" || "$USERDATA_FS" != "ext4" ]]; then
+            echo "::error::Expected a raw ext4 userdata base. Refusing to rewrite an unexpected disk image."
+            qemu-img info "$BASE" || true
+            file -s "$BASE" || true
+            exit 1
           fi
-          e2fsck -f -y "$MERGED"
-          mountpoint -q "$ROOT" && sudo umount "$ROOT" || true
-          sudo mount -o loop,ro,noload "$MERGED" "$ROOT"
-          STAGE=/tmp/android-userdata-stage
-          mkdir -p "$STAGE"
-          sudo cp -a "$ROOT/." "$STAGE/"
-          sudo umount "$ROOT"
 
-          echo "Building a 1 TiB ext4 filesystem with a bounded inode table and sparse allocation."
-          # One million inodes is ample for an emulator userdata volume while avoiding
-          # the enormous inode table a default 1 TiB ext4 format would allocate.
-          sudo mke2fs -F -t ext4 -O encrypt -N 1048576 -m 0 -L data -J size=256 \
-            -E lazy_itable_init=1,lazy_journal_init=1 -d "$STAGE" "$EXPANDED" 1T
-          sudo e2fsck -f -y "$EXPANDED"
-          sudo mv "$EXPANDED" "$BASE"
-          rm -f "$OVERLAY"
+          # The running emulator may have put first-boot writes into a QCOW2
+          # overlay. Verify that it points to this raw base before committing it.
+          if [[ -s "$OVERLAY" ]]; then
+            OVERLAY_INFO="$(qemu-img info "$OVERLAY")"
+            printf '%s\n' "$OVERLAY_INFO"
+            if ! grep -q '^file format: qcow2
+      - name: Start virtual display and Android emulator
+        shell: bash
+        env:
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
+          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
+        run: |
+          set -euo pipefail
+          # Provide a headless PulseAudio sink so Android audio is not disabled on the runner.
+          pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
+          pactl info >/dev/null
+          if ! pactl list short sinks | awk '$2 == "vm_audio" { found=1 } END { exit !found }'; then
+            pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          fi
+          pactl set-default-sink vm_audio
+          export PULSE_SINK=vm_audio
+          IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
+          export DISPLAY=:99
+          XVFB_WIDTH=$((WIDTH + 320))
+          XVFB_HEIGHT=$((HEIGHT + 240))
+          Xvfb :99 -screen 0 "${XVFB_WIDTH}x${XVFB_HEIGHT}x24" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
+          echo $! >/tmp/xvfb.pid
+          sleep 2
+          if ! kill -0 "$(cat /tmp/xvfb.pid)" 2>/dev/null; then cat /tmp/xvfb.log; exit 1; fi
+          fluxbox >/tmp/fluxbox.log 2>&1 &
+          echo $! >/tmp/fluxbox.pid
+          x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
+          echo $! >/tmp/x11vnc.pid
+          adb start-server
+          emulator -avd VM_Android15_API35 -accel on -sdcard "$ANDROID_SD_CARD" -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          echo $! >/tmp/emulator.pid
+          if ! timeout 180 adb wait-for-device; then
+            echo "ADB did not detect the emulator within 3 minutes"
+            tail -200 /tmp/emulator.log || true
+            exit 1
+          fi
+          BOOTED=0
+          for attempt in $(seq 1 450); do
+            BOOT_STATE=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [[ "$BOOT_STATE" == "1" ]]; then BOOTED=1; break; fi
+            if ! kill -0 "$(cat /tmp/emulator.pid)" 2>/dev/null; then
+              echo "Emulator process exited before Android finished booting"
+              tail -250 /tmp/emulator.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ "$BOOTED" != "1" ]]; then
+            echo "Android did not finish booting within 15 minutes"
+            adb devices -l || true
+            tail -250 /tmp/emulator.log || true
+            exit 1
+          fi
+          adb shell settings put system accelerometer_rotation 0 || true
+          echo "Android 15 API 35 boot verified: sys.boot_completed=1"
+      - name: Start noVNC browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit 2>/dev/null || true)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "noVNC vnc.html was not found after installing novnc"; dpkg -L novnc || true; exit 1; }
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          echo "NOVNC_WEB_DIR=$NOVNC_WEB_DIR" >> "$GITHUB_ENV"
+          websockify --web="$NOVNC_WEB_DIR" 6081 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
+          echo $! >/tmp/websockify.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 http://127.0.0.1:6081/vnc.html >/dev/null; then
+              echo "noVNC HTTP gateway is responding on port 6081"
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/websockify.pid)" 2>/dev/null; then cat /tmp/websockify.log; exit 1; fi
+            sleep 1
+          done
+          echo "noVNC did not become ready on port 6081"
+          cat /tmp/websockify.log
+          exit 1
+      - name: Start custom Android control panel and unified browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/android-control-panel/server.py" >/tmp/android-control.log 2>&1 &
+          echo $! >/tmp/android-control.pid
+          for attempt in $(seq 1 20); do
+            curl --fail --silent --max-time 2 http://127.0.0.1:8765/health >/dev/null && break
+            kill -0 "$(cat /tmp/android-control.pid)" 2>/dev/null || { cat /tmp/android-control.log; exit 1; }
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/health >/dev/null || { cat /tmp/android-control.log; exit 1; }
+
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          sudo tee /etc/nginx/sites-available/android-vm >/dev/null <<NGINX
+          server {
+            listen 6080;
+            server_name _;
+            root ${NOVNC_WEB_DIR};
+            client_max_body_size 16k;
+            location = /control { return 302 /control/; }
+            location /control/ {
+              proxy_pass http://127.0.0.1:8765/;
+              proxy_set_header Host \$host;
+              proxy_set_header X-Real-IP \$remote_addr;
+            }
+            location /api/ {
+              proxy_pass http://127.0.0.1:8765/api/;
+              proxy_set_header Host \$host;
+              proxy_set_header X-Real-IP \$remote_addr;
+            }
+            location = /health { proxy_pass http://127.0.0.1:8765/health; }
+            location /websockify {
+              proxy_pass http://127.0.0.1:6081;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade \$http_upgrade;
+              proxy_set_header Connection "Upgrade";
+              proxy_read_timeout 3600s;
+            }
+            location / {
+              try_files \$uri \$uri/ =404;
+            }
+          }
+          NGINX
+          sudo ln -sf /etc/nginx/sites-available/android-vm /etc/nginx/sites-enabled/android-vm
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo nginx -t
+          sudo systemctl restart nginx
+          for attempt in $(seq 1 20); do
+            curl --fail --silent --max-time 3 http://127.0.0.1:6080/control/ >/dev/null && break
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:6080/control/ >/dev/null
+          curl --fail --silent http://127.0.0.1:6080/vnc.html >/dev/null
+          echo "Custom Android Control Center: http://127.0.0.1:6080/control/"
+
+      - name: Publish Android browser and control panel
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="${ANDROID_TUNNEL_URL:-}"
+          [[ -n "$URL" ]] || { echo "::error::The early Android Cloudflare tunnel URL is missing."; exit 1; }
+          PUBLIC_BROWSER_URL="${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "ANDROID_BROWSER_URL=$PUBLIC_BROWSER_URL" >> "$GITHUB_ENV"
+          echo "Checking the browser gateway through the tunnel reserved before emulator setup..."
+          PUBLIC_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --max-time 20 "$URL/vnc.html" -o /dev/null; then
+              PUBLIC_READY=1
+              break
+            fi
+            echo "Android gateway not ready yet (attempt $attempt/60); waiting for nginx and tunnel routing..."
+            sleep 3
+          done
+          if [[ "$PUBLIC_READY" != "1" ]]; then
+            echo "::error::The pre-provisioned tunnel exists, but the Android browser gateway did not become reachable."
+            cat /tmp/cloudflared.log
+            exit 1
+          fi
+          echo "::notice title=Android 15 public browser emulator::Open $PUBLIC_BROWSER_URL"
+          echo "PUBLIC_BROWSER_URL: $PUBLIC_BROWSER_URL"
+          echo "ANDROID_CONTROL_URL: ${URL}/control/"
+          echo "Android 15 is booted. Anyone with this public URL can access the emulator; no email verification is configured."
+      - name: Keep emulator session alive
+        shell: bash
+        env:
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          echo "Android 15 browser session is live for up to $SESSION_MINUTES minutes."
+          echo "Google apps image flavor: $ANDROID_IMAGE_FLAVOR"
+          echo "Browser: $ANDROID_BROWSER_URL"
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/android-control.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] || { echo "Android stopped responding or left the booted state"; exit 1; }
+              curl --fail --silent --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null || { echo "noVNC HTTP gateway stopped responding"; cat /tmp/websockify.log; exit 1; }
+              echo "Session healthy: $minute / $SESSION_MINUTES minutes"
+            fi
+          done
+          echo "Requested session duration completed."
+      - name: Save emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android15-session-diagnostics
+          path: |
+            /tmp/avd-create.log
+            /tmp/emulator.log
+            /tmp/emulator-bootstrap.log
+            /tmp/xvfb.log
+            /tmp/fluxbox.log
+            /tmp/x11vnc.log
+            /tmp/websockify.log
+            /tmp/android-control.log
+            /tmp/cloudflared.log
+          if-no-files-found: ignore
+          retention-days: 2
+ <<< "$OVERLAY_INFO" ||
+               ! grep -q '^backing file format: raw
+      - name: Start virtual display and Android emulator
+        shell: bash
+        env:
+          RAM_MB: ${{ inputs.ram_mb || '6144' }}
+          CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+          RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
+          GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
+        run: |
+          set -euo pipefail
+          # Provide a headless PulseAudio sink so Android audio is not disabled on the runner.
+          pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
+          pactl info >/dev/null
+          if ! pactl list short sinks | awk '$2 == "vm_audio" { found=1 } END { exit !found }'; then
+            pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          fi
+          pactl set-default-sink vm_audio
+          export PULSE_SINK=vm_audio
+          IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
+          export DISPLAY=:99
+          XVFB_WIDTH=$((WIDTH + 320))
+          XVFB_HEIGHT=$((HEIGHT + 240))
+          Xvfb :99 -screen 0 "${XVFB_WIDTH}x${XVFB_HEIGHT}x24" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
+          echo $! >/tmp/xvfb.pid
+          sleep 2
+          if ! kill -0 "$(cat /tmp/xvfb.pid)" 2>/dev/null; then cat /tmp/xvfb.log; exit 1; fi
+          fluxbox >/tmp/fluxbox.log 2>&1 &
+          echo $! >/tmp/fluxbox.pid
+          x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
+          echo $! >/tmp/x11vnc.pid
+          adb start-server
+          emulator -avd VM_Android15_API35 -accel on -sdcard "$ANDROID_SD_CARD" -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" -skin "${WIDTH}x${HEIGHT}" >/tmp/emulator.log 2>&1 &
+          echo $! >/tmp/emulator.pid
+          if ! timeout 180 adb wait-for-device; then
+            echo "ADB did not detect the emulator within 3 minutes"
+            tail -200 /tmp/emulator.log || true
+            exit 1
+          fi
+          BOOTED=0
+          for attempt in $(seq 1 450); do
+            BOOT_STATE=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [[ "$BOOT_STATE" == "1" ]]; then BOOTED=1; break; fi
+            if ! kill -0 "$(cat /tmp/emulator.pid)" 2>/dev/null; then
+              echo "Emulator process exited before Android finished booting"
+              tail -250 /tmp/emulator.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ "$BOOTED" != "1" ]]; then
+            echo "Android did not finish booting within 15 minutes"
+            adb devices -l || true
+            tail -250 /tmp/emulator.log || true
+            exit 1
+          fi
+          adb shell settings put system accelerometer_rotation 0 || true
+          echo "Android 15 API 35 boot verified: sys.boot_completed=1"
+      - name: Start noVNC browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit 2>/dev/null || true)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "noVNC vnc.html was not found after installing novnc"; dpkg -L novnc || true; exit 1; }
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          echo "NOVNC_WEB_DIR=$NOVNC_WEB_DIR" >> "$GITHUB_ENV"
+          websockify --web="$NOVNC_WEB_DIR" 6081 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
+          echo $! >/tmp/websockify.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --max-time 3 http://127.0.0.1:6081/vnc.html >/dev/null; then
+              echo "noVNC HTTP gateway is responding on port 6081"
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/websockify.pid)" 2>/dev/null; then cat /tmp/websockify.log; exit 1; fi
+            sleep 1
+          done
+          echo "noVNC did not become ready on port 6081"
+          cat /tmp/websockify.log
+          exit 1
+      - name: Start custom Android control panel and unified browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/android-control-panel/server.py" >/tmp/android-control.log 2>&1 &
+          echo $! >/tmp/android-control.pid
+          for attempt in $(seq 1 20); do
+            curl --fail --silent --max-time 2 http://127.0.0.1:8765/health >/dev/null && break
+            kill -0 "$(cat /tmp/android-control.pid)" 2>/dev/null || { cat /tmp/android-control.log; exit 1; }
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/health >/dev/null || { cat /tmp/android-control.log; exit 1; }
+
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          sudo tee /etc/nginx/sites-available/android-vm >/dev/null <<NGINX
+          server {
+            listen 6080;
+            server_name _;
+            root ${NOVNC_WEB_DIR};
+            client_max_body_size 16k;
+            location = /control { return 302 /control/; }
+            location /control/ {
+              proxy_pass http://127.0.0.1:8765/;
+              proxy_set_header Host \$host;
+              proxy_set_header X-Real-IP \$remote_addr;
+            }
+            location /api/ {
+              proxy_pass http://127.0.0.1:8765/api/;
+              proxy_set_header Host \$host;
+              proxy_set_header X-Real-IP \$remote_addr;
+            }
+            location = /health { proxy_pass http://127.0.0.1:8765/health; }
+            location /websockify {
+              proxy_pass http://127.0.0.1:6081;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade \$http_upgrade;
+              proxy_set_header Connection "Upgrade";
+              proxy_read_timeout 3600s;
+            }
+            location / {
+              try_files \$uri \$uri/ =404;
+            }
+          }
+          NGINX
+          sudo ln -sf /etc/nginx/sites-available/android-vm /etc/nginx/sites-enabled/android-vm
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo nginx -t
+          sudo systemctl restart nginx
+          for attempt in $(seq 1 20); do
+            curl --fail --silent --max-time 3 http://127.0.0.1:6080/control/ >/dev/null && break
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:6080/control/ >/dev/null
+          curl --fail --silent http://127.0.0.1:6080/vnc.html >/dev/null
+          echo "Custom Android Control Center: http://127.0.0.1:6080/control/"
+
+      - name: Publish Android browser and control panel
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="${ANDROID_TUNNEL_URL:-}"
+          [[ -n "$URL" ]] || { echo "::error::The early Android Cloudflare tunnel URL is missing."; exit 1; }
+          PUBLIC_BROWSER_URL="${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "ANDROID_BROWSER_URL=$PUBLIC_BROWSER_URL" >> "$GITHUB_ENV"
+          echo "Checking the browser gateway through the tunnel reserved before emulator setup..."
+          PUBLIC_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --max-time 20 "$URL/vnc.html" -o /dev/null; then
+              PUBLIC_READY=1
+              break
+            fi
+            echo "Android gateway not ready yet (attempt $attempt/60); waiting for nginx and tunnel routing..."
+            sleep 3
+          done
+          if [[ "$PUBLIC_READY" != "1" ]]; then
+            echo "::error::The pre-provisioned tunnel exists, but the Android browser gateway did not become reachable."
+            cat /tmp/cloudflared.log
+            exit 1
+          fi
+          echo "::notice title=Android 15 public browser emulator::Open $PUBLIC_BROWSER_URL"
+          echo "PUBLIC_BROWSER_URL: $PUBLIC_BROWSER_URL"
+          echo "ANDROID_CONTROL_URL: ${URL}/control/"
+          echo "Android 15 is booted. Anyone with this public URL can access the emulator; no email verification is configured."
+      - name: Keep emulator session alive
+        shell: bash
+        env:
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          echo "Android 15 browser session is live for up to $SESSION_MINUTES minutes."
+          echo "Google apps image flavor: $ANDROID_IMAGE_FLAVOR"
+          echo "Browser: $ANDROID_BROWSER_URL"
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/android-control.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] || { echo "Android stopped responding or left the booted state"; exit 1; }
+              curl --fail --silent --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null || { echo "noVNC HTTP gateway stopped responding"; cat /tmp/websockify.log; exit 1; }
+              echo "Session healthy: $minute / $SESSION_MINUTES minutes"
+            fi
+          done
+          echo "Requested session duration completed."
+      - name: Save emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android15-session-diagnostics
+          path: |
+            /tmp/avd-create.log
+            /tmp/emulator.log
+            /tmp/emulator-bootstrap.log
+            /tmp/xvfb.log
+            /tmp/fluxbox.log
+            /tmp/x11vnc.log
+            /tmp/websockify.log
+            /tmp/android-control.log
+            /tmp/cloudflared.log
+          if-no-files-found: ignore
+          retention-days: 2
+ <<< "$OVERLAY_INFO" ||
+               ! grep -q 'backing file: .*userdata-qemu.img' <<< "$OVERLAY_INFO"; then
+              echo "::error::Unexpected userdata overlay chain; refusing to commit it."
+              exit 1
+            fi
+            echo "Committing first-boot changes into the raw ext4 userdata base."
+            qemu-img commit -p "$OVERLAY"
+            rm -f "$OVERLAY"
+          fi
+
+          echo "Checking and extending the existing ext4 filesystem to 1 TiB."
+          e2fsck -f -y "$BASE"
+          qemu-img resize -f raw "$BASE" 1T
+          resize2fs -p "$BASE" 1T
+          e2fsck -f -y "$BASE"
+
+          USERDATA_FS="$(blkid -p -s TYPE -o value "$BASE" 2>/dev/null || true)"
+          [[ "$USERDATA_FS" == "ext4" ]] || { echo "::error::The resized MAIN userdata image is not ext4."; file -s "$BASE" || true; exit 1; }
           sed -i 's/^disk.dataPartition.size=.*/disk.dataPartition.size=1024G/' "$AVD_DIR/config.ini"
-          echo "Expanded userdata image:"
+          echo "Expanded MAIN userdata image:"
+          qemu-img info "$BASE"
           ls -lh "$BASE"
           du -h "$BASE"
-          sudo dumpe2fs -h "$BASE" 2>/dev/null | grep -E '^(Filesystem volume name|Block count|Block size|Inode count):'
-          echo "Android main /data userdata image is now configured for 1 TiB; the emulator will create a fresh qcow2 runtime overlay on its next launch."
+          dumpe2fs -h "$BASE" 2>/dev/null | grep -E '^(Filesystem volume name|Block count|Block size|Inode count):'
+          echo "Android MAIN /data userdata is configured for 1 TiB, with the existing ext4 filesystem and first-boot data preserved."
           echo "ANDROID_MAIN_USERDATA_IMAGE=$BASE" >> "$GITHUB_ENV"
 
       - name: Start virtual display and Android emulator
