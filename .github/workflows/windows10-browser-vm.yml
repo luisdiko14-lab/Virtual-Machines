@@ -146,7 +146,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils; then
               installed=1
               break
             fi
@@ -259,6 +259,12 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
+          # Headless PulseAudio sink provides a host audio backend for the guest HDA device.
+          pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
+          pactl info >/dev/null
+          pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          pactl set-default-sink vm_audio
+          export PULSE_SINK=vm_audio
           mkdir -p "$WORK"
           curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$WORK/windows10.iso"
           SIZE=$(stat -c%s "$WORK/windows10.iso")
@@ -302,6 +308,12 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
+          # Headless PulseAudio sink provides a host audio backend for the guest HDA device.
+          pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
+          pactl info >/dev/null
+          pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          pactl set-default-sink vm_audio
+          export PULSE_SINK=vm_audio
           mkdir -p "$WORK"
           RESTORED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
           if [[ "$DISK_GB" == "10000" || -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
@@ -397,23 +409,29 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
+          # Headless PulseAudio sink provides a host audio backend for the guest HDA device.
+          pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
+          pactl info >/dev/null
+          pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          pactl set-default-sink vm_audio
+          export PULSE_SINK=vm_audio
           if [[ "${WINDOWS_UEFI_MODE:-false}" == "true" ]]; then
             [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::UEFI variable store missing."; exit 1; }
             UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide")
             if [[ "$DISK_GB" == "10000" ]]; then UEFI_ARGS+=(-drive "file=$WORK/windows10-data.qcow2,format=qcow2,if=ide"); fi
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
               echo "Booting restored 10 TB GPT/UEFI Windows installation."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             else
               echo "Booting Windows Setup in UEFI mode for the 10 TB GPT disk."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -device VGA,vgamem_mb=256 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             fi
           elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Booting the restored Windows installation directly from its virtual disk."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -device VGA,vgamem_mb=256 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           else
             echo "Booting Windows Setup from the installation ISO."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -device VGA,vgamem_mb=256 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
@@ -434,7 +452,7 @@ jobs:
             sudo umount /mnt/win10iso || true
             rm -f "$WORK/windows10.iso"
           fi
-          echo "QEMU Windows VM configured with 256 MB virtual VGA framebuffer."
+          echo "QEMU Windows VM configured with its 256 MB virtual VGA adapter and Intel HD Audio device."
           echo "QEMU Windows VM and noVNC gateway are ready."
 
       - name: Handle the Windows UEFI DVD boot prompt
