@@ -364,12 +364,21 @@ jobs:
           [[ -s "$BASE" ]] || { echo "Expected initialized userdata image missing: $BASE"; ls -lah "$AVD_DIR"; exit 1; }
 
           echo "Merging the emulator's qcow2 writable overlay into its base userdata image."
+          qemu-img info "$BASE" || true
           if [[ -s "$OVERLAY" ]]; then
             qemu-img info "$OVERLAY"
             qemu-img convert -p -f qcow2 -O raw -S 4k "$OVERLAY" "$MERGED"
           else
             cp --sparse=always "$BASE" "$MERGED"
           fi
+          echo "---- Diagnosing merged image before fsck ----"
+          ls -lh "$MERGED"
+          sudo blkid -p "$MERGED" || true
+          echo "Bytes at offset 0 (first 32 bytes):"
+          dd if="$MERGED" bs=1 skip=0 count=32 2>/dev/null | od -An -tx1
+          echo "Bytes at offset 1024 (ext2/3/4 superblock location, first 16 bytes):"
+          dd if="$MERGED" bs=1 skip=1024 count=16 2>/dev/null | od -An -tx1
+          echo "---- End diagnosis ----"
           e2fsck -f -y "$MERGED"
           mountpoint -q "$ROOT" && sudo umount "$ROOT" || true
           sudo mount -o loop,ro,noload "$MERGED" "$ROOT"
