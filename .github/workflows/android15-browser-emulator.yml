@@ -223,7 +223,9 @@ jobs:
           # Provide a headless PulseAudio sink so Android audio is not disabled on the runner.
           pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
           pactl info >/dev/null
-          pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          if ! pactl list short sinks | awk '$2 == "vm_audio" { found=1 } END { exit !found }'; then
+            pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          fi
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
           IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
@@ -295,7 +297,9 @@ jobs:
           # Provide a headless PulseAudio sink so Android audio is not disabled on the runner.
           pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
           pactl info >/dev/null
-          pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          if ! pactl list short sinks | awk '$2 == "vm_audio" { found=1 } END { exit !found }'; then
+            pactl load-module module-null-sink sink_name=vm_audio sink_properties=device.description=VM_Audio >/tmp/vm-audio-module.id
+          fi
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
           IFS=x read -r WIDTH HEIGHT DENSITY <<< "$RESOLUTION"
