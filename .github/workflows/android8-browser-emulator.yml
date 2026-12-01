@@ -187,7 +187,7 @@ jobs:
           hw.gpu.enabled=yes
           hw.gpu.mode=$GRAPHICS
           hw.keyboard=yes
-          disk.dataPartition.size=4G
+          disk.dataPartition.size=1024G
           EOF
           echo "Configured Android 8.0 Oreo API 26 AVD at $AVD_DIR: ${WIDTH}x${HEIGHT}, ${RAM_MB} MB, ${CPU_CORES} cores, $GRAPHICS graphics"
           grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.lcd.density|hw.gpu.mode)=' "$AVD_CONFIG"
