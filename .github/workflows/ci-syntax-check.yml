@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   syntax:
-    name: JavaScript, YAML and HTML
+    name: Python, JavaScript, YAML and HTML
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -30,6 +30,31 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tidy
+
+      - name: Check every Python file
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          excluded = {'.git', '.venv', 'venv', 'env', 'node_modules', '__pycache__', 'build', 'dist'}
+          files = sorted(p for p in Path('.').rglob('*.py') if not any(part in excluded for part in p.parts))
+          if not files:
+              print('No Python files found.')
+              raise SystemExit(0)
+
+          for path in files:
+              print(f'Checking Python: {path}')
+              try:
+                  source = path.read_bytes()
+                  compile(source, str(path), 'exec')
+              except (SyntaxError, UnicodeDecodeError) as exc:
+                  print(f'Python syntax error in {path}: {exc}', file=sys.stderr)
+                  raise SystemExit(1)
+          print(f'Python syntax passed for {len(files)} file(s).')
+          PY
 
       - name: Check every JavaScript file
         shell: bash
