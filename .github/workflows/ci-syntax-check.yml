@@ -1,0 +1,80 @@
+name: Repository Syntax Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: syntax-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  syntax:
+    name: JavaScript, YAML and HTML
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install HTML syntax checker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tidy
+
+      - name: Check every JavaScript file
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find . -type f -name '*.js' \
+            -not -path './.git/*' -not -path './node_modules/*' -print0)
+          if (( ${#files[@]} == 0 )); then
+            echo "No JavaScript files found."
+            exit 0
+          fi
+          for file in "${files[@]}"; do
+            echo "Checking JavaScript: $file"
+            node --check "$file"
+          done
+          echo "JavaScript syntax passed for ${#files[@]} file(s)."
+
+      - name: Check every YAML file
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find . -type f \( -name '*.yml' -o -name '*.yaml' \) \
+            -not -path './.git/*' -print0)
+          if (( ${#files[@]} == 0 )); then
+            echo "No YAML files found."
+            exit 0
+          fi
+          for file in "${files[@]}"; do
+            echo "Checking YAML: $file"
+            ruby -e 'require "yaml"; YAML.parse_file(ARGV.fetch(0))' "$file"
+          done
+          echo "YAML syntax passed for ${#files[@]} file(s)."
+
+      - name: Check every HTML file
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find . -type f \( -iname '*.html' -o -iname '*.htm' \) \
+            -not -path './.git/*' -not -path './node_modules/*' -print0)
+          if (( ${#files[@]} == 0 )); then
+            echo "No HTML files found."
+            exit 0
+          fi
+          for file in "${files[@]}"; do
+            echo "Checking HTML: $file"
+            tidy -quiet -errors "$file"
+          done
+          echo "HTML syntax passed for ${#files[@]} file(s)."
