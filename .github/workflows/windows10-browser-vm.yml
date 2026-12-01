@@ -373,6 +373,12 @@ jobs:
           else
             DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
           fi
+          # The second virtual disk exists only in the 10 TB configuration.
+          # Do not run a Disk 1 initialization command on normal 135 GB installs.
+          FIRST_LOGON_COMMANDS=''
+          if [[ "$DISK_GB" == "10000" ]]; then
+            FIRST_LOGON_COMMANDS='<FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Initialize the separate 100 GB data disk as D:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-Disk -Number 1).PartitionStyle -eq '\''RAW'\'') { Initialize-Disk -Number 1 -PartitionStyle GPT }; if (-not (Get-Partition -DiskNumber 1 -ErrorAction SilentlyContinue | Where-Object DriveLetter -eq '\''D'\'')) { New-Partition -DiskNumber 1 -UseMaximumSize -DriveLetter D | Format-Volume -FileSystem NTFS -NewFileSystemLabel Data -Confirm:$false }"</CommandLine><WillReboot>false</WillReboot></SynchronousCommand></FirstLogonCommands>'
+          fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
@@ -395,9 +401,7 @@ jobs:
                 <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><NetworkLocation>Work</NetworkLocation><ProtectYourPC>3</ProtectYourPC></OOBE>
                 <UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Name>CloudUser</Name><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
                 <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
-                <FirstLogonCommands>
-                  <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>1</Order><Description>Initialize the separate 100 GB data disk as D:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-Disk -Number 1).PartitionStyle -eq 'RAW') { Initialize-Disk -Number 1 -PartitionStyle GPT }; if (-not (Get-Partition -DiskNumber 1 -ErrorAction SilentlyContinue | Where-Object DriveLetter -eq 'D')) { New-Partition -DiskNumber 1 -UseMaximumSize -DriveLetter D | Format-Volume -FileSystem NTFS -NewFileSystemLabel Data -Confirm:\$false }"</CommandLine><WillReboot>false</WillReboot></SynchronousCommand>
-                </FirstLogonCommands>
+                $FIRST_LOGON_COMMANDS
               </component>
             </settings>
           </unattend>
@@ -599,6 +603,12 @@ jobs:
               tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
               SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
               echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              if grep -Eiq 'Windows could not complete the installation|Windows cannot complete the installation|The computer restarted unexpectedly|Windows Setup could not configure Windows' /tmp/win-screen.txt; then
+                echo "::error::Windows Setup reported a first-boot installation failure."
+                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
+                cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
+                exit 1
+              fi
               if grep -Eiq 'Recycle Bin|Type here to search|Search the web and Windows|Cloud User' /tmp/win-screen.txt; then
                 READY=1
                 break
@@ -813,5 +823,7 @@ jobs:
             /tmp/windows-control.log
             /tmp/win-cloudflared.log
             ${{ runner.temp }}/win10/autounattend.xml
+            ${{ runner.temp }}/windows10-setup-error.ppm
+            ${{ runner.temp }}/windows10-setup-error.txt
           if-no-files-found: ignore
           retention-days: 2
