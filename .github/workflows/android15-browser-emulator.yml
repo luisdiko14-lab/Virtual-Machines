@@ -320,7 +320,7 @@ jobs:
           mkdir -p "$ROOT"
           echo "First boot at 32 GiB to let the Android emulator initialize a valid userdata filesystem."
           adb start-server
-          emulator -avd VM_Android15_API35 -accel on -no-window -no-audio -gpu "$GRAPHICS" -no-boot-anim -no-snapshot -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" >/tmp/emulator-bootstrap.log 2>&1 &
+          emulator -avd VM_Android15_API35 -accel on -no-window -no-audio -gpu swiftshader_indirect -no-boot-anim -no-snapshot -no-metrics -memory "$RAM_MB" -cores "$CPU_CORES" >/tmp/emulator-bootstrap.log 2>&1 &
           BOOT_PID=$!
           echo "$BOOT_PID" >/tmp/emulator-bootstrap.pid
           if ! timeout 180 adb wait-for-device; then
@@ -372,7 +372,7 @@ jobs:
           echo "Building a 1 TiB ext4 filesystem with a bounded inode table and sparse allocation."
           # One million inodes is ample for an emulator userdata volume while avoiding
           # the enormous inode table a default 1 TiB ext4 format would allocate.
-          sudo mke2fs -F -t ext4 -N 1048576 -m 0 -L data -J size=256 \
+          sudo mke2fs -F -t ext4 -O encrypt -N 1048576 -m 0 -L data -J size=256 \
             -E lazy_itable_init=1,lazy_journal_init=1 -d "$STAGE" "$EXPANDED" 1T
           sudo e2fsck -f -y "$EXPANDED"
           sudo mv "$EXPANDED" "$BASE"
