@@ -83,8 +83,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo 'APT::Keep-Downloaded-Packages "true";' | sudo tee /etc/apt/apt.conf.d/keep-cache >/dev/null
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils pulseaudio pulseaudio-utils novnc websockify curl jq git unzip zip
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-system-gui qemu-utils pulseaudio pulseaudio-utils novnc websockify curl jq git unzip zip
 
       - name: Download and validate Gingerbread x86 ISO
         shell: bash
