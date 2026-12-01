@@ -115,6 +115,7 @@ jobs:
 
       - name: Install browser desktop and VNC bridge
         run: |
+          echo 'APT::Keep-Downloaded-Packages "true";' | sudo tee /etc/apt/apt.conf.d/keep-cache >/dev/null
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip xvfb fluxbox x11vnc novnc websockify nginx xdotool wmctrl curl jq libpulse0 pulseaudio pulseaudio-utils libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 libxdamage1 libxfixes3 libxkbcommon0 libxkbcommon-x11-0 libdrm2 libgbm1 libxshmfence1 libglu1-mesa libdbus-1-3
           # Android is rendered by the emulator's own GUI window inside Xvfb.
