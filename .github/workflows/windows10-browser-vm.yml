@@ -128,6 +128,8 @@ jobs:
           # Retry transient Ubuntu mirror/network failures instead of failing the whole VM job.
           # Disable recommended packages to avoid unrelated extras (for example nodejs-doc).
           APT_OPTS=(-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          # Keep downloaded .deb files so actions/cache can reuse QEMU/VNC packages on later runs.
+          echo 'APT::Keep-Downloaded-Packages "true";' | sudo tee /etc/apt/apt.conf.d/keep-cache >/dev/null
           updated=0
           for attempt in 1 2 3 4 5; do
             echo "Refreshing Ubuntu package indexes (attempt $attempt/5)..."
@@ -146,7 +148,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils; then
               installed=1
               break
             fi
