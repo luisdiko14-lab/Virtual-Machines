@@ -375,14 +375,14 @@ jobs:
           fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
-          <unattend xmlns="urn:schemas-microsoft-com:unattend">
+          <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
             <settings pass="windowsPE">
               <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
               </component>
               <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>$INSTALL_PARTITION</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
                 $DISK_CONFIGURATION
+                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>$INSTALL_PARTITION</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
                 <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization><ProductKey><Key></Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
               </component>
             </settings>
@@ -402,6 +402,46 @@ jobs:
             </settings>
           </unattend>
           EOF
+          echo "Validating generated Windows unattended answer XML and disk layout..."
+          python3 - "$WORK/autounattend.xml" "$INSTALL_PARTITION" "$DISK_GB" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          path, install_partition, disk_gb = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+          ns = {
+              "u": "urn:schemas-microsoft-com:unattend",
+              "wcm": "http://schemas.microsoft.com/WMIConfig/2002/State",
+          }
+          root = ET.parse(path).getroot()
+          setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
+          if setup is None:
+              raise SystemExit("Missing Microsoft-Windows-Setup component.")
+          names = [child.tag.rsplit("}", 1)[-1] for child in setup]
+          if names.index("DiskConfiguration") > names.index("ImageInstall"):
+              raise SystemExit("DiskConfiguration must precede ImageInstall in Microsoft-Windows-Setup.")
+          disk = setup.find("u:DiskConfiguration/u:Disk", ns)
+          if disk is None or disk.get("{http://schemas.microsoft.com/WMIConfig/2002/State}action") != "add":
+              raise SystemExit("DiskConfiguration Disk entry is missing its wcm:action='add'.")
+          partitions = disk.findall("u:CreatePartitions/u:CreatePartition", ns)
+          primary = {
+              int(p.findtext("u:Order", namespaces=ns))
+              for p in partitions
+              if p.findtext("u:Type", namespaces=ns) == "Primary"
+          }
+          if install_partition not in primary:
+              raise SystemExit(f"InstallTo partition {install_partition} is not a created Primary partition.")
+          if disk_gb == 10000:
+              types = [p.findtext("u:Type", namespaces=ns) for p in partitions]
+              if types != ["EFI", "MSR", "Primary"] or install_partition != 3:
+                  raise SystemExit("10 TB UEFI layout must be EFI + MSR + Primary, with Windows installed to partition 3.")
+              modified = {
+                  int(p.findtext("u:PartitionID", namespaces=ns))
+                  for p in disk.findall("u:ModifyPartitions/u:ModifyPartition", ns)
+              }
+              if 2 in modified:
+                  raise SystemExit("The reserved MSR partition must not be formatted or modified.")
+          print("Unattended XML is well-formed; DiskConfiguration order, namespace, and install target validated.")
+          PY
           mkdir -p "$WORK/answer"
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
           genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
