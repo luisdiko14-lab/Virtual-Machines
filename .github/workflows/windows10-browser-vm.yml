@@ -432,17 +432,18 @@ jobs:
               QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             else
               echo "Booting Windows Setup in UEFI mode for the 10 TB GPT disk."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             fi
           elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Booting the restored Windows installation directly from its virtual disk."
             QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           else
             echo "Booting Windows Setup from the installation ISO."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=dc,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
-          qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
+          # Keep the guest paused until the public browser tunnel is verified and published.
+          qemu-system-x86_64 -S "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
           echo $! >/tmp/win-qemu.pid
           READY=0
           for attempt in $(seq 1 90); do
@@ -463,33 +464,77 @@ jobs:
           echo "QEMU Windows VM configured with its 256 MB virtual VGA adapter and Intel HD Audio device."
           echo "QEMU Windows VM and noVNC gateway are ready."
 
-      - name: Handle the Windows UEFI DVD boot prompt
-        if: env.DISK_GB == '10000' && steps.restore.outputs.restored != 'true'
+      - name: Expose live Windows setup through the early Cloudflare tunnel
         shell: bash
         run: |
           set -euo pipefail
-          echo "Checking the guest display for Windows' 'Press any key to boot from CD or DVD' prompt..."
-          PROMPT_SEEN=0
+          URL="\${CLOUDFLARE_URL:-}"
+          [[ -n "$URL" ]] || { echo "::error::The early Cloudflare tunnel URL is missing."; exit 1; }
+          NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
+          [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
+          NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+
+          # The guest is still paused here. Bring up the complete browser path
+          # before Windows Setup is allowed to execute.
+          sudo tee /etc/nginx/sites-available/windows-vm >/dev/null <<NGINX
+          server {
+            listen 6080;
+            server_name _;
+            root \${NOVNC_WEB_DIR};
+            location /websockify {
+              proxy_pass http://127.0.0.1:6081;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade \$http_upgrade;
+              proxy_set_header Connection "Upgrade";
+              proxy_read_timeout 3600s;
+            }
+            location / { try_files \$uri \$uri/ =404; }
+          }
+          NGINX
+          sudo ln -sf /etc/nginx/sites-available/windows-vm /etc/nginx/sites-enabled/windows-vm
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo nginx -t
+          sudo systemctl restart nginx
+          curl --fail --silent --max-time 10 http://127.0.0.1:6080/vnc.html >/dev/null
+
+          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          echo "Checking the public browser route while the Windows guest remains paused..."
+          READY=0
           for attempt in $(seq 1 60); do
-            rm -f /tmp/win-boot-prompt.ppm /tmp/win-boot-prompt.txt
-            if [[ -S /tmp/win-monitor.sock ]]; then
-              printf 'screendump /tmp/win-boot-prompt.ppm\n' | socat -T 5 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
-              if [[ -s /tmp/win-boot-prompt.ppm ]]; then
-                tesseract /tmp/win-boot-prompt.ppm stdout 2>/dev/null > /tmp/win-boot-prompt.txt || true
-                if grep -Eiq 'press any key to boot from CD or DVD|press any key to boot' /tmp/win-boot-prompt.txt; then
-                  echo "Windows DVD boot prompt detected; sending Enter so setup can start."
-                  printf 'sendkey ret\n' | socat -T 5 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
-                  PROMPT_SEEN=1
-                  break
-                fi
-              fi
-            fi
-            sleep 1
+            if curl -fsSL --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            echo "Public browser route not ready yet (attempt $attempt/60)"
+            sleep 3
           done
-          if [[ "$PROMPT_SEEN" == "1" ]]; then
-            echo "Windows UEFI optical boot prompt handled."
-          else
-            echo "No interactive Windows DVD prompt detected; continuing without interrupting the guest."
+          [[ "$READY" == "1" ]] || { echo "::error::The pre-installation Cloudflare route did not become reachable; Windows Setup was not started."; tail -100 /tmp/win-cloudflared-attempt-*.log 2>/dev/null || true; exit 1; }
+          echo "::notice title=Windows 10 live setup desktop::Open $PUBLIC_URL"
+          echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
+          echo "Windows Setup has not started yet. Open the link now; the guest will boot in the next step."
+          echo "Anyone with this URL can control the VM. Treat it as a password."
+          {
+            echo "## Windows 10 live setup"
+            echo
+            echo "[Open the browser desktop]($PUBLIC_URL)"
+            echo
+            echo "The public tunnel and browser gateway are ready. Windows Setup will start only after this link is verified."
+            echo
+            echo "**Security:** Anyone with this URL can control the VM. Treat it as a password."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start Windows Setup after the browser tunnel is live
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -S /tmp/win-monitor.sock ]] || { echo "::error::QEMU monitor socket is missing."; exit 1; }
+          echo "Starting the Windows guest now that the browser tunnel is public and verified."
+          printf 'cont\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null
+          if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
+            echo "Sending brief early Enter keypresses to catch the Windows DVD boot prompt..."
+            for key_attempt in $(seq 1 14); do
+              printf 'sendkey ret 100\n' | timeout 3 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+              sleep 1
+            done
+            echo "Initial Windows ISO boot-key window completed."
           fi
 
       - name: Wait for unattended Windows 10 installation and desktop
@@ -566,29 +611,31 @@ jobs:
           curl --fail --silent http://127.0.0.1:6080/vnc.html >/dev/null
           echo "Windows Control Center ready at http://127.0.0.1:6080/control/"
 
-      - name: Publish temporary browser desktop
+      - name: Publish Windows Control Center URL
         shell: bash
         run: |
           set -euo pipefail
-          URL="${CLOUDFLARE_URL:-}"
-          [[ -n "$URL" ]] || { echo "::error::The early Cloudflare tunnel URL is missing."; exit 1; }
-          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          URL="\${CLOUDFLARE_URL:-}"
+          [[ -n "$URL" ]] || { echo "::error::Cloudflare URL is missing."; exit 1; }
           CONTROL_URL="$URL/control/"
-          echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           echo "PUBLIC_CONTROL_URL=$CONTROL_URL" >> "$GITHUB_ENV"
-          echo "Waiting for Windows browser gateway behind the already-provisioned tunnel..."
+          echo "Checking the Control Center route through the already-published tunnel..."
           READY=0
           for attempt in $(seq 1 60); do
-            if curl -fsSL --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
-            echo "Windows gateway not ready yet (attempt $attempt/60)"
+            if curl -fsSL --max-time 15 "$CONTROL_URL" -o /dev/null; then READY=1; break; fi
+            echo "Control Center route not ready yet (attempt $attempt/60)"
             sleep 3
           done
-          [[ "$READY" == "1" ]] || { echo "::error::Cloudflare tunnel exists, but the Windows browser gateway did not become reachable."; tail -100 /tmp/win-cloudflared-attempt-*.log 2>/dev/null || true; exit 1; }
-          echo "::notice title=Windows 10 browser VM::Open $PUBLIC_URL"
-          echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
+          [[ "$READY" == "1" ]] || { echo "::error::The Windows Control Center route did not become reachable."; tail -100 /tmp/windows-control.log 2>/dev/null || true; exit 1; }
+          echo "::notice title=Windows 10 Control Center::Open $CONTROL_URL"
           echo "WINDOWS_CONTROL_CENTER: $CONTROL_URL"
-          echo "Windows installation is unattended and may take several minutes on first boot."
-          echo "Anyone with this public URL can control the VM. Treat it as a password."
+          {
+            echo
+            echo "## Windows Control Center"
+            echo
+            echo "[Open the Control Center]($CONTROL_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "The browser desktop URL was published before Windows Setup started."
 
       - name: Download and launch Ninite inside Windows 10 after tunnel starts
         shell: bash
