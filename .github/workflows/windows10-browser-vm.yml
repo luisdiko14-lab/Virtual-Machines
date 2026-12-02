@@ -86,6 +86,13 @@ jobs:
       - name: Checkout VM control panel
         uses: actions/checkout@v4
 
+      - name: Configure GitHub Actions bot identity
+        shell: bash
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "Git identity configured as github-actions[bot]."
+
       - name: Validate configuration and runner capacity
         shell: bash
         run: |
@@ -117,6 +124,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /var/cache/apt/archives
+          save-always: true
           key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/windows10-browser-vm.yml') }}
           restore-keys: |
             qemu-vnc-apt-${{ runner.os }}-
