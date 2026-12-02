@@ -380,7 +380,7 @@ jobs:
           if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
           INSTALL_PARTITION=2
           DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
-          FIRST_LOGON_COMMANDS='<FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Initialize the 10 TB USB disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand bQBvAHUAbgB0AHYAbwBsACAARQA6ACAALwBkADsAIABHAGUAdAAtAEQAaQBzAGsAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABfAC4ATgB1AG0AYgBlAHIAIAAtAG4AZQAgADAAIAAtAGEAbgBkACAAJABfAC4AUwBpAHoAZQAgAC0AZwB0ACAAOQBUAEIAIAAtAGEAbgBkACAAJABfAC4AUABhAHIAdABpAHQAaQBvAG4AUwB0AHkAbABlACAALQBlAHEAIAAnAFIAQQBXACcAIAB9ACAAfAAgAEkAbgBpAHQAaQBhAGwAaQB6AGUALQBEAGkAcwBrACAALQBQAGEAcgB0AGkAdABpAG8AbgBTAHQAeQBsAGUAIABHAFAAVAAgAC0AUABhAHMAcwBUAGgAcgB1ACAAfAAgAE4AZQB3AC0AUABhAHIAdABpAHQAaQBvAG4AIAAtAFUAcwBlAE0AYQB4AGkAbQB1AG0AUwBpAHoAZQAgAC0ARAByAGkAdgBlAEwAZQB0AHQAZQByACAARQAgAHwAIABGAG8AcgBtAGEAdAAtAFYAbwBsAHUAbQBlACAALQBGAGkAbABlAFMAeQBzAHQAZQBtACAATgBUAEYAUwAgAC0ATgBlAHcARgBpAGwAZQBTAHkAcwB0AGUAbQBMAGEAYgBlAGwAIABVAFMAQgAgAC0AQwBvAG4AZgBpAHIAbQA6ACQAZgBhAGwAcwBlAA==</CommandLine><WillReboot>false</WillReboot></SynchronousCommand></FirstLogonCommands>'
+          FIRST_LOGON_COMMANDS='<FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Initialize the 10 TB USB disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand bQBvAHUAbgB0AHYAbwBsACAARQA6ACAALwBkADsAIABHAGUAdAAtAEQAaQBzAGsAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABfAC4ATgB1AG0AYgBlAHIAIAAtAG4AZQAgADAAIAAtAGEAbgBkACAAJABfAC4AUwBpAHoAZQAgAC0AZwB0ACAAOQBUAEIAIAAtAGEAbgBkACAAJABfAC4AUABhAHIAdABpAHQAaQBvAG4AUwB0AHkAbABlACAALQBlAHEAIAAnAFIAQQBXACcAIAB9ACAAfAAgAEkAbgBpAHQAaQBhAGwAaQB6AGUALQBEAGkAcwBrACAALQBQAGEAcgB0AGkAdABpAG8AbgBTAHQAeQBsAGUAIABHAFAAVAAgAC0AUABhAHMAcwBUAGgAcgB1ACAAfAAgAE4AZQB3AC0AUABhAHIAdABpAHQAaQBvAG4AIAAtAFUAcwBlAE0AYQB4AGkAbQB1AG0AUwBpAHoAZQAgAC0ARAByAGkAdgBlAEwAZQB0AHQAZQByACAARQAgAHwAIABGAG8AcgBtAGEAdAAtAFYAbwBsAHUAbQBlACAALQBGAGkAbABlAFMAeQBzAHQAZQBtACAATgBUAEYAUwAgAC0ATgBlAHcARgBpAGwAZQBTAHkAcwB0AGUAbQBMAGEAYgBlAGwAIABVAFMAQgAgAC0AQwBvAG4AZgBpAHIAbQA6ACQAZgBhAGwAcwBlAA==</CommandLine></SynchronousCommand></FirstLogonCommands>'
           if [[ "$DISK_GB" != "10000" ]]; then FIRST_LOGON_COMMANDS=''; fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
@@ -444,7 +444,26 @@ jobs:
               windows_partition = disk.find("u:ModifyPartitions/u:ModifyPartition[u:PartitionID='2']", ns)
               if windows_partition is None or windows_partition.findtext("u:Letter", namespaces=ns) != "C":
                   raise SystemExit("The 100 GB Windows system partition must be assigned C:.")
-          print("Unattended XML is well-formed; DiskConfiguration order, namespace, and install target validated.")
+
+          # FirstLogonCommands has its own schema. In particular, WillReboot
+          # belongs to Microsoft-Windows-Deployment\RunSynchronousCommand,
+          # not Shell-Setup\FirstLogonCommands\SynchronousCommand.
+          shell_setup = root.find(".//u:settings[@pass='oobeSystem']/u:component[@name='Microsoft-Windows-Shell-Setup']", ns)
+          first_logon = shell_setup.find("u:FirstLogonCommands", ns) if shell_setup is not None else None
+          if first_logon is not None:
+              allowed_first_logon_settings = {"CommandLine", "Description", "Order", "RequiresUserInput"}
+              for command in first_logon.findall("u:SynchronousCommand", ns):
+                  unexpected = {
+                      child.tag.rsplit("}", 1)[-1]
+                      for child in command
+                      if child.tag.rsplit("}", 1)[-1] not in allowed_first_logon_settings
+                  }
+                  if unexpected:
+                      raise SystemExit(
+                          "Unsupported FirstLogonCommands setting(s): "
+                          + ", ".join(sorted(unexpected))
+                      )
+          print("Unattended XML is well-formed; disk layout and FirstLogonCommands settings validated.")
           PY
           mkdir -p "$WORK/answer"
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
