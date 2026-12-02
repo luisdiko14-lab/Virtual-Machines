@@ -33,7 +33,7 @@ on:
         default: "1280x720"
         options: ["1280x720", "1920x1080"]
       disk_gb:
-        description: System disk size (GB); choose 10000 for 100 GB C: plus 10 TB USB E:
+        description: "System disk size (GB); choose 10000 for 100 GB C: plus 10 TB USB E:"
         type: choice
         required: true
         default: "10000"
