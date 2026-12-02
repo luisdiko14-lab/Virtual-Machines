@@ -696,6 +696,39 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "The browser desktop URL was published before Windows Setup started."
 
+      - name: Install Python 3.15 with winget before Ninite
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+          import time
+
+          command = "winget install -e --id Python.Python.3.15"
+          token = os.environ.get("WINDOWS_PANEL_TOKEN", "")
+          if not token:
+              raise SystemExit("Windows Control Center token is missing.")
+          payload = json.dumps({"command": command}).encode("utf-8")
+          request = urllib.request.Request(
+              "http://127.0.0.1:8765/api/command",
+              data=payload,
+              headers={
+                  "Authorization": "Bearer " + token,
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=180) as response:
+              result = json.loads(response.read().decode("utf-8"))
+          if not result.get("ok"):
+              raise SystemExit("Windows Control Center did not accept the Python 3.15 winget command.")
+          print("Sent: winget install -e --id Python.Python.3.15")
+          print("Allowing winget time to install Python before Ninite starts.")
+          time.sleep(90)
+          PY
+
       - name: Download and launch Ninite inside Windows 10 after tunnel starts
         shell: bash
         run: |
