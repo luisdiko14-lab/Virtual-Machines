@@ -707,7 +707,7 @@ jobs:
           import urllib.request
 
           ninite_url = "https://ninite.com/.net4.8.1-.net8-.netx8-7zip-chrome-edgewebview2-git-malwarebytes-python-python3-pythonx3-vcredistarm15-vcredistx05-vcredistx08-vcredistx10-vcredistx12-vcredistx13-vcredistx15/ninite.exe"
-          command = rf"curl.exe -fL --progress-bar --retry 3 --retry-delay 2 --connect-timeout 30 {ninite_url} -o C:\n.exe; if ($LASTEXITCODE -eq 0 -and (Test-Path C:\n.exe)) {{ Start-Process C:\n.exe -Wait }} else {{ Write-Host Ninite-download-failed }}"
+          command = rf"curl.exe -fL --progress-bar --retry 4 --retry-delay 3 --connect-timeout 30 {ninite_url} -o C:\n.exe; if ($LASTEXITCODE -eq 0) {{ Start-Process C:\n.exe -Wait }}"
           launch = 'powershell.exe -NoLogo -NoProfile -NoExit -Command "' + command + '"'
           if len(command) > 360 or len(launch) > 420:
               raise SystemExit("Ninite launch command exceeds the Windows control-panel limits.")
