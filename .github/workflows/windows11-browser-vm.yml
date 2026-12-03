@@ -1,6 +1,11 @@
 name: Launch Windows 11 Browser VM
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/windows11-browser-vm.yml'
   workflow_dispatch:
     inputs:
       windows_iso_url:
@@ -85,23 +90,23 @@ concurrency:
 
 jobs:
   windows11:
-    name: Windows 11 ${{ inputs.edition }} · Cloud desktop
+    name: Windows 11 ${{ github.event_name == 'push' && 'Home' || inputs.edition }} · Cloud desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      RAM_MB: ${{ inputs.ram_mb }}
-      CPU_CORES: ${{ inputs.cpu_cores }}
-      RESOLUTION: ${{ inputs.resolution }}
-      DISK_GB: ${{ inputs.disk_gb }}
-      SESSION_MINUTES: ${{ inputs.session_minutes }}
-      LEG_NUMBER: ${{ inputs.leg_number }}
-      CLEAN_SNAPSHOT_READY: ${{ inputs.clean_snapshot_ready }}
-      ISO_URL: ${{ inputs.windows_iso_url }}
-      EDITION: ${{ inputs.edition }}
-      FRESH_INSTALL: ${{ inputs.fresh_install }}
+      RAM_MB: ${{ github.event_name == 'push' && '14336' || inputs.ram_mb }}
+      CPU_CORES: ${{ github.event_name == 'push' && '4' || inputs.cpu_cores }}
+      RESOLUTION: ${{ github.event_name == 'push' && '1280x720' || inputs.resolution }}
+      DISK_GB: ${{ github.event_name == 'push' && '100' || inputs.disk_gb }}
+      SESSION_MINUTES: ${{ github.event_name == 'push' && '30' || inputs.session_minutes }}
+      LEG_NUMBER: ${{ github.event_name == 'push' && '1' || inputs.leg_number }}
+      CLEAN_SNAPSHOT_READY: ${{ github.event_name == 'push' && 'false' || inputs.clean_snapshot_ready }}
+      ISO_URL: ${{ github.event_name == 'push' && 'https://archive.org/download/win-11-english-x-64_202111/Win11_English_x64.iso' || inputs.windows_iso_url }}
+      EDITION: ${{ github.event_name == 'push' && 'Home' || inputs.edition }}
+      FRESH_INSTALL: ${{ github.event_name == 'push' && 'true' || inputs.fresh_install }}
       SNAPSHOT_BRANCH: ${{ inputs.edition == 'Pro' && 'vm-snapshots-windows11-pro' || inputs.edition == 'Enterprise Evaluation' && 'vm-snapshots-windows11-enterprise-evaluation' || 'vm-snapshots-windows11-home' }}
-      TOUCH_CONTROLS: ${{ inputs.touch_controls }}
-      FULLSCREEN: ${{ inputs.fullscreen }}
+      TOUCH_CONTROLS: ${{ github.event_name == 'push' && 'true' || inputs.touch_controls }}
+      FULLSCREEN: ${{ github.event_name == 'push' && 'true' || inputs.fullscreen }}
     steps:
       - name: Validate configuration and runner capacity
         shell: bash
