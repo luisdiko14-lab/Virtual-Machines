@@ -92,23 +92,19 @@ jobs:
           set -euo pipefail
           brew install cloudflared
           git clone --depth 1 https://github.com/novnc/noVNC.git "$RUNNER_TEMP/noVNC"
-          python3 -m pip install --user websockify
-          echo "$HOME/Library/Python/3.*/bin" >> "$GITHUB_PATH"
-          echo "$HOME/Library/Python/3.13/bin" >> "$GITHUB_PATH"
-          echo "$HOME/Library/Python/3.12/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/websockify-venv"
+          "$RUNNER_TEMP/websockify-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/websockify-venv/bin/python" -m pip install websockify
 
       - name: Start noVNC and publish browser URL
         shell: bash
         run: |
           set -euo pipefail
-          WEBSOCKIFY="$(command -v websockify || true)"
-          if [[ -z "$WEBSOCKIFY" ]]; then
-            WEBSOCKIFY="$(find "$HOME/Library/Python" -type f -name websockify -perm -111 2>/dev/null | head -n 1 || true)"
-          fi
-          if [[ -z "$WEBSOCKIFY" ]]; then
+          WEBSOCKIFY="$RUNNER_TEMP/websockify-venv/bin/websockify"
+          test -x "$WEBSOCKIFY" || {
             echo "::error::websockify was not installed correctly."
             exit 1
-          fi
+          }
 
           nohup "$WEBSOCKIFY" --web="$RUNNER_TEMP/noVNC" 6080 127.0.0.1:5900 > "$RUNNER_TEMP/novnc.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/novnc.pid"
