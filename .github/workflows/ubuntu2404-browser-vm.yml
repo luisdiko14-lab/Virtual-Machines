@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: "4096"
-        options: ["2048", "4096", "6144", "8192"]
+        options: ["2048", "4096", "6144", "8192", "12000"]
       disk_gb:
         description: Virtual disk capacity (GB)
         type: choice
@@ -31,7 +31,7 @@ on:
         description: Optional HTTPS installer ISO URL override
         type: string
         required: false
-        default: "https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso"
+        default: "https://ubuntu.com/download/desktop/thank-you?version=26.04.1&architecture=amd64&lts=true"
 
 permissions:
   contents: write
@@ -42,13 +42,13 @@ concurrency:
 
 jobs:
   vm:
-    name: Ubuntu 24.04 LTS · Browser VM
+    name: Ubuntu 26.04 LTS · Browser VM
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
       RAM_MB: ${{ inputs.ram_mb || '4096' }}
       DISK_GB: ${{ inputs.disk_gb || '40' }}
-      CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+      CPU_CORES: ${{ inputs.cpu_cores || '4' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
       ISO_URL: ${{ inputs.iso_url || 'https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso' }}
     steps:
