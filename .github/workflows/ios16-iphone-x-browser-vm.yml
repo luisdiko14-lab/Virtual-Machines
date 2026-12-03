@@ -1,0 +1,172 @@
+name: iOS 16 iPhone X Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep_alive_minutes:
+        description: "Keep the iOS session available for this many minutes"
+        required: true
+        type: choice
+        default: "30"
+        options:
+          - "10"
+          - "20"
+          - "30"
+          - "45"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios16-iphone-x-browser-vm
+  cancel-in-progress: true
+
+jobs:
+  ios16:
+    # This repository is public: GitHub's standard Windows runner provides
+    # 4 CPUs and 16 GB RAM, matching ASoftware iOS 16's stated minimum.
+    runs-on: windows-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Check runner resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cpu = [Environment]::ProcessorCount
+          $ram = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
+          $drive = Get-PSDrive -Name C
+          $free = [math]::Round($drive.Free / 1GB, 1)
+          Write-Host "Logical CPUs: $cpu"
+          Write-Host "RAM: $ram GB"
+          Write-Host "C: free: $free GB"
+          if ($cpu -lt 4 -or $ram -lt 15.5) {
+            throw "ASoftware iOS 16 requires at least 4 CPUs and 16 GB RAM. This runner does not meet the requirement."
+          }
+          if ($free -lt 30) {
+            throw "ASoftware iOS 16 needs about 27 GB free during installation. Only $free GB is available on C:."
+          }
+
+      - name: Check out ASoftware iOS
+        uses: actions/checkout@v4
+        with:
+          repository: alpersamur3/asoft-ios
+          ref: main
+          path: asoft-ios
+
+      - name: Install iOS 16.7.16 (iPhone X)
+        shell: pwsh
+        timeout-minutes: 240
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installDir = 'C:\ASoftware'
+          New-Item -ItemType Directory -Force $installDir | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\asoft-ios\installer\Install-ASoftware.ps1" -Dir $installDir -Cpus 4 -NoShortcut
+          if ($LASTEXITCODE -ne 0) {
+            throw "ASoftware iOS 16 installer failed with exit code $LASTEXITCODE."
+          }
+          $base = Join-Path $installDir 'work\root\ios16-base.qcow2'
+          $ready = Join-Path $installDir 'work\root\ios16-base.ready'
+          if (-not (Test-Path $base) -or -not (Test-Path $ready)) {
+            throw "The iOS 16 disk did not reach its ready state. Check the installer log."
+          }
+          "ASoftware iOS 16 disk ready: $base" | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\ios16-install-result.txt"
+
+      - name: Install browser VNC bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          py -3 -m pip install --disable-pip-version-check websockify
+          if ($LASTEXITCODE -ne 0) { throw "Could not install websockify." }
+          git clone --depth 1 https://github.com/novnc/noVNC.git "$env:RUNNER_TEMP\noVNC"
+          if ($LASTEXITCODE -ne 0) { throw "Could not download noVNC." }
+          Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile "$env:RUNNER_TEMP\cloudflared.exe"
+
+      - name: Boot iOS 16 and publish browser session
+        shell: pwsh
+        env:
+          KEEP_ALIVE_MINUTES: ${{ inputs.keep_alive_minutes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = "$env:GITHUB_WORKSPACE\asoft-ios"
+          $work = 'C:\ASoftware\work'
+          $runScript = Join-Path $repo 'scripts\run-windows.ps1'
+
+          $qemuArgs = @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-File', $runScript,
+            '-Work', $work,
+            '-Cpus', '4',
+            '-Display', 'vnc=:0',
+            '-Persist'
+          )
+          $qemu = Start-Process -FilePath 'powershell.exe' -ArgumentList $qemuArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\ios16-qemu.log" -RedirectStandardError "$env:RUNNER_TEMP\ios16-qemu-error.log"
+
+          $ready = $false
+          for ($i = 0; $i -lt 180; $i++) {
+            if ($qemu.HasExited) {
+              Get-Content "$env:RUNNER_TEMP\ios16-qemu.log" -ErrorAction SilentlyContinue
+              Get-Content "$env:RUNNER_TEMP\ios16-qemu-error.log" -ErrorAction SilentlyContinue
+              throw "The iOS QEMU process exited before opening its VNC display."
+            }
+            $client = [System.Net.Sockets.TcpClient]::new()
+            try {
+              $task = $client.BeginConnect('127.0.0.1', 5900, $null, $null)
+              if ($task.AsyncWaitHandle.WaitOne(1000) -and $client.Connected) { $ready = $true; break }
+            } catch {
+            } finally {
+              $client.Dispose()
+            }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $ready) { throw "iOS did not open VNC port 5900 within 6 minutes." }
+
+          $websockify = Start-Process -FilePath 'py' -ArgumentList @('-3', '-m', 'websockify', '--web', "$env:RUNNER_TEMP\noVNC", '6080', '127.0.0.1:5900') -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\websockify.log" -RedirectStandardError "$env:RUNNER_TEMP\websockify-error.log"
+
+          $cloudflared = Start-Process -FilePath "$env:RUNNER_TEMP\cloudflared.exe" -ArgumentList @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:6080') -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\cloudflared.log" -RedirectStandardError "$env:RUNNER_TEMP\cloudflared-error.log"
+
+          $publicUrl = $null
+          for ($i = 0; $i -lt 90; $i++) {
+            $log = (Get-Content "$env:RUNNER_TEMP\cloudflared.log" -Raw -ErrorAction SilentlyContinue) + (Get-Content "$env:RUNNER_TEMP\cloudflared-error.log" -Raw -ErrorAction SilentlyContinue)
+            if ($log -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $publicUrl = $Matches[0]; break }
+            if ($cloudflared.HasExited) { break }
+            Start-Sleep -Seconds 2
+          }
+          if (-not $publicUrl) {
+            Get-Content "$env:RUNNER_TEMP\cloudflared.log" -ErrorAction SilentlyContinue
+            Get-Content "$env:RUNNER_TEMP\cloudflared-error.log" -ErrorAction SilentlyContinue
+            throw "Cloudflare did not issue a Quick Tunnel URL. Check the logs; the tunnel service may be rate-limited."
+          }
+
+          $viewer = "$publicUrl/vnc.html?autoconnect=true&resize=scale"
+          "## iOS 16.7.16 — iPhone X" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "[Open the live iOS screen]($viewer)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "The session remains available for $env:KEEP_ALIVE_MINUTES minutes. Closing this workflow ends the VM." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          Write-Host "LIVE_IOS_URL=$viewer"
+
+          $minutes = [int]$env:KEEP_ALIVE_MINUTES
+          for ($i = 0; $i -lt $minutes; $i++) {
+            if ($qemu.HasExited) { throw "The iOS QEMU process stopped during the session." }
+            if ($cloudflared.HasExited) { throw "The Cloudflare tunnel stopped during the session." }
+            Start-Sleep -Seconds 60
+          }
+
+      - name: Upload iOS 16 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios16-iphone-x-diagnostics
+          path: |
+            C:\ASoftware\work\install16.log
+            C:\ASoftware\work\run\serial.txt
+            ios16-install-result.txt
+            ${{ runner.temp }}\ios16-qemu.log
+            ${{ runner.temp }}\ios16-qemu-error.log
+            ${{ runner.temp }}\websockify.log
+            ${{ runner.temp }}\websockify-error.log
+            ${{ runner.temp }}\cloudflared.log
+            ${{ runner.temp }}\cloudflared-error.log
+          if-no-files-found: warn
+          retention-days: 7
