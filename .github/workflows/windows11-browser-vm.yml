@@ -1,11 +1,6 @@
 name: Launch Windows 11 Browser VM
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/windows11-browser-vm.yml'
   workflow_dispatch:
     inputs:
       windows_iso_url:
@@ -23,13 +18,13 @@ on:
         description: VM memory (MB)
         type: choice
         required: true
-        default: "6144"
+        default: "14336"
         options: ["4096", "6144", "8192", "13312", "14336"]
       cpu_cores:
         description: VM CPU cores
         type: choice
         required: true
-        default: "2"
+        default: "4"
         options: ["1", "2", "4"]
       resolution:
         description: Requested desktop resolution
@@ -41,7 +36,7 @@ on:
         description: Virtual disk size (GB)
         type: choice
         required: true
-        default: "64"
+        default: "100"
         options: ["64", "100"]
       session_minutes:
         description: Minutes per leg (20 legs × 144 minutes = 48 hours)
@@ -90,20 +85,20 @@ concurrency:
 
 jobs:
   windows11:
-    name: Windows 11 ${{ github.event_name == 'push' && 'Home' || inputs.edition }} · Cloud desktop
+    name: Windows 11 ${{ inputs.edition }} · Cloud desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      RAM_MB: ${{ github.event_name == 'push' && '4096' || inputs.ram_mb }}
-      CPU_CORES: ${{ github.event_name == 'push' && '2' || inputs.cpu_cores }}
-      RESOLUTION: ${{ github.event_name == 'push' && '1280x720' || inputs.resolution }}
-      DISK_GB: ${{ github.event_name == 'push' && '64' || inputs.disk_gb }}
-      SESSION_MINUTES: ${{ github.event_name == 'push' && '30' || inputs.session_minutes }}
-      LEG_NUMBER: ${{ github.event_name == 'push' && '1' || inputs.leg_number }}
-      CLEAN_SNAPSHOT_READY: ${{ github.event_name == 'push' && 'false' || inputs.clean_snapshot_ready }}
-      ISO_URL: ${{ github.event_name == 'push' && 'https://archive.org/download/win-11-english-x-64_202111/Win11_English_x64.iso' || inputs.windows_iso_url }}
-      EDITION: ${{ github.event_name == 'push' && 'Home' || inputs.edition }}
-      FRESH_INSTALL: ${{ github.event_name == 'push' && 'true' || inputs.fresh_install }}
+      RAM_MB: ${{ inputs.ram_mb }}
+      CPU_CORES: ${{ inputs.cpu_cores }}
+      RESOLUTION: ${{ inputs.resolution }}
+      DISK_GB: ${{ inputs.disk_gb }}
+      SESSION_MINUTES: ${{ inputs.session_minutes }}
+      LEG_NUMBER: ${{ inputs.leg_number }}
+      CLEAN_SNAPSHOT_READY: ${{ inputs.clean_snapshot_ready }}
+      ISO_URL: ${{ inputs.windows_iso_url }}
+      EDITION: ${{ inputs.edition }}
+      FRESH_INSTALL: ${{ inputs.fresh_install }}
       SNAPSHOT_BRANCH: ${{ inputs.edition == 'Pro' && 'vm-snapshots-windows11-pro' || inputs.edition == 'Enterprise Evaluation' && 'vm-snapshots-windows11-enterprise-evaluation' || 'vm-snapshots-windows11-home' }}
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
       FULLSCREEN: ${{ inputs.fullscreen }}
@@ -170,7 +165,7 @@ jobs:
           [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
       - name: Identify Windows 11 ISO cache key
-        if: ${{ github.event_name == 'push' || inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
+        if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -178,7 +173,7 @@ jobs:
           echo "ISO_CACHE_KEY=$ISO_KEY" >> "$GITHUB_ENV"
 
       - name: Cache Windows 11 ISO
-        if: ${{ github.event_name == 'push' || inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
+        if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/win11/windows11.iso
@@ -187,7 +182,7 @@ jobs:
             windows11-iso-v1-${{ runner.os }}-
 
       - name: Download and inspect Windows 11 24H2 ISO
-        if: ${{ github.event_name == 'push' || inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
+        if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -234,7 +229,7 @@ jobs:
           echo "Selected $TARGET_IMAGE image index: $IMAGE_INDEX"
 
       - name: Restore Windows 11 edition ZIP snapshot from Git
-        if: ${{ github.event_name != 'push' && inputs.fresh_install != true }}
+        if: ${{ inputs.fresh_install != true }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
