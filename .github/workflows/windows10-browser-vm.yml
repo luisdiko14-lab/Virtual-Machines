@@ -842,6 +842,9 @@ jobs:
           (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
+          # The restore step may have already initialized this directory and added origin.
+          # Recreate the temporary snapshot repository so this save always starts cleanly.
+          rm -rf "$STORE"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
           git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
