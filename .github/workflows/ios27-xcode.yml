@@ -96,15 +96,15 @@ jobs:
           "$RUNNER_TEMP/websockify-venv/bin/python" -m pip install --upgrade pip
           "$RUNNER_TEMP/websockify-venv/bin/python" -m pip install websockify
 
-      - name: Start noVNC and publish browser URL
+      - name: Start noVNC and keep retrying Cloudflare Tunnel
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           WEBSOCKIFY="$RUNNER_TEMP/websockify-venv/bin/websockify"
-          test -x "$WEBSOCKIFY" || {
+          if [[ ! -x "$WEBSOCKIFY" ]]; then
             echo "::error::websockify was not installed correctly."
             exit 1
-          }
+          fi
 
           nohup "$WEBSOCKIFY" --web="$RUNNER_TEMP/noVNC" 6080 127.0.0.1:5900 > "$RUNNER_TEMP/novnc.log" 2>&1 &
           echo "$!" > "$RUNNER_TEMP/novnc.pid"
@@ -113,41 +113,75 @@ jobs:
             if curl --silent --fail http://127.0.0.1:6080/ >/dev/null; then break; fi
             sleep 2
           done
-          curl --silent --fail http://127.0.0.1:6080/ >/dev/null || {
+          if ! curl --silent --fail http://127.0.0.1:6080/ >/dev/null; then
             cat "$RUNNER_TEMP/novnc.log"
             echo "::error::noVNC did not start."
             exit 1
-          }
-
-          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
-          TUNNEL_PID=$!
-          echo "$TUNNEL_PID" > "$RUNNER_TEMP/cloudflared.pid"
-
-          TUNNEL_URL=""
-          for attempt in {1..60}; do
-            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
-            [[ -n "$TUNNEL_URL" ]] && break
-            kill -0 "$TUNNEL_PID" 2>/dev/null || break
-            sleep 2
-          done
-
-          if [[ -z "$TUNNEL_URL" ]]; then
-            cat "$RUNNER_TEMP/cloudflared.log"
-            echo "::error::Cloudflare Quick Tunnel did not provide a public URL."
-            exit 1
           fi
 
-          {
-            echo "## iOS 27 Web Phone is live"
-            echo
-            echo "**Browser URL:** $TUNNEL_URL/vnc.html?autoconnect=1"
-            echo
-            echo "Enter the VNC password configured in the repository secret `IOS_VNC_PASSWORD`."
-            echo
-            echo "The simulator runs on this GitHub-hosted macOS runner. Keep this workflow running while using the phone; cancel the run to shut it down."
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "## iOS 27 Web Phone" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "The iOS 27 simulator and local browser bridge are running. Cloudflare public URL is being established; temporary tunnel errors will not stop the simulator." >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "Local noVNC endpoint: http://127.0.0.1:6080/vnc.html?autoconnect=1" >> "$GITHUB_STEP_SUMMARY"
 
-          echo "::notice title=iOS Web Phone::$TUNNEL_URL/vnc.html?autoconnect=1"
-          while kill -0 "$TUNNEL_PID" 2>/dev/null; do sleep 20; done
-          echo "::error::Cloudflare Tunnel stopped."
-          exit 1
+          attempt=0
+          backoff=30
+          while true; do
+            attempt=$((attempt + 1))
+            LOG_FILE="$RUNNER_TEMP/cloudflared-attempt-$attempt.log"
+            echo "::notice title=Cloudflare Tunnel::Starting Quick Tunnel attempt $attempt"
+
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > "$LOG_FILE" 2>&1 &
+            TUNNEL_PID=$!
+            TUNNEL_URL=""
+            for poll in {1..60}; do
+              TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$LOG_FILE" | head -n 1 || true)"
+              if [[ -n "$TUNNEL_URL" ]]; then
+                break
+              fi
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+                break
+              fi
+              sleep 2
+            done
+
+            if [[ -n "$TUNNEL_URL" ]] && kill -0 "$TUNNEL_PID" 2>/dev/null; then
+              echo "::notice title=iOS 27 Web Phone is live::$TUNNEL_URL/vnc.html?autoconnect=1"
+              {
+                echo
+                echo "### Browser phone URL (attempt $attempt)"
+                echo
+                echo "**$TUNNEL_URL/vnc.html?autoconnect=1**"
+                echo
+                echo "Enter the VNC password configured in the repository secret `IOS_VNC_PASSWORD`."
+                echo
+                echo "Keep this workflow running while using the phone. Cancel the run to shut it down."
+              } >> "$GITHUB_STEP_SUMMARY"
+
+              backoff=30
+              while kill -0 "$TUNNEL_PID" 2>/dev/null; do
+                if ! curl --silent --fail http://127.0.0.1:6080/ >/dev/null; then
+                  echo "::warning::The local noVNC bridge stopped responding."
+                  break
+                fi
+                sleep 15
+              done
+              wait "$TUNNEL_PID" 2>/dev/null || true
+              echo "::warning::Cloudflare Tunnel disconnected; the iOS 27 simulator remains running. Reconnecting..."
+            else
+              echo "::warning::Cloudflare Quick Tunnel attempt $attempt did not return a URL. The simulator will keep running."
+              if [[ -s "$LOG_FILE" ]]; then
+                tail -n 20 "$LOG_FILE" || true
+              fi
+              kill "$TUNNEL_PID" 2>/dev/null || true
+              wait "$TUNNEL_PID" 2>/dev/null || true
+            fi
+
+            echo "Retrying Cloudflare Quick Tunnel in $backoff seconds..."
+            sleep "$backoff"
+            if [[ "$backoff" -lt 300 ]]; then
+              backoff=$((backoff * 2))
+              [[ "$backoff" -gt 300 ]] && backoff=300
+            fi
+          done
