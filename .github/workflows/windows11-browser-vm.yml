@@ -402,48 +402,48 @@ jobs:
           EOF
             echo "Validating generated unattended XML, GPT/EFI partition map, and qcow2 capacity..."
             qemu-img check "$WORK/windows11.qcow2"
-            python3 - "$WORK/autounattend.xml" "$WORK/windows11.qcow2" "$DISK_GB" <<'PY'
-            import json
-            import subprocess
-            import sys
-            import xml.etree.ElementTree as ET
+          python3 - "$WORK/autounattend.xml" "$WORK/windows11.qcow2" "$DISK_GB" <<'PY'
+          import json
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
 
-            xml_path, disk_path, disk_gb = sys.argv[1], sys.argv[2], int(sys.argv[3])
-            ns = {
-              "u": "urn:schemas-microsoft-com:unattend",
-              "wcm": "http://schemas.microsoft.com/WMIConfig/2002/State",
-            }
-            root = ET.parse(xml_path).getroot()
-            setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
-            if setup is None:
-              raise SystemExit("Missing Microsoft-Windows-Setup component.")
-            names = [child.tag.rsplit("}", 1)[-1] for child in setup]
-            if names.index("DiskConfiguration") > names.index("ImageInstall"):
-              raise SystemExit("DiskConfiguration must precede ImageInstall.")
-            disk = setup.find("u:DiskConfiguration/u:Disk", ns)
-            partitions = disk.findall("u:CreatePartitions/u:CreatePartition", ns) if disk is not None else []
-            types = [part.findtext("u:Type", namespaces=ns) for part in partitions]
-            if types != ["EFI", "MSR", "Primary"]:
-              raise SystemExit(f"Expected EFI/MSR/Primary GPT layout; found {types}.")
-            if any(part.get("{http://schemas.microsoft.com/WMIConfig/2002/State}action") != "add" for part in partitions):
-              raise SystemExit("Every GPT partition must have wcm:action='add'.")
-            efi = disk.find("u:ModifyPartitions/u:ModifyPartition[u:PartitionID='1']", ns)
-            windows = disk.find("u:ModifyPartitions/u:ModifyPartition[u:PartitionID='3']", ns)
-            if efi is None or efi.findtext("u:Format", namespaces=ns) != "FAT32":
-              raise SystemExit("EFI partition 1 must be formatted FAT32.")
-            if windows is None or windows.findtext("u:Format", namespaces=ns) != "NTFS" or windows.findtext("u:Letter", namespaces=ns) != "C":
-              raise SystemExit("Windows partition 3 must be formatted NTFS and assigned C:.")
-            image_install = setup.find("u:ImageInstall/u:OSImage", ns)
-            image_children = [child.tag.rsplit("}", 1)[-1] for child in image_install] if image_install is not None else []
-            if image_children[:2] != ["InstallFrom", "InstallTo"]:
-              raise SystemExit("OSImage must declare InstallFrom before InstallTo.")
-            if image_install.findtext("u:InstallTo/u:PartitionID", namespaces=ns) != "3":
-              raise SystemExit("Windows image target must be GPT partition 3.")
-            info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", disk_path], text=True))
-            if info.get("format") != "qcow2" or info.get("virtual-size", 0) < disk_gb * 1024**3:
-              raise SystemExit("Windows virtual disk is not qcow2 or is smaller than the selected capacity.")
-            print(f"Validated {disk_gb} GB qcow2 disk and EFI/FAT32 + MSR + NTFS(C:) GPT install layout.")
-            PY
+          xml_path, disk_path, disk_gb = sys.argv[1], sys.argv[2], int(sys.argv[3])
+          ns = {
+            "u": "urn:schemas-microsoft-com:unattend",
+            "wcm": "http://schemas.microsoft.com/WMIConfig/2002/State",
+          }
+          root = ET.parse(xml_path).getroot()
+          setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
+          if setup is None:
+            raise SystemExit("Missing Microsoft-Windows-Setup component.")
+          names = [child.tag.rsplit("}", 1)[-1] for child in setup]
+          if names.index("DiskConfiguration") > names.index("ImageInstall"):
+            raise SystemExit("DiskConfiguration must precede ImageInstall.")
+          disk = setup.find("u:DiskConfiguration/u:Disk", ns)
+          partitions = disk.findall("u:CreatePartitions/u:CreatePartition", ns) if disk is not None else []
+          types = [part.findtext("u:Type", namespaces=ns) for part in partitions]
+          if types != ["EFI", "MSR", "Primary"]:
+            raise SystemExit(f"Expected EFI/MSR/Primary GPT layout; found {types}.")
+          if any(part.get("{http://schemas.microsoft.com/WMIConfig/2002/State}action") != "add" for part in partitions):
+            raise SystemExit("Every GPT partition must have wcm:action='add'.")
+          efi = disk.find("u:ModifyPartitions/u:ModifyPartition[u:PartitionID='1']", ns)
+          windows = disk.find("u:ModifyPartitions/u:ModifyPartition[u:PartitionID='3']", ns)
+          if efi is None or efi.findtext("u:Format", namespaces=ns) != "FAT32":
+            raise SystemExit("EFI partition 1 must be formatted FAT32.")
+          if windows is None or windows.findtext("u:Format", namespaces=ns) != "NTFS" or windows.findtext("u:Letter", namespaces=ns) != "C":
+            raise SystemExit("Windows partition 3 must be formatted NTFS and assigned C:.")
+          image_install = setup.find("u:ImageInstall/u:OSImage", ns)
+          image_children = [child.tag.rsplit("}", 1)[-1] for child in image_install] if image_install is not None else []
+          if image_children[:2] != ["InstallFrom", "InstallTo"]:
+            raise SystemExit("OSImage must declare InstallFrom before InstallTo.")
+          if image_install.findtext("u:InstallTo/u:PartitionID", namespaces=ns) != "3":
+            raise SystemExit("Windows image target must be GPT partition 3.")
+          info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", disk_path], text=True))
+          if info.get("format") != "qcow2" or info.get("virtual-size", 0) < disk_gb * 1024**3:
+            raise SystemExit("Windows virtual disk is not qcow2 or is smaller than the selected capacity.")
+          print(f"Validated {disk_gb} GB qcow2 disk and EFI/FAT32 + MSR + NTFS(C:) GPT install layout.")
+          PY
           mkdir -p "$WORK/answer"
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
           genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"

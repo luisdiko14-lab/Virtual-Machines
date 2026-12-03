@@ -63,7 +63,7 @@ jobs:
           echo "Booting $SIMULATOR_DEVICE ($DEVICE_UDID)"
           xcrun simctl boot "$DEVICE_UDID" || true
           xcrun simctl bootstatus "$DEVICE_UDID" -b
-          open -a Simulator --args -CurrentDeviceUDID "$DEVICE_UDID"
+          echo "Simulator $SIMULATOR_DEVICE is booted and ready for Screen Sharing."
           echo "SIMULATOR_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
 
       - name: Configure macOS Screen Sharing
