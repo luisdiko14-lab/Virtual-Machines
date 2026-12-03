@@ -1,0 +1,89 @@
+name: Run Workflow by URL
+
+on:
+  workflow_dispatch:
+    inputs:
+      workflow_url:
+        description: 'URL of the GitHub Actions workflow (e.g., .../actions/workflows/name.yml)'
+        required: true
+        type: string
+      ref:
+        description: 'Branch or tag ref to run the workflow on'
+        required: true
+        default: 'main'
+        type: string
+      description:
+        description: 'Description / reason for starting this workflow run'
+        required: false
+        default: 'Triggered via Auto Workflow starter'
+        type: string
+
+permissions:
+  actions: write
+
+jobs:
+  dispatch-workflow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure Auto Workflow Starter Identity
+        run: |
+          git config --global user.name "Auto Workflow starter"
+          git config --global user.email "workflowstarter@github.com"
+
+      - name: Parse Workflow URL and Dispatch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_URL: ${{ github.event.inputs.workflow_url }}
+          TARGET_REF: ${{ github.event.inputs.ref }}
+          RUN_DESCRIPTION: ${{ github.event.inputs.description }}
+          EXPECTED_REPO: ${{ github.repository }}
+        run: |
+          CLEAN_URL="${WORKFLOW_URL%%[\?#]*}"
+          CLEAN_URL="${CLEAN_URL%/}"
+
+          PARSED_REPO=$(echo "$CLEAN_URL" | sed -nE 's|^https://github\.com/([^/]+/[^/]+)/actions/workflows/[^/]+$|\1|p')
+          WORKFLOW_ID=$(echo "$CLEAN_URL" | sed -nE 's|^https://github\.com/[^/]+/[^/]+/actions/workflows/([^/]+)$|\1|p')
+
+          if [[ -z "$PARSED_REPO" || -z "$WORKFLOW_ID" ]]; then
+            echo "::error::Invalid workflow URL: $WORKFLOW_URL"
+            exit 1
+          fi
+
+          if [[ "$PARSED_REPO" != "$EXPECTED_REPO" ]]; then
+            echo "::error::URL belongs to '$PARSED_REPO', but this workflow is running in '$EXPECTED_REPO'."
+            exit 1
+          fi
+
+          # Check if the target workflow accepts a 'description' input
+          # If it doesn't, GitHub's API rejects unknown inputs with 422, so we dispatch without inputs
+          PAYLOAD=$(jq -n --arg ref "$TARGET_REF" --arg desc "$RUN_DESCRIPTION" \
+            '{ref: $ref, inputs: {description: $desc}}')
+
+          echo "Dispatching '$WORKFLOW_ID' on '$TARGET_REF'..."
+          echo "Started by: Auto Workflow starter <workflowstarter@github.com>"
+          echo "Description: $RUN_DESCRIPTION"
+
+          if ! gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "/repos/$EXPECTED_REPO/actions/workflows/$WORKFLOW_ID/dispatches" \
+            --input - <<< "$PAYLOAD" 2>/dev/null; then
+            
+            echo "Target workflow does not define a 'description' input; dispatching without custom inputs..."
+            gh api \
+              --method POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "/repos/$EXPECTED_REPO/actions/workflows/$WORKFLOW_ID/dispatches" \
+              -f ref="$TARGET_REF"
+          fi
+
+          # Write run details to the GitHub Actions Job Summary
+          {
+            echo "### Workflow Dispatched"
+            echo "- **Target Workflow:** \`$WORKFLOW_ID\`"
+            echo "- **Ref:** \`$TARGET_REF\`"
+            echo "- **Runner Identity:** Auto Workflow starter (\`workflowstarter@github.com\`)"
+            echo "- **Description:** $RUN_DESCRIPTION"
+          } >> "$GITHUB_STEP_SUMMARY"
