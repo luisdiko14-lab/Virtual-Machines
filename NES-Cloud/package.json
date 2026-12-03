@@ -1,0 +1,16 @@
+{
+  "name": "nes-cloud-web-player",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Locally bundled JSNES runtime for NES Cloud",
+  "scripts": {
+    "build": "esbuild static/js/vendor-entry.js --bundle --format=iife --target=es2020 --outfile=static/js/jsnes.bundle.js",
+    "test:emulator": "node tests/smoke_emulator.cjs"
+  },
+  "dependencies": {
+    "jsnes": "3.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.5"
+  }
+}

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101419">
+  <meta name="description" content="A browser-based NES homebrew player with a private game library and persistent saves.">
+  <title>NES Cloud | 8-bit, anywhere</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script defer src="{{ url_for('static', filename='js/jsnes.bundle.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/saves.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/controls.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/emulator.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/app.js') }}"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="rail glass-panel" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="NES Cloud home">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span><strong>NES<span class="brand-cloud">CLOUD</span></strong><small>8-BIT PLAYROOM</small></span>
+      </a>
+      <div class="rail-caption">YOUR SPACE</div>
+      <nav class="primary-nav">{{ navigation }}</nav>
+      <div class="rail-bottom">
+        <div class="sync-card"><span class="sync-dot" id="syncDot"></span><div><strong id="syncLabel">Archive ready</strong><small id="syncDetail">Game data stays yours</small></div></div>
+        <button class="premium-rail" id="premiumOpen" type="button"><span class="premium-star" aria-hidden="true">✦</span><span>Premium access</span><span class="premium-arrow">↗</span></button>
+        <div class="rail-foot"><span class="pixel-heart" aria-hidden="true">♥</span> A little 8-bit, wherever.</div>
+      </div>
+    </aside>
+
+    <main class="main-column">
+      <header class="topbar">
+        <div class="topbar-title"><span class="live-orb"></span><span>NES CLOUD</span><span class="top-separator">/</span><span id="topViewName">PLAYER</span></div>
+        <div class="topbar-actions"><span class="premium-badge" id="premiumBadge" hidden>✦ PREMIUM</span><span class="guest-chip"><span class="guest-avatar">G</span> Guest library</span><button class="icon-button" id="headerPremium" type="button" title="Unlock premium" aria-label="Unlock premium">✦</button></div>
+      </header>
+
+      <div class="content-wrap">
+        <section class="view is-visible" data-view-panel="play">
+          <div class="page-heading">
+            <div><p class="eyebrow">A POCKET-SIZED CLASSIC</p><h1>Press play.<br><em>Stay awhile.</em></h1><p class="heading-copy">Your own little corner of the 8-bit world.</p></div>
+            <div class="heading-stats">{{ dashboard_stats }}</div>
+          </div>
+
+          <div class="player-layout">
+            <section class="player-panel glass-panel" aria-label="NES player">
+              <div class="panel-topline"><div><span class="eyebrow">NOW PLAYING</span><h2 id="currentGameTitle">Choose a game</h2></div><div class="player-status"><span class="status-led" id="playerLed"></span><span id="playerStatus">READY</span></div></div>
+              <div class="screen-frame" id="screenFrame">
+                <canvas id="gameScreen" width="256" height="240" aria-label="NES game screen"></canvas>
+                <div class="screen-empty" id="screenEmpty"><div class="empty-console" aria-hidden="true"><span>N</span><span>E</span><span>S</span></div><strong>Your next favorite is waiting.</strong><span>Download a game you have the right to play.</span><button class="text-action" data-view="library" type="button">Browse your library <span>→</span></button></div>
+                <div class="screen-toast" id="screenToast" role="status" aria-live="polite"></div>
+                <div class="screen-corner">256 × 240 <span>·</span> NTSC</div>
+              </div>
+              <div class="player-toolbar">
+                <div class="transport-actions">
+                  <button class="button button-play" id="startButton" type="button" disabled><span class="button-glyph">▶</span> Start</button>
+                  <button class="button" id="pauseButton" type="button" disabled><span class="button-glyph">Ⅱ</span> Pause</button>
+                  <button class="button" id="stopButton" type="button" disabled><span class="button-glyph">■</span> Stop</button>
+                  <button class="button icon-command" id="restartButton" type="button" disabled title="Restart game" aria-label="Restart game">↻</button>
+                  <button class="button icon-command" id="fullscreenButton" type="button" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+                </div>
+                <div class="player-hint"><span class="keycap">Z</span><span class="keycap">X</span><span class="keycap">↵</span><span>Keyboard ready</span></div>
+              </div>
+              <div class="touch-controls" aria-label="Touch controller">
+                <div class="dpad" role="group" aria-label="Directional pad">
+                  <button class="dpad-key dpad-up" data-button="UP" aria-label="Up">▲</button>
+                  <button class="dpad-key dpad-left" data-button="LEFT" aria-label="Left">◀</button>
+                  <span class="dpad-center"></span>
+                  <button class="dpad-key dpad-right" data-button="RIGHT" aria-label="Right">▶</button>
+                  <button class="dpad-key dpad-down" data-button="DOWN" aria-label="Down">▼</button>
+                </div>
+                <div class="touch-middle"><button class="touch-pill" data-button="SELECT">SELECT</button><button class="touch-pill" data-button="START">START</button></div>
+                <div class="face-buttons"><button class="face-button face-b" data-button="B" aria-label="B">B</button><button class="face-button face-a" data-button="A" aria-label="A">A</button></div>
+              </div>
+            </section>
+
+            <aside class="side-stack">
+              <section class="download-panel glass-panel" id="downloadPanel">
+                <div class="section-heading"><div><p class="eyebrow">ADD TO YOUR SHELF</p><h2>Bring a game</h2></div><span class="heading-index">01</span></div>
+                <form id="downloadForm">
+                  <label class="field-label" for="romUrl">Enter NES Game Download URL</label>
+                  <div class="url-field"><span aria-hidden="true">↗</span><input id="romUrl" name="url" type="url" inputmode="url" autocomplete="url" placeholder="https://…/game.nes" required maxlength="4096"><button type="submit" id="downloadButton" aria-label="Download ROM" title="Download ROM">↓</button></div>
+                  <p class="field-note">Direct HTTP/HTTPS · iNES or NES 2.0 · max 32 MiB</p>
+                </form>
+                <div class="download-progress" id="downloadProgress" hidden><div class="progress-line"><span id="downloadLabel">Preparing download…</span><span id="downloadPercent">0%</span></div><div class="progress-track"><i id="downloadBar"></i></div></div>
+                <div class="legal-note"><span aria-hidden="true">ⓘ</span><span>Only add games you own or are legally allowed to use. Downloads are checked and stored, never executed.</span></div>
+                <div class="download-error" id="downloadError" role="alert" hidden></div>
+              </section>
+
+              <section class="save-panel glass-panel">
+                <div class="section-heading"><div><p class="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Save point</h2></div><span class="save-icon" aria-hidden="true">⌁</span></div>
+                <p class="save-summary" id="saveSummary">Choose a game to see its save data.</p>
+                <div class="save-actions"><button class="button button-light" id="saveButton" type="button" disabled>Save now <span>↗</span></button><button class="button button-quiet" id="loadButton" type="button" disabled>Load save</button></div>
+                <div class="auto-save-state"><span class="sync-dot"></span> Auto-save is on <span class="auto-save-note">every 90 sec</span></div>
+              </section>
+              <div class="platform-note"><span class="platform-mark">NES</span><span>Powered by <strong>JSNES</strong><br><small>Open-source emulation · v3.1</small></span><span class="platform-status" id="engineStatus">CHECKING</span></div>
+            </aside>
+          </div>
+          <section class="shelf-preview glass-panel"><div class="section-heading"><div><p class="eyebrow">YOUR GAMES</p><h2>On the shelf <span id="shelfCount" class="count-badge">0</span></h2></div><button class="text-action" data-view="library" type="button">Open library <span>→</span></button></div><div class="shelf-list" id="shelfPreview"><p class="empty-shelf">Your library is empty for now.</p></div></section>
+        </section>
+
+        <section class="view" data-view-panel="library">
+          <div class="subpage-heading"><div><p class="eyebrow">YOUR COLLECTION</p><h1>Game library</h1><p>Games are private to this browser profile.</p></div><button class="button button-light" data-view="play" type="button">Add a game <span>↗</span></button></div>
+          <div class="library-tools glass-panel"><div class="library-search"><span aria-hidden="true">⌕</span><input id="librarySearch" type="search" placeholder="Search your games…"></div><span id="libraryCount" class="library-count">0 GAMES</span></div>
+          <div class="library-grid" id="libraryGrid"><div class="library-empty glass-panel"><div class="empty-console small-console">NES</div><h2>A fresh cartridge shelf.</h2><p>Use a direct URL for a game you have the right to play.</p><button class="button button-play" data-view="play" type="button">Add your first game</button></div></div>
+        </section>
+
+        <section class="view" data-view-panel="saves">
+          <div class="subpage-heading"><div><p class="eyebrow">PERSISTENT PROGRESS</p><h1>Save data</h1><p>Automatic checkpoints and battery-backed RAM live in your durable archive.</p></div><a class="button button-light" href="/api/saves/export">Download backup <span>↓</span></a></div>
+          <div class="save-list glass-panel" id="saveList"><p class="muted-copy">Loading save records…</p></div>
+          <div class="archive-recovery glass-panel"><div class="archive-symbol" aria-hidden="true">⌂</div><div><h2>Save archive</h2><p>Archive writes are atomic, protected by a lock, and retain a recovery copy. When this session runs on GitHub Actions, the archive syncs to its dedicated data branch.</p></div><span class="archive-live"><i></i> <b id="archiveStatus">LOCAL</b></span></div>
+        </section>
+
+        <section class="view" data-view-panel="settings">
+          <div class="subpage-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h1>System settings</h1><p>Playback preferences, browser hardware, and platform status.</p></div></div>
+          <div class="settings-grid">
+            <section class="glass-panel settings-card"><p class="eyebrow">PICTURE</p><h2>Display mode</h2><label class="select-label" for="pixelScale">Pixel scaling</label><select id="pixelScale"><option value="fit">Fit screen</option><option value="integer">Integer scale</option></select><label class="range-label" for="volumeLevel">Game volume <output id="volumeOutput">35%</output></label><input id="volumeLevel" type="range" min="0" max="100" value="35"><label class="toggle-row"><span>Automatic save points</span><input id="autoSaveToggle" type="checkbox" checked><i></i></label><button class="button button-light" id="saveSettings" type="button">Save preferences</button></section>
+            <section class="glass-panel settings-card"><p class="eyebrow">HARDWARE & RENDERING</p><h2>What is really available</h2><div class="hardware-row"><span>Default service cap</span><b id="defaultAllocation">6 GiB · 1 core</b></div><div class="hardware-row"><span>Premium capacity</span><b id="premiumAvailability">Checking…</b></div><div class="hardware-row"><span>Browser memory</span><b id="browserMemory">Checking…</b></div><div class="hardware-row"><span>Browser CPU threads</span><b id="browserCores">Checking…</b></div><div class="hardware-row"><span>Canvas renderer</span><b id="gpuStatus">Checking…</b></div><div class="hardware-row"><span>Runner capacity</span><b id="runnerStatus">Checking…</b></div><p class="hardware-footnote">The emulator runs in this browser on your device. Runner figures describe only the shared web service and are never presented as extra hardware for your device.</p></section>
+          </div>
+          <section class="glass-panel settings-card legal-settings"><p class="eyebrow">LIBRARY & PRIVACY</p><h2>Guest profile</h2><p>Your browser gets a random, signed guest profile. Only your game files, preferences, and save data are stored under that profile in the archive. A public repository makes its archive branch public too; use a private repository if the archive contains anything you do not want public.</p><a class="button button-quiet" href="/api/saves/export">Export save backup <span>↓</span></a></section>
+        </section>
+
+        <footer class="page-footer"><span>NES CLOUD <i>·</i> PERSONAL 8-BIT PLAYROOM</span><span>Bring games you have the right to play.</span></footer>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="premium-dialog glass-panel" id="premiumDialog" aria-labelledby="premiumTitle">
+    <button class="dialog-close icon-button" id="premiumClose" type="button" aria-label="Close premium dialog">×</button>
+    <div class="premium-emblem" aria-hidden="true">✦</div><p class="eyebrow">AN EXTRA GEAR</p><h2 id="premiumTitle">Unlock Premium</h2><p class="dialog-copy">Enter your access password to check whether this session's runner can provide the premium resource tier.</p>
+    <form id="premiumForm"><label class="field-label" for="premiumPassword">Access password</label><input id="premiumPassword" type="password" autocomplete="current-password" required maxlength="512"><button class="button button-play premium-submit" type="submit">Check access <span>↗</span></button></form>
+    <p class="premium-result" id="premiumResult" role="status" aria-live="polite"></p>
+    <p class="premium-foot">Credentials are verified on the server. No secret is included in this page.</p>
+  </dialog>
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+  <script type="application/json" id="initialGames">{{ initial_games|tojson }}</script>
+</body>
+</html>

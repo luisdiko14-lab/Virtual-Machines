@@ -2,6 +2,14 @@
 
 A free, temporary browser-based virtual machine project. It contains Android 14, Android 15, Android 16 and Android 17 emulator workflows, Windows 10 and Windows 11 QEMU/KVM browser VM workflows, and the existing local WPF Android device manager.
 
+## NES Cloud emulator
+
+The NES Cloud application lives in [`NES-Cloud`](NES-Cloud/README.md). It uses the locally bundled JSNES 3.1 engine to run actual iNES/NES 2.0 cartridges in the browser, with keyboard, gamepad, and touch controls. ROM downloads are size-bounded, checked for valid cartridge headers, protected against private-network/redirect SSRF, and stored per guest profile. Only download games you own or are legally permitted to use; this repository does not distribute commercial ROMs.
+
+Run **Actions → NES Cloud Emulator → Run workflow** to start a temporary browser service on `ubuntu-latest`. It prints a Cloudflare Quick Tunnel URL and keeps the service alive for the selected session. The service runs with a 6 GiB virtual-memory limit and one-core CPU affinity where Linux limits are available. Emulation runs in each visitor's own browser; the workflow does not claim that runner resources are allocated to a visitor's device. WebGL2 is used for pixel rendering when available, with Canvas 2D fallback, and the dashboard reports the actual renderer.
+
+Guest ROMs, preferences, save states, and battery-backed RAM are atomically stored in `games.stored.zip` and synced every 30 seconds to the `nes-cloud-data` Git branch, with a recovery copy for interrupted archive writes. Configure `NES_SESSION_SECRET` as a repository Actions secret (at least 32 characters) to keep signed guest IDs stable across runs. To enable premium password checks, set `NES_PREMIUM_PASSWORD` as an Actions secret using the initialization credential supplied by the project owner; the secret is never embedded in the site. Premium is rejected when the runner cannot report the requested capacity, and per-guest hardware quotas/priority cannot be enforced on a shared GitHub-hosted session. A public repository exposes its data branch, so use a private repository if the archive must not be public.
+
 
 ## Compatibility status
 

@@ -1,0 +1,1 @@
+Place only app-owned visual assets here. Game visuals are rendered from the active ROM by JSNES.

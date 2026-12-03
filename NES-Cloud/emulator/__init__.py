@@ -1,0 +1,1 @@
+"""Browser NES emulator integration and persistence helpers."""

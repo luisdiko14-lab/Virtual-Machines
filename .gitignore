@@ -5,3 +5,11 @@ dist/
 *.user
 *.suo
 *.log
+NES-Cloud/node_modules/
+NES-Cloud/.venv/
+NES-Cloud/__pycache__/
+NES-Cloud/emulator/__pycache__/
+NES-Cloud/tests/__pycache__/
+NES-Cloud/static/js/jsnes.bundle.js
+NES-Cloud/games.stored.zip.bak
+NES-Cloud/games.stored.zip.lock

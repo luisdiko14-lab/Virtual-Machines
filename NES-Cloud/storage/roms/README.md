@@ -1,0 +1,1 @@
+ROM bytes are stored per guest inside `../games.stored.zip`; this directory is reserved for temporary staging only.
