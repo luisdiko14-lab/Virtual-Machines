@@ -16,57 +16,34 @@ concurrency:
 jobs:
   ios27-xcode:
     name: Verify Xcode 27 and iOS 27 Simulator
-    runs-on: macos-26
+    # GitHub's dedicated Xcode 27 image includes Xcode 27, the iOS 27 SDK,
+    # and iOS 27 Simulator runtimes. It runs on Apple Silicon.
+    runs-on: xcode-27
     timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find Xcode with the iOS 27 SDK
-        id: xcode
+      - name: Verify Xcode 27 and iOS 27 SDK
         shell: bash
         run: |
           set -euo pipefail
 
-          found=""
-          while IFS= read -r app; do
-            [ -d "$app/Contents/Developer" ] || continue
-            developer="$app/Contents/Developer"
-            sdk_version="$(DEVELOPER_DIR="$developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"
-            if [[ "$sdk_version" == 27.* ]]; then
-              found="$developer"
-              echo "Found iOS SDK $sdk_version in $app"
-              break
-            fi
-          done < <(find /Applications -maxdepth 1 -name 'Xcode*.app' -print | sort -r)
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
 
-          if [[ -z "$found" ]]; then
-            echo "::error::This macOS runner does not have an Xcode installation containing the iOS 27 SDK."
-            echo "Installed Xcode applications:"
-            ls -1d /Applications/Xcode*.app 2>/dev/null || true
-            echo "Available iOS SDKs:"
-            xcodebuild -showsdks || true
+          echo "iOS SDK: $sdk_version"
+          echo "iOS Simulator SDK: $simulator_sdk"
+
+          if [[ "$sdk_version" != 27.* || "$simulator_sdk" != 27.* ]]; then
+            echo "::error::The selected Xcode image does not provide the iOS 27 SDKs."
+            xcodebuild -showsdks
             exit 1
           fi
 
-          echo "developer_dir=$found" >> "$GITHUB_OUTPUT"
-          echo "DEVELOPER_DIR=$found" >> "$GITHUB_ENV"
-
-      - name: Accept Xcode license and show toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
           sudo xcodebuild -license accept
-          xcodebuild -version
-          xcodebuild -showsdks
-          xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Download iOS Simulator platform
-        shell: bash
-        run: |
-          set -euo pipefail
-          xcodebuild -downloadPlatform iOS
 
       - name: List iOS 27 simulator runtimes and devices
         shell: bash
@@ -75,7 +52,12 @@ jobs:
           xcrun simctl list runtimes
           xcrun simctl list devices available
 
-      - name: Build an iOS project when one exists
+          if ! xcrun simctl list runtimes | grep -E 'iOS 27'; then
+            echo "::error::No iOS 27 Simulator runtime is installed on this runner."
+            exit 1
+          fi
+
+      - name: Detect Xcode project or workspace
         shell: bash
         run: |
           set -euo pipefail
@@ -86,11 +68,11 @@ jobs:
           if [[ -n "$workspace" ]]; then
             echo "Found workspace: $workspace"
             xcodebuild -list -workspace "$workspace"
-            echo "::notice::Workspace detected. Select its scheme and add a project-specific build command when the app target is ready."
+            echo "::notice::Workspace found. A scheme-specific build command can be added for the app."
           elif [[ -n "$project" ]]; then
             echo "Found project: $project"
             xcodebuild -list -project "$project"
-            echo "::notice::Project detected. Select its scheme and add a project-specific build command when the app target is ready."
+            echo "::notice::Project found. A scheme-specific build command can be added for the app."
           else
-            echo "::notice::No Xcode project/workspace exists in this repository. Xcode 27 and the iOS Simulator platform were validated; no app build was attempted."
+            echo "::notice::No Xcode project/workspace exists in this repository. Xcode 27 and the iOS 27 Simulator runtime were validated; no app build was attempted."
           fi
