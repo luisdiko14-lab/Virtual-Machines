@@ -97,7 +97,7 @@ jobs:
             '-File', $runScript,
             '-Work', $work,
             '-Cpus', '4',
-            '-Display', 'vnc=:0',
+            '-Display', 'vnc=127.0.0.1:0',
             '-Persist'
           )
           $qemu = Start-Process -FilePath 'powershell.exe' -ArgumentList $qemuArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\ios16-qemu.log" -RedirectStandardError "$env:RUNNER_TEMP\ios16-qemu-error.log"
