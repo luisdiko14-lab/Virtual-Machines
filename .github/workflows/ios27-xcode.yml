@@ -1,25 +1,31 @@
-name: iOS 27 - Xcode on macOS
+name: iOS 27 - Web iPhone Simulator
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/ios27-xcode.yml"
+    inputs:
+      device:
+        description: iPhone simulator model
+        required: true
+        type: choice
+        options:
+          - iPhone 18 Pro
+          - iPhone 18 Pro Max
+          - iPhone 17
+          - iPhone Air
+        default: iPhone 18 Pro
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios27-xcode-${{ github.ref }}
+  group: ios27-web-phone
   cancel-in-progress: true
 
 jobs:
-  ios27-xcode:
-    name: Verify Xcode 27 and iOS 27 Simulator
-    # GitHub's dedicated Xcode 27 image includes Xcode 27, the iOS 27 SDK,
-    # and iOS 27 Simulator runtimes. It runs on Apple Silicon.
+  ios27-web-phone:
+    name: Start iOS 27 Web Phone
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 360
 
     steps:
       - name: Checkout repository
@@ -29,50 +35,123 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           xcodebuild -version
           sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
           simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
-
           echo "iOS SDK: $sdk_version"
           echo "iOS Simulator SDK: $simulator_sdk"
-
-          if [[ "$sdk_version" != 27.* || "$simulator_sdk" != 27.* ]]; then
-            echo "::error::The selected Xcode image does not provide the iOS 27 SDKs."
-            xcodebuild -showsdks
+          [[ "$sdk_version" == 27.* && "$simulator_sdk" == 27.* ]] || {
+            echo "::error::Xcode 27 / iOS 27 SDK is required."
             exit 1
-          fi
-
+          }
           sudo xcodebuild -license accept
 
-      - name: List iOS 27 simulator runtimes and devices
+      - name: Boot the selected iOS 27 iPhone
+        shell: bash
+        env:
+          SIMULATOR_DEVICE: ${{ inputs.device }}
+        run: |
+          set -euo pipefail
+          RUNTIME_ID="com.apple.CoreSimulator.SimRuntime.iOS-27-0"
+          xcrun simctl list runtimes
+          DEVICE_UDID="$(xcrun simctl list -j devices | jq -r --arg runtime "$RUNTIME_ID" --arg name "$SIMULATOR_DEVICE" '.devices[$runtime][]? | select(.name == $name and .isAvailable == true) | .udid' | head -n 1)"
+          if [[ -z "$DEVICE_UDID" ]]; then
+            echo "::error::Could not find $SIMULATOR_DEVICE in the iOS 27.0 runtime."
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Booting $SIMULATOR_DEVICE ($DEVICE_UDID)"
+          xcrun simctl boot "$DEVICE_UDID" || true
+          xcrun simctl bootstatus "$DEVICE_UDID" -b
+          open -a Simulator --args -CurrentDeviceUDID "$DEVICE_UDID"
+          echo "SIMULATOR_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
+
+      - name: Configure macOS Screen Sharing
+        shell: bash
+        env:
+          VNC_PASSWORD: ${{ secrets.IOS_VNC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VNC_PASSWORD" ]]; then
+            echo "::error::Add a repository Actions secret named IOS_VNC_PASSWORD (maximum 8 characters for macOS legacy VNC)."
+            exit 1
+          fi
+          if [[ "${#VNC_PASSWORD}" -gt 8 ]]; then
+            echo "::error::IOS_VNC_PASSWORD must be 8 characters or fewer for macOS VNC."
+            exit 1
+          fi
+          ARD="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
+          sudo "$ARD" -activate
+          sudo "$ARD" -configure -access -on -users runner -privs -all
+          sudo "$ARD" -configure -clientopts -setvnclegacy -vnclegacy yes -setvncpw "$VNC_PASSWORD"
+          sudo "$ARD" -restart -agent
+
+      - name: Install browser VNC bridge and Cloudflare Tunnel
         shell: bash
         run: |
           set -euo pipefail
-          xcrun simctl list runtimes
-          xcrun simctl list devices available
+          brew install cloudflared
+          git clone --depth 1 https://github.com/novnc/noVNC.git "$RUNNER_TEMP/noVNC"
+          python3 -m pip install --user websockify
+          echo "$HOME/Library/Python/3.*/bin" >> "$GITHUB_PATH"
+          echo "$HOME/Library/Python/3.13/bin" >> "$GITHUB_PATH"
+          echo "$HOME/Library/Python/3.12/bin" >> "$GITHUB_PATH"
 
-          if ! xcrun simctl list runtimes | grep -E 'iOS 27'; then
-            echo "::error::No iOS 27 Simulator runtime is installed on this runner."
+      - name: Start noVNC and publish browser URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          WEBSOCKIFY="$(command -v websockify || true)"
+          if [[ -z "$WEBSOCKIFY" ]]; then
+            WEBSOCKIFY="$(find "$HOME/Library/Python" -type f -name websockify -perm -111 2>/dev/null | head -n 1 || true)"
+          fi
+          if [[ -z "$WEBSOCKIFY" ]]; then
+            echo "::error::websockify was not installed correctly."
             exit 1
           fi
 
-      - name: Detect Xcode project or workspace
-        shell: bash
-        run: |
-          set -euo pipefail
+          nohup "$WEBSOCKIFY" --web="$RUNNER_TEMP/noVNC" 6080 127.0.0.1:5900 > "$RUNNER_TEMP/novnc.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/novnc.pid"
 
-          workspace="$(find . -maxdepth 5 -name '*.xcworkspace' -print -quit)"
-          project="$(find . -maxdepth 5 -name '*.xcodeproj' -print -quit)"
+          for attempt in {1..30}; do
+            if curl --silent --fail http://127.0.0.1:6080/ >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --silent --fail http://127.0.0.1:6080/ >/dev/null || {
+            cat "$RUNNER_TEMP/novnc.log"
+            echo "::error::noVNC did not start."
+            exit 1
+          }
 
-          if [[ -n "$workspace" ]]; then
-            echo "Found workspace: $workspace"
-            xcodebuild -list -workspace "$workspace"
-            echo "::notice::Workspace found. A scheme-specific build command can be added for the app."
-          elif [[ -n "$project" ]]; then
-            echo "Found project: $project"
-            xcodebuild -list -project "$project"
-            echo "::notice::Project found. A scheme-specific build command can be added for the app."
-          else
-            echo "::notice::No Xcode project/workspace exists in this repository. Xcode 27 and the iOS 27 Simulator runtime were validated; no app build was attempted."
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          echo "$TUNNEL_PID" > "$RUNNER_TEMP/cloudflared.pid"
+
+          TUNNEL_URL=""
+          for attempt in {1..60}; do
+            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            [[ -n "$TUNNEL_URL" ]] && break
+            kill -0 "$TUNNEL_PID" 2>/dev/null || break
+            sleep 2
+          done
+
+          if [[ -z "$TUNNEL_URL" ]]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "::error::Cloudflare Quick Tunnel did not provide a public URL."
+            exit 1
           fi
+
+          {
+            echo "## iOS 27 Web Phone is live"
+            echo
+            echo "**Browser URL:** $TUNNEL_URL/vnc.html?autoconnect=1"
+            echo
+            echo "Enter the VNC password configured in the repository secret `IOS_VNC_PASSWORD`."
+            echo
+            echo "The simulator runs on this GitHub-hosted macOS runner. Keep this workflow running while using the phone; cancel the run to shut it down."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "::notice title=iOS Web Phone::$TUNNEL_URL/vnc.html?autoconnect=1"
+          while kill -0 "$TUNNEL_PID" 2>/dev/null; do sleep 20; done
+          echo "::error::Cloudflare Tunnel stopped."
+          exit 1
