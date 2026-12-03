@@ -1,0 +1,46 @@
+name: Force Cancel Workflow Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_url:
+        description: 'URL of the GitHub Actions run to force-cancel'
+        required: true
+        type: string
+
+permissions:
+  actions: write
+
+jobs:
+  force-cancel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extract Run ID and Force Cancel
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.event.inputs.run_url }}
+          EXPECTED_REPO: ${{ github.repository }}
+        run: |
+          # Match https://github.com/<owner>/<repo>/actions/runs/<run_id>...
+          PARSED_REPO=$(echo "$RUN_URL" | sed -nE 's|^https://github\.com/([^/]+/[^/]+)/actions/runs/[0-9]+.*|\1|p')
+          RUN_ID=$(echo "$RUN_URL" | sed -nE 's|^https://github\.com/[^/]+/[^/]+/actions/runs/([0-9]+).*|\1|p')
+
+          if [[ -z "$PARSED_REPO" || -z "$RUN_ID" ]]; then
+            echo "::error::Invalid workflow run URL: $RUN_URL"
+            exit 1
+          fi
+
+          if [[ "$PARSED_REPO" != "$EXPECTED_REPO" ]]; then
+            echo "::error::URL belongs to '$PARSED_REPO', but this workflow is running in '$EXPECTED_REPO'."
+            exit 1
+          fi
+
+          echo "Force-cancelling run $RUN_ID in $EXPECTED_REPO..."
+
+          gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "/repos/$EXPECTED_REPO/actions/runs/$RUN_ID/force-cancel"
+
+          echo "Force-cancel request sent for run $RUN_ID."
