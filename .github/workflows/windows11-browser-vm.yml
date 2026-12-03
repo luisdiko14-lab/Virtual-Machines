@@ -7,13 +7,13 @@ on:
         description: Direct Windows 11 x64 ISO URL (Microsoft or Internet Archive)
         type: string
         required: true
-        default: 'https://archive.org/download/win-11-english-x-64_202111/Win11_English_x64.iso'
+        default: 'https'
       edition:
         description: Windows edition
         type: choice
         required: true
         default: "Home"
-        options: ["Home"]
+        options: ["Home", "Pro", "Enterprise Evaluation"]
       ram_mb:
         description: VM memory (MB)
         type: choice
@@ -55,7 +55,7 @@ on:
         required: true
         default: false
       fresh_install:
-        description: Start a clean Windows 11 Home installation (keeps the old Pro snapshot)
+        description: Start a clean Windows 11 installation (keeps the selected edition snapshot)
         type: boolean
         required: true
         default: true
@@ -85,7 +85,7 @@ concurrency:
 
 jobs:
   windows11:
-    name: Windows 11 Home · Cloud desktop
+    name: Windows 11 ${{ inputs.edition }} · Cloud desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
@@ -99,7 +99,7 @@ jobs:
       ISO_URL: ${{ inputs.windows_iso_url }}
       EDITION: ${{ inputs.edition }}
       FRESH_INSTALL: ${{ inputs.fresh_install }}
-      SNAPSHOT_BRANCH: vm-snapshots-windows11-home
+      SNAPSHOT_BRANCH: ${{ inputs.edition == 'Pro' && 'vm-snapshots-windows11-pro' || inputs.edition == 'Enterprise Evaluation' && 'vm-snapshots-windows11-enterprise-evaluation' || 'vm-snapshots-windows11-home' }}
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
       FULLSCREEN: ${{ inputs.fullscreen }}
     steps:
@@ -114,7 +114,7 @@ jobs:
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|144|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$LEG_NUMBER" =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "Invalid leg number"; exit 1; }
           [[ "$CLEAN_SNAPSHOT_READY" == "true" || "$CLEAN_SNAPSHOT_READY" == "false" ]] || { echo "Invalid snapshot state"; exit 1; }
-          [[ "$EDITION" == "Home" ]] || { echo "::error::This workflow is configured for Windows 11 Home."; exit 1; }
+          [[ "$EDITION" == "Home" || "$EDITION" == "Pro" || "$EDITION" == "Enterprise Evaluation" ]] || { echo "::error::Unsupported Windows 11 edition: $EDITION"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide a direct HTTPS Windows 11 ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
           [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com || "$ISO_HOST" == "archive.org" || "$ISO_HOST" == *.archive.org ]] || { echo "::error::ISO host must be Microsoft or Internet Archive."; exit 1; }
@@ -124,7 +124,7 @@ jobs:
           [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
           [[ "$RAM_MB" == "14336" ]] && MIN_HOST_RAM_MB=1024
           [[ "$RAM_MB" -le $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]] || { echo "::error::Selected RAM leaves less than ${MIN_HOST_RAM_MB} MB for Linux."; exit 1; }
-          echo "Windows 11 Home: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
+          echo "Windows 11 $EDITION: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
       - name: Prepare APT package cache directory
@@ -137,6 +137,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /var/cache/apt/archives
+          save-always: true
           key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/windows11-browser-vm.yml') }}
           restore-keys: |
             qemu-vnc-apt-${{ runner.os }}-
@@ -145,6 +146,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo 'APT::Keep-Downloaded-Packages "true";' | sudo tee /etc/apt/apt.conf.d/keep-cache >/dev/null
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zip unzip qemu-system-x86 qemu-utils wimtools genisoimage novnc websockify curl socat tesseract-ocr gnupg ovmf ntfs-3g
           [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
@@ -162,8 +164,25 @@ jobs:
           FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
           [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
+      - name: Identify Windows 11 ISO cache key
+        if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ISO_KEY="$(printf '%s' "$ISO_URL" | sha256sum | cut -d' ' -f1)"
+          echo "ISO_CACHE_KEY=$ISO_KEY" >> "$GITHUB_ENV"
+
+      - name: Cache Windows 11 ISO
+        if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/win11/windows11.iso
+          key: windows11-iso-v1-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
+          restore-keys: |
+            windows11-iso-v1-${{ runner.os }}-
+
       - name: Download and inspect Windows 11 24H2 ISO
-        if: ${{ inputs.clean_snapshot_ready != true }}
+        if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -171,7 +190,11 @@ jobs:
           mkdir -p "$WORK"
           # Resume partial ISO downloads (especially useful for slower archive.org mirrors).
           # Retries preserve the bytes already received instead of restarting a multi-GB transfer.
-          curl --fail --location --continue-at - --retry 8 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 7200 --speed-time 90 --speed-limit 1024 "$ISO_URL" -o "$WORK/windows11.iso"
+          if [[ ! -s "$WORK/windows11.iso" ]]; then
+            curl --fail --location --retry 8 --retry-all-errors --retry-delay 10 --connect-timeout 30 --max-time 7200 --speed-time 90 --speed-limit 1024 "$ISO_URL" -o "$WORK/windows11.iso"
+          else
+            echo "Reusing the cached Windows 11 ISO."
+          fi
           SIZE=$(stat -c%s "$WORK/windows11.iso")
           [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 11 ISO. Check the direct ISO download link."; file "$WORK/windows11.iso"; exit 1; }
           sudo mkdir -p /mnt/win11iso
@@ -183,27 +206,29 @@ jobs:
           [[ -n "$IMAGE_FILE" ]] || { echo "::error::The ISO does not contain sources/install.wim or install.esd."; exit 1; }
           WIMINFO_FILE="$WORK/wiminfo.txt"
           wiminfo "$IMAGE_FILE" > "$WIMINFO_FILE"
-          IMAGE_INDEX="$(awk '
+          TARGET_IMAGE="Windows 11 $EDITION"
+          IMAGE_INDEX="$(awk -v wanted="$TARGET_IMAGE" '
             /^Index:/ { image_index=$2 }
             /^Name:/ {
               image_name=$0
               sub(/^Name:[[:space:]]*/, "", image_name)
-              if (image_name == "Windows 11 Home") {
+              if (image_name == wanted) {
                 print image_index
                 exit
               }
             }
           ' "$WIMINFO_FILE")"
           if [[ ! "$IMAGE_INDEX" =~ ^[0-9]+$ ]]; then
-            echo "::error::Windows 11 Home image was not found in this ISO. Available editions:"
+            echo "::error::Expected '$TARGET_IMAGE' was not found in the selected ISO. Available images:"
             awk '/^Index:/ { idx=$2 } /^Name:/ { name=$0; sub(/^Name:[[:space:]]*/, "", name); print "  " idx ": " name }' "$WIMINFO_FILE"
+            echo "Use a Windows 11 ISO that contains the selected edition; this ISO may be Windows 10 or the wrong Windows 11 edition."
             exit 1
           fi
           echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
-          echo "Windows 11 Home image index: $IMAGE_INDEX"
+          echo "Selected $TARGET_IMAGE image index: $IMAGE_INDEX"
 
-      - name: Restore Windows 11 Home ZIP snapshot from Git
+      - name: Restore Windows 11 edition ZIP snapshot from Git
         if: ${{ inputs.fresh_install != true }}
         shell: bash
         env:
@@ -230,12 +255,20 @@ jobs:
                 cp "$RUNNER_TEMP/win11-restore/windows11-uninitialized-recovery.qcow2" "$RUNNER_TEMP/win11/windows11-uninitialized-recovery.qcow2"
               fi
               touch "$RUNNER_TEMP/windows11-snapshot-restored"
-              echo "Restored previous Windows 11 Home virtual disk from Git."
+              echo "Restored previous Windows 11 $EDITION virtual disk from Git."
             else
               echo "Snapshot branch has no Windows disk archive."
+              if [[ "$CLEAN_SNAPSHOT_READY" == "true" ]]; then
+                echo "::error::A clean post-install snapshot was requested, but the $SNAPSHOT_BRANCH branch contains no Windows disk archive. Run a fresh installation instead."
+                exit 1
+              fi
             fi
           else
-            echo "No previous Windows 11 Home snapshot yet; first run will create one."
+            if [[ "$CLEAN_SNAPSHOT_READY" == "true" ]]; then
+              echo "::error::A clean post-install snapshot was requested, but the $SNAPSHOT_BRANCH branch was not found. Run a fresh installation instead."
+              exit 1
+            fi
+            echo "No previous Windows 11 $EDITION snapshot yet; first run will create one."
           fi
 
       - name: Create VM disk and unattended Windows setup media
@@ -293,6 +326,13 @@ jobs:
                 exit 1
               fi
             else
+              WINDOWS_PART="$(lsblk -rpn -o NAME,FSTYPE /dev/nbd0 | awk '$2=="ntfs" {print $1; exit}')"
+              if [[ -z "$WINDOWS_PART" ]]; then
+                echo "::error::The restored GPT disk has an EFI partition but no NTFS Windows partition. Disk preserved; refusing to boot a malformed installation."
+                lsblk -f /dev/nbd0 || true
+                exit 1
+              fi
+              echo "Verified restored GPT EFI and NTFS partition layout: EFI=$EFI_PART, Windows=$WINDOWS_PART"
               sudo mkdir -p /mnt/win11-efi
             sudo mount "$EFI_PART" /mnt/win11-efi
             if [[ -s /mnt/win11-efi/EFI/Microsoft/Boot/bootmgfw.efi ]]; then
@@ -316,7 +356,7 @@ jobs:
           fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
-          <unattend xmlns="urn:schemas-microsoft-com:unattend">
+          <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
             <settings pass="windowsPE">
               <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
@@ -324,7 +364,7 @@ jobs:
               <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <DynamicUpdate><Enable>false</Enable><WillShowUI>Never</WillShowUI></DynamicUpdate>
                 <DiskConfiguration>
-                  <Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+                  <Disk wcm:action="add">
                     <DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk>
                     <CreatePartitions>
                       <CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition>
@@ -338,12 +378,12 @@ jobs:
                   </Disk>
                   <WillShowUI>OnError</WillShowUI>
                 </DiskConfiguration>
-                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
-                <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization></UserData>
+                <ImageInstall><OSImage><InstallFrom><MetaData><Key>/IMAGE/INDEX</Key><Value>$IMAGE_INDEX</Value></MetaData></InstallFrom><InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo><WillShowUI>OnError</WillShowUI></OSImage></ImageInstall>
+                <UserData><AcceptEula>true</AcceptEula><FullName>Cloud User</FullName><Organization>Virtual Machines</Organization><ProductKey><Key></Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
                 <RunSynchronous>
-                  <RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>1</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
-                  <RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>2</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
-                  <RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Order>3</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
+                  <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
+                  <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
+                  <RunSynchronousCommand wcm:action="add"><Order>3</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
                 </RunSynchronous>
               </component>
             </settings>
@@ -354,16 +394,60 @@ jobs:
               <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
               <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><NetworkLocation>Work</NetworkLocation><ProtectYourPC>3</ProtectYourPC></OOBE>
-                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><Name>CloudUser</Name><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>CloudUser</Name><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Password><Value></Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
                 <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
               </component>
             </settings>
           </unattend>
           EOF
+            echo "Validating generated unattended XML, GPT/EFI partition map, and qcow2 capacity..."
+            qemu-img check "$WORK/windows11.qcow2"
+            python3 - "$WORK/autounattend.xml" "$WORK/windows11.qcow2" "$DISK_GB" <<'PY'
+            import json
+            import subprocess
+            import sys
+            import xml.etree.ElementTree as ET
+
+            xml_path, disk_path, disk_gb = sys.argv[1], sys.argv[2], int(sys.argv[3])
+            ns = {
+              "u": "urn:schemas-microsoft-com:unattend",
+              "wcm": "http://schemas.microsoft.com/WMIConfig/2002/State",
+            }
+            root = ET.parse(xml_path).getroot()
+            setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
+            if setup is None:
+              raise SystemExit("Missing Microsoft-Windows-Setup component.")
+            names = [child.tag.rsplit("}", 1)[-1] for child in setup]
+            if names.index("DiskConfiguration") > names.index("ImageInstall"):
+              raise SystemExit("DiskConfiguration must precede ImageInstall.")
+            disk = setup.find("u:DiskConfiguration/u:Disk", ns)
+            partitions = disk.findall("u:CreatePartitions/u:CreatePartition", ns) if disk is not None else []
+            types = [part.findtext("u:Type", namespaces=ns) for part in partitions]
+            if types != ["EFI", "MSR", "Primary"]:
+              raise SystemExit(f"Expected EFI/MSR/Primary GPT layout; found {types}.")
+            if any(part.get("{http://schemas.microsoft.com/WMIConfig/2002/State}action") != "add" for part in partitions):
+              raise SystemExit("Every GPT partition must have wcm:action='add'.")
+            efi = disk.find("u:ModifyPartitions/u:ModifyPartition[u:PartitionID='1']", ns)
+            windows = disk.find("u:ModifyPartitions/u:ModifyPartition[u:PartitionID='3']", ns)
+            if efi is None or efi.findtext("u:Format", namespaces=ns) != "FAT32":
+              raise SystemExit("EFI partition 1 must be formatted FAT32.")
+            if windows is None or windows.findtext("u:Format", namespaces=ns) != "NTFS" or windows.findtext("u:Letter", namespaces=ns) != "C":
+              raise SystemExit("Windows partition 3 must be formatted NTFS and assigned C:.")
+            image_install = setup.find("u:ImageInstall/u:OSImage", ns)
+            image_children = [child.tag.rsplit("}", 1)[-1] for child in image_install] if image_install is not None else []
+            if image_children[:2] != ["InstallFrom", "InstallTo"]:
+              raise SystemExit("OSImage must declare InstallFrom before InstallTo.")
+            if image_install.findtext("u:InstallTo/u:PartitionID", namespaces=ns) != "3":
+              raise SystemExit("Windows image target must be GPT partition 3.")
+            info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", disk_path], text=True))
+            if info.get("format") != "qcow2" or info.get("virtual-size", 0) < disk_gb * 1024**3:
+              raise SystemExit("Windows virtual disk is not qcow2 or is smaller than the selected capacity.")
+            print(f"Validated {disk_gb} GB qcow2 disk and EFI/FAT32 + MSR + NTFS(C:) GPT install layout.")
+            PY
           mkdir -p "$WORK/answer"
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
           genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
-          echo "Created ${DISK_GB}GB sparse Windows 11 Home VM disk and unattended setup answer media."
+          echo "Created ${DISK_GB}GB sparse Windows 11 $EDITION VM disk and unattended setup answer media."
 
       - name: Start Windows 11 VM and noVNC gateway
         shell: bash
@@ -409,12 +493,23 @@ jobs:
           rm -f "$WORK/windows11.iso"
           echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
 
+      - name: Cache Cloudflare tunnel client
+        uses: actions/cache@v4
+        with:
+          path: /tmp/cloudflared-cache
+          key: cloudflared-linux-amd64-v1
+
       - name: Publish temporary browser desktop
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
-          sudo dpkg -i /tmp/cloudflared.deb
+          mkdir -p /tmp/cloudflared-cache
+          if [[ ! -s /tmp/cloudflared-cache/cloudflared-linux-amd64.deb ]]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared-cache/cloudflared-linux-amd64.deb
+          else
+            echo "Reusing the cached Cloudflare tunnel client."
+          fi
+          sudo dpkg -i /tmp/cloudflared-cache/cloudflared-linux-amd64.deb
           URL=""
           for tunnel_attempt in 1 2 3 4; do
             LOG="/tmp/win-cloudflared-attempt-${tunnel_attempt}.log"
@@ -463,6 +558,7 @@ jobs:
           echo "Anyone with this public URL can control the VM. Treat it as a password."
 
       - name: Wait for unattended Windows 11 installation and desktop
+        id: detect
         shell: bash
         run: |
           set -euo pipefail
@@ -499,18 +595,18 @@ jobs:
             sleep 30
           done
           if [[ "$READY" == "1" ]]; then
-            echo "::notice title=Windows 11 Home installation complete::The unattended installation reached the Windows desktop."
-            echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
-            echo "Windows 11 Home installation confirmed by desktop OCR."
+            echo "::notice title=Windows 11 $EDITION installation complete::The unattended installation reached the Windows desktop."
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Windows 11 $EDITION installation confirmed by desktop OCR."
           else
-            echo "::warning title=Windows Setup needs attention::Windows did not reach the desktop within 45 minutes. The browser tunnel is already published so you can inspect and interact with the current setup screen."
-            echo "WINDOWS_INSTALLATION_READY=false" >> "$GITHUB_ENV"
+            echo "::error title=Windows Setup did not complete::Windows did not reach the desktop within 45 minutes. The browser tunnel remains available until this job exits so you can inspect the setup screen."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Last QEMU log:"
             tail -100 /tmp/win-qemu.log || true
           fi
 
       - name: Capture the clean Windows 11 snapshot immediately after installation
-        if: ${{ env.WINDOWS_INSTALLATION_READY == 'true' && inputs.clean_snapshot_ready != true }}
+        if: ${{ steps.detect.outputs.ready == 'true' && inputs.clean_snapshot_ready != true }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -559,15 +655,21 @@ jobs:
         shell: bash
         env:
           RESCUE_COMMAND: ${{ inputs.rescue_command }}
-          WINDOWS_READY: ${{ env.WINDOWS_INSTALLATION_READY }}
+          WINDOWS_READY: ${{ steps.detect.outputs.ready }}
         run: |
           set -euo pipefail
           # VNC is bound to localhost; Actions injects keyboard input without
           # exposing a guest command listener or public control port.
-          python3 -m pip install --user --break-system-packages vncdotool
+          if ! python3 -m pip install --user --break-system-packages vncdotool; then
+            echo "::warning::Optional vncdotool installation failed; skipping the rescue command."
+            exit 0
+          fi
           VNC_DO="$HOME/.local/bin/vncdo"
           test -x "$VNC_DO" || VNC_DO="$(command -v vncdo || true)"
-          [[ -n "$VNC_DO" && -x "$VNC_DO" ]] || { echo "::error::vncdotool did not install correctly."; exit 1; }
+          if [[ -z "$VNC_DO" || ! -x "$VNC_DO" ]]; then
+            echo "::warning::Optional vncdotool executable is unavailable; skipping the rescue command."
+            exit 0
+          fi
           printf '%s' "$RESCUE_COMMAND" > "$RUNNER_TEMP/windows11-rescue-command.txt"
           if [[ "$WINDOWS_READY" == "true" ]]; then
             echo "Windows desktop detected; opening PowerShell through the guest Run dialog."
@@ -579,11 +681,23 @@ jobs:
           # typefile supports line breaks and sends them as Enter keypresses.
           "$VNC_DO" -s 127.0.0.1:5900 typefile "$RUNNER_TEMP/windows11-rescue-command.txt" pause 1 key enter pause 5 capture "$RUNNER_TEMP/windows11-rescue-after.png"
           echo "Rescue command was sent to the guest. A screenshot is included in the diagnostics artifact."
+
+      - name: Fail if Windows did not reach the desktop
+        if: ${{ steps.detect.outputs.ready != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::error::Windows installation did not reach a usable desktop; no clean snapshot or next session was created."
+          if [[ -s /tmp/win-screen.txt ]]; then
+            echo "Last Windows screen OCR:"
+            cat /tmp/win-screen.txt
+          fi
+
       - name: Keep Windows session alive
         shell: bash
         run: |
           set -euo pipefail
-          echo "Windows 11 Home session available for up to $SESSION_MINUTES minutes."
+          echo "Windows 11 $EDITION session available for up to $SESSION_MINUTES minutes."
           echo "Browser: $PUBLIC_WINDOWS_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
             for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid; do
@@ -598,7 +712,7 @@ jobs:
           echo "Requested Windows session duration completed."
 
       - name: Automatically launch the next session leg
-        if: ${{ success() && inputs.leg_number != '20' && (inputs.clean_snapshot_ready == true || env.WINDOWS_INSTALLATION_READY == 'true') }}
+        if: ${{ success() && inputs.leg_number != '20' && (inputs.clean_snapshot_ready == true || steps.detect.outputs.ready == 'true') }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -685,11 +799,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: windows11-home-vm-diagnostics
+          name: windows11-${{ inputs.edition == 'Enterprise Evaluation' && 'enterprise-evaluation' || inputs.edition == 'Pro' && 'pro' || 'home' }}-vm-diagnostics
           path: |
             /tmp/win-qemu.log
             /tmp/win-websockify.log
             /tmp/win-cloudflared.log
+            /tmp/win-cloudflared-attempt-*.log
+            /tmp/win-screen.ppm
+            /tmp/win-screen.txt
             ${{ runner.temp }}/win11/autounattend.xml
             ${{ runner.temp }}/windows11-guest-logs/**
             ${{ runner.temp }}/windows11-rescue-after.png

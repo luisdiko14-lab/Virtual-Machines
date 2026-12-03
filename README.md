@@ -1,6 +1,6 @@
 # Virtual Machines
 
-A free, temporary browser-based virtual machine project. It contains Android 14, Android 15, Android 16 and Android 17 emulator workflows, Windows 10 and Windows 11 Pro QEMU/KVM browser VM workflows, and the existing local WPF Android device manager.
+A free, temporary browser-based virtual machine project. It contains Android 14, Android 15, Android 16 and Android 17 emulator workflows, Windows 10 and Windows 11 QEMU/KVM browser VM workflows, and the existing local WPF Android device manager.
 
 
 ## Compatibility status
@@ -53,11 +53,11 @@ The Cloudflare Quick Tunnel is public. Anyone with the random URL can control th
 
 Open [the Windows 11 setup page](windows11.html) for the touch-friendly configuration UI, or open **Actions → Launch Windows 11 Browser VM** directly.
 
-It uses the supplied official Microsoft Windows 11 x64 ISO and installs Windows 11 Pro on a UEFI/GPT virtual disk with UEFI Secure Boot enabled using OVMF's Secure Boot firmware and Microsoft keys. It bypasses the physical TPM requirement, but does not disable Secure Boot. It otherwise follows the Windows 10 browser VM flow: configurable RAM, CPU, resolution, disk size, session duration, USB tablet pointer controls, noVNC, and a temporary Cloudflare browser URL.
+It uses the supplied Windows 11 x64 ISO and installs the selected Home, Pro, or Enterprise Evaluation image on a UEFI/GPT virtual disk. OVMF Secure Boot firmware and Microsoft's keys remain enabled; the workflow bypasses the physical TPM requirement without disabling Secure Boot. It validates the answer-file partition map and qcow2 disk capacity before booting, then confirms Windows reaches the desktop before saving a clean snapshot. RAM, CPU, resolution, disk size, session duration, USB tablet pointer controls, noVNC, and the temporary Cloudflare browser URL remain configurable.
 
 Paste a current direct Microsoft ISO URL into windows_iso_url. Signed Microsoft download URLs expire, so the sample default may need replacing with a newly generated link. Windows activation is not bypassed; use a valid licence.
 
-Windows 11 saves its qcow2 disk and UEFI firmware variables together in a ZIP snapshot on vm-snapshots-windows11, restoring both on the next launch.
+Windows 11 saves a separate qcow2 snapshot for each edition on `vm-snapshots-windows11-home`, `vm-snapshots-windows11-pro`, or `vm-snapshots-windows11-enterprise-evaluation`. On restore, it starts with the Microsoft Secure Boot key template so stale firmware boot entries cannot block UEFI discovery of Windows Boot Manager. Select an ISO that actually contains the chosen edition; the workflow reports the editions found and stops rather than installing a mismatched Windows release.
 
 ## Android browser emulator
 
@@ -143,7 +143,9 @@ Windows 10, Windows 11, Android 16 and Android 17 save their VM data as ZIP arch
 - Android 16: `vm-snapshots-android16`
 - Android 17: `vm-snapshots-android17`
 - Windows 10: `vm-snapshots-windows10`
-- Windows 11: `vm-snapshots-windows11`
+- Windows 11 Home: `vm-snapshots-windows11-home`
+- Windows 11 Pro: `vm-snapshots-windows11-pro`
+- Windows 11 Enterprise Evaluation: `vm-snapshots-windows11-enterprise-evaluation`
 - Ubuntu 24.04: `vm-snapshots-ubuntu2404`
 - Windows XP: `vm-snapshots-windowsxp`
 - ChromiumOS: `vm-snapshots-chromiumos`
