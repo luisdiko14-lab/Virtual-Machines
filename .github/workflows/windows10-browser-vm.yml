@@ -110,7 +110,7 @@ jobs:
           # be larger than the memory actually assigned to the runner container.
           # Use the cgroup limit/current usage when available, then retain 2 GiB
           # for Ubuntu, QEMU overhead, VNC, audio, nginx, and the tunnel.
-          python3 - <<'PY' >> "$GITHUB_ENV"
+          python3 - <<'PY'
           import os
           from pathlib import Path
 
@@ -177,6 +177,8 @@ jobs:
                   f"(runner available: {effective_mb} MiB; reserved for host: "
                   f"{reserve_mb} MiB)."
               )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"RAM_MB={effective_vm_mb}\\n")
           print(f"RAM_MB={effective_vm_mb}")
           PY
           RAM_GIB=$(awk -v mb="$RAM_MB" 'BEGIN { printf "%.1f", mb/1024 }')
