@@ -165,7 +165,7 @@ jobs:
             "${BOOT_ARGS[@]}" \
             -vga std -display none -vnc 127.0.0.1:0 \
             -device qemu-xhci -device usb-tablet -device usb-kbd \
-            -netdev user,id=net0 -device e1000,netdev=net0 \
+            -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
             -rtc base=utc >/tmp/ubuntu2404-qemu.log 2>&1 &
           echo $! >/tmp/ubuntu2404-qemu.pid
           for attempt in $(seq 1 90); do
