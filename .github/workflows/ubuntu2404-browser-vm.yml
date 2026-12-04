@@ -1,4 +1,4 @@
-name: Launch Ubuntu 24.04 LTS Browser VM
+name: Launch Ubuntu 26.04.1 LTS Browser VM
 
 on:
   workflow_dispatch:
@@ -31,7 +31,7 @@ on:
         description: Optional HTTPS installer ISO URL override
         type: string
         required: false
-        default: "https://ubuntu.com/download/desktop/thank-you?version=26.04.1&architecture=amd64&lts=true"
+        default: "https://releases.ubuntu.com/resolute/ubuntu-26.04.1-desktop-amd64.iso"
 
 permissions:
   contents: write
@@ -50,7 +50,7 @@ jobs:
       DISK_GB: ${{ inputs.disk_gb || '40' }}
       CPU_CORES: ${{ inputs.cpu_cores || '4' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
-      ISO_URL: ${{ inputs.iso_url || 'https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso' }}
+      ISO_URL: ${{ inputs.iso_url || 'https://releases.ubuntu.com/resolute/ubuntu-26.04.1-desktop-amd64.iso' }}
     steps:
       - name: Validate configuration and runner capacity
         shell: bash
@@ -64,7 +64,7 @@ jobs:
           TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
           (( RAM_MB <= TOTAL_RAM_MB - 4096 )) || { echo "::error::Not enough runner RAM for this guest setting"; exit 1; }
           (( CPU_CORES <= $(nproc) )) || { echo "::error::CPU setting exceeds runner capacity"; exit 1; }
-          echo "Ubuntu 24.04 LTS: RAM=$RAM_MB MB, disk=$DISK_GB GB, CPU=$CPU_CORES, session=$SESSION_MINUTES minutes"
+          echo "Ubuntu 26.04.1 LTS: RAM=$RAM_MB MB, disk=$DISK_GB GB, CPU=$CPU_CORES, session=$SESSION_MINUTES minutes"
 
       - name: Prepare APT package cache directory
         shell: bash
@@ -97,7 +97,7 @@ jobs:
           sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - name: Download and validate Ubuntu 24.04 LTS installer
+      - name: Download and validate Ubuntu 26.04.1 LTS installer
         shell: bash
         run: |
           set -euo pipefail
@@ -129,7 +129,7 @@ jobs:
               test -s "$RESTORE/ubuntu2404.qcow2"
               cp "$RESTORE/ubuntu2404.qcow2" "$WORK/ubuntu2404.qcow2"
               touch "$RUNNER_TEMP/ubuntu2404-restored"
-              echo "Restored the previous Ubuntu 24.04 LTS installation."
+              echo "Restored the previous Ubuntu LTS installation."
             fi
           else
             echo "No previous snapshot; first launch will boot the installer."
@@ -142,7 +142,7 @@ jobs:
             if (( REQUESTED > CURRENT )); then qemu-img resize "$WORK/ubuntu2404.qcow2" "${DISK_GB}G"; fi
           fi
 
-      - name: Start Ubuntu 24.04 LTS VM
+      - name: Start Ubuntu 26.04.1 LTS VM
         shell: bash
         run: |
           set -euo pipefail
@@ -155,7 +155,7 @@ jobs:
             echo "Booting installer/live media. Install the OS onto the virtual disk to preserve it between sessions."
           fi
           qemu-system-x86_64 \
-            -name "Ubuntu24.04LTS" \
+            -name "Ubuntu26.04.1LTS" \
             -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" \
             -drive "file=$WORK/ubuntu2404.qcow2,format=qcow2,if=ide,index=0" \
             "${BOOT_ARGS[@]}" \
@@ -206,10 +206,10 @@ jobs:
           [[ -n "$URL" ]] || { echo "::error::Cloudflare tunnel did not start"; cat /tmp/ubuntu2404-cloudflared.log; exit 1; }
           PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
           echo "PUBLIC_UBUNTU_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
-          echo "::notice title=Ubuntu 24.04 LTS browser VM::$PUBLIC_URL"
+          echo "::notice title=Ubuntu 26.04.1 LTS browser VM::$PUBLIC_URL"
           echo "Browser desktop: $PUBLIC_URL"
 
-      - name: Keep Ubuntu 24.04 LTS session alive
+      - name: Keep Ubuntu 26.04.1 LTS session alive
         shell: bash
         run: |
           set -euo pipefail
@@ -222,7 +222,7 @@ jobs:
             if (( minute % 5 == 0 )); then curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null; echo "Session healthy: $minute/$SESSION_MINUTES minutes"; fi
           done
 
-      - name: Save Ubuntu 24.04 LTS disk snapshot
+      - name: Save Ubuntu 26.04.1 LTS disk snapshot
         if: success()
         shell: bash
         env:
@@ -248,7 +248,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -q --orphan snapshot
           git add ubuntu2404-disk.zip.part-*
-          git commit -m "Save Ubuntu 24.04 LTS VM disk snapshot"
+          git commit -m "Save Ubuntu 26.04.1 LTS VM disk snapshot"
           git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
           git push --force origin HEAD:vm-snapshots-ubuntu2404
 

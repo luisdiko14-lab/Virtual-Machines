@@ -129,7 +129,7 @@ This is a legacy community Android-x86 build, not a Google Play-certified device
 
 Additional QEMU/KVM browser VMs are available from **Actions → Run workflow**:
 
-- **Ubuntu 24.04 LTS** — launch [Ubuntu 24.04 Browser VM](.github/workflows/ubuntu2404-browser-vm.yml). The first run boots the official Ubuntu Desktop installer ISO; install Ubuntu onto the virtual disk to keep the system between sessions.
+- **Ubuntu 26.04.1 LTS** — launch [Ubuntu 26.04.1 Browser VM](.github/workflows/ubuntu2404-browser-vm.yml). The first run boots the official Ubuntu Desktop installer ISO; install Ubuntu onto the virtual disk to keep the system between sessions. Its existing snapshot branch remains `vm-snapshots-ubuntu2404`.
 - **Windows XP** — launch [Windows XP Browser VM](.github/workflows/windowsxp-browser-vm.yml). Supply an HTTPS URL for your own legally obtained Windows XP ISO. No Windows installation media or product key is included, and activation/licensing remains the user's responsibility.
 - **Windows Server 2003 R2 Standard x64** — launch [Windows Server 2003 Browser VM](.github/workflows/windows-server-2003-browser-vm.yml). Defaults to Microsoft-hosted 180-day evaluation Disc 1 and Disc 2 media. The separate 475 MB SP2 service-pack ISO is not bootable installation media; do not use it as Disc 1.
 - **ChromiumOS** — launch [ChromiumOS Browser VM](.github/workflows/chromiumos-browser-vm.yml). It downloads the prebuilt amd64-generic-vm-public image from the official ChromiumOS image archive and runs it in QEMU. This is open-source ChromiumOS, not Google's licensed ChromeOS product; Google-account sign-in and some Chromebook-only features may not be available in a generic VM.
@@ -137,7 +137,7 @@ Additional QEMU/KVM browser VMs are available from **Actions → Run workflow**:
 - **Slax / Tiny Core Linux** — launch [Slax / Tiny Core Browser VM](.github/workflows/linux-live-browser-vm.yml) and choose either distro. It uses the project release ISOs, boots live media by default, and provides a blank 1 TiB USB storage disk that is included in the persistent snapshot. Partition/format the USB disk in the guest before using it. Install the system to the OS virtual disk, then choose `disk` boot on later runs to start the saved installation. The VM disk is snapshotted after QEMU stops cleanly, including interrupted sessions; the public browser desktop is temporary and uses noVNC/Cloudflare.
 
 These workflows provide selectable guest RAM, CPU, virtual disk size and session duration, publish the real QEMU display through noVNC and a temporary Cloudflare Quick Tunnel, and save a disk snapshot to a dedicated Git branch after the session. Snapshot branches:
-- Ubuntu 24.04: `vm-snapshots-ubuntu2404`
+- Ubuntu 26.04.1: `vm-snapshots-ubuntu2404`
 - Windows XP: `vm-snapshots-windowsxp`
 - Windows Server 2003: `vm-snapshots-windowsserver2003`
 - ChromiumOS: `vm-snapshots-chromiumos`
@@ -157,7 +157,7 @@ Windows 10, Windows 11, Android 16 and Android 17 save their VM data as ZIP arch
 - Windows 11 Home: `vm-snapshots-windows11-home`
 - Windows 11 Pro: `vm-snapshots-windows11-pro`
 - Windows 11 Enterprise Evaluation: `vm-snapshots-windows11-enterprise-evaluation`
-- Ubuntu 24.04: `vm-snapshots-ubuntu2404`
+- Ubuntu 26.04.1: `vm-snapshots-ubuntu2404`
 - Windows XP: `vm-snapshots-windowsxp`
 - ChromiumOS: `vm-snapshots-chromiumos`
 - Kali Linux: `vm-snapshots-kali`
