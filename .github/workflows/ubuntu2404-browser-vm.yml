@@ -62,7 +62,11 @@ jobs:
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]]
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Installer URL must use HTTPS"; exit 1; }
           TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-          (( RAM_MB <= TOTAL_RAM_MB - 4096 )) || { echo "::error::Not enough runner RAM for this guest setting"; exit 1; }
+          MIN_HOST_RAM_MB=4096
+          if (( RAM_MB >= 12000 )); then MIN_HOST_RAM_MB=2048; fi
+          MAX_GUEST_RAM_MB=$((TOTAL_RAM_MB-MIN_HOST_RAM_MB))
+          echo "Runner memory: total=${TOTAL_RAM_MB} MiB, guest=${RAM_MB} MiB, reserved for host=${MIN_HOST_RAM_MB} MiB"
+          (( RAM_MB <= MAX_GUEST_RAM_MB )) || { echo "::error::Not enough runner RAM: ${TOTAL_RAM_MB} MiB total with ${MIN_HOST_RAM_MB} MiB reserved allows at most ${MAX_GUEST_RAM_MB} MiB for the guest."; exit 1; }
           (( CPU_CORES <= $(nproc) )) || { echo "::error::CPU setting exceeds runner capacity"; exit 1; }
           echo "Ubuntu 26.04.1 LTS: RAM=$RAM_MB MB, disk=$DISK_GB GB, CPU=$CPU_CORES, session=$SESSION_MINUTES minutes"
 
