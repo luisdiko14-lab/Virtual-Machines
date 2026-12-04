@@ -147,8 +147,16 @@ def main() -> None:
     audio_array = '"' + chr(36) + '{AUDIO_ARGS[@]}"'
     if len(qemu_lines) != 4 or any(audio_array not in line for line in qemu_lines):
         fail("all four QEMU boot modes must use the optional audio-device array")
-    if "-device ixgbe,netdev=net2" not in workflow:
-        fail("Intel 82599 (ixgbe) network adapter is missing")
+    if "-device ixgbe,netdev=net2" in workflow:
+        fail("ixgbe must not be passed unconditionally; some QEMU builds do not provide this model")
+    if 'QEMU_DEVICE_HELP="$(qemu-system-x86_64 -device help 2>&1 || true)"' not in workflow:
+        fail("Windows 10 launcher must query QEMU's available network device models")
+    if 'EXT_NIC_MODEL=ixgbe' not in workflow or 'EXT_NIC_MODEL=e1000e' not in workflow:
+        fail("Windows 10 launcher must prefer ixgbe only when available and provide an e1000e fallback")
+    if 'virtio-net-pci,netdev=net1' not in workflow or 'device e1000,netdev=net0' not in workflow:
+        fail("Windows 10 launcher must retain the VirtIO performance adapter and E1000 compatibility adapter")
+    if 'Using the Intel e1000e Gigabit fallback' not in workflow:
+        fail("Windows 10 launcher must clearly report when the 10GbE model is unavailable")
     expected_iso = "https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=48a67232-28f1-44e0-b611-bd46ae64d3db&P1=1796494665&P2=602&P3=2&P4=JIYTnQ0wMu1n8cNPwkB6yNFro83XZQGgkdS5KbCRQC1ekkbeyFFOnW9uuyHOcZH6q%2bHSCYsdmcDPIwJElBbdZGLgLL%2bKD4WF6AMDeE9V32nKCYSXnXNm6qq0yzLpbD60Xcdz3LZKNTL1zFigBSV53sXA%2b%2fChMv5C2E2%2fv%2bsb3kS27DMfWXzDzDpi0r4bvgrvG0BrvzvJJGihdL06pXk%2bCr28TIpsXt4%2bkYb5%2bdKPyyC5ACAarHq78DO8Cd%2fa53jaF%2bpnTrK%2b5R1C4obw00qgusanaIdxBTtWxa%2bglhJyHm8fnSz7SPE6Hn0fHHUY92G9M%2bE9KlSv8z89qQog4kegxA%3d%3d"
     if f"default: '{expected_iso}'" not in workflow:
         fail("workflow_dispatch must keep the requested Microsoft Windows 10 ISO URL as its default")
@@ -157,7 +165,7 @@ def main() -> None:
     if "could not parse or process" not in workflow.lower():
         fail("Windows Setup answer-file errors must be detected instead of waiting 45 minutes")
 
-    print("Windows 10 workflow, launcher choices, boolean defaults, answer-file limits, audio routes, and NIC configuration passed.")
+    print("Windows 10 workflow, launcher choices, boolean defaults, answer-file limits, audio routes, and runtime NIC fallback checks passed.")
 
 
 if __name__ == "__main__":

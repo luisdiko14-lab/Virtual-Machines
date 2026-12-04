@@ -828,9 +828,24 @@ jobs:
           else
             echo "No optional data disk is attached; Windows continues with C: only."
           fi
-          # E1000 remains as a compatibility fallback; VirtIO-Net is the high-performance adapter.
-          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1 -netdev user,id=net2,net=10.0.4.0/24,dhcpstart=10.0.4.15 -device ixgbe,netdev=net2)
-          echo "Attached Intel 82599 10GbE (ixgbe) alongside the E1000 and VirtIO compatibility adapters."
+          # VirtIO-Net is the high-performance guest adapter; E1000 is retained for
+          # out-of-box Windows compatibility. Some distro QEMU builds do not ship
+          # an ixgbe device, so only attach a third adapter when its model exists.
+          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1)
+          QEMU_DEVICE_HELP="$(qemu-system-x86_64 -device help 2>&1 || true)"
+          if grep -Eq 'name "ixgbe"' <<<"$QEMU_DEVICE_HELP"; then
+            EXT_NIC_MODEL=ixgbe
+            echo "QEMU supports ixgbe; attaching the Intel 82599 10GbE model."
+          elif grep -Eq 'name "e1000e"' <<<"$QEMU_DEVICE_HELP"; then
+            EXT_NIC_MODEL=e1000e
+            echo "::warning::This QEMU build does not provide ixgbe. Using the Intel e1000e Gigabit fallback; VirtIO-Net remains the high-performance adapter."
+          else
+            EXT_NIC_MODEL=""
+            echo "::warning::This QEMU build provides neither ixgbe nor e1000e. Keeping the existing E1000 and VirtIO-Net adapters."
+          fi
+          if [[ -n "$EXT_NIC_MODEL" ]]; then
+            QEMU_ARGS+=(-netdev user,id=net2,net=10.0.4.0/24,dhcpstart=10.0.4.15 -device "${EXT_NIC_MODEL},netdev=net2")
+          fi
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           # Keep the guest paused until the public browser URL is verified and published.
           qemu-system-x86_64 -S "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &

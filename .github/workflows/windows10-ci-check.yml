@@ -1,0 +1,151 @@
+name: Windows 10 CI Checker
+
+on:
+  workflow_run:
+    workflows: ["Launch Windows 10 Browser VM"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: windows10-ci-checker
+  cancel-in-progress: false
+
+jobs:
+  inspect-windows10:
+    name: Inspect full Windows 10 VM result
+    if: \${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main for diagnostic reporting
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Fetch and inspect the complete Windows 10 workflow log
+        id: inspect
+        shell: bash
+        env:
+          GH_TOKEN: \${{ github.token }}
+          RUN_ID: \${{ github.event.workflow_run.id }}
+          RUN_URL: \${{ github.event.workflow_run.html_url }}
+          RUN_SHA: \${{ github.event.workflow_run.head_sha }}
+          RUN_CONCLUSION: \${{ github.event.workflow_run.conclusion }}
+          RUN_TITLE: \${{ github.event.workflow_run.display_title }}
+        run: |
+          set -euo pipefail
+          RAW_LOG="$RUNNER_TEMP/windows10-full-run.log"
+          REPORT="$GITHUB_WORKSPACE/errors.txt"
+
+          echo "Inspecting Windows 10 workflow run $RUN_ID ($RUN_CONCLUSION)."
+          echo "Fetching every available job log from $RUN_URL..."
+          gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --log >"$RAW_LOG" 2>&1 || true
+
+          if [[ "$RUN_CONCLUSION" == "success" ]]; then
+            echo "::notice title=Windows 10 CI PASS::The Windows 10 VM workflow completed successfully."
+            echo "PASS: Windows 10 VM workflow completed successfully."
+            echo "result=pass" >> "$GITHUB_OUTPUT"
+            if [[ -f "$REPORT" ]]; then
+              rm -f "$REPORT"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              echo "A stale errors.txt will be removed because this run passed."
+            else
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            fi
+            {
+              echo "## Windows 10 CI Checker"
+              echo
+              echo "**PASS** — [Windows 10 run $RUN_ID]($RUN_URL) completed successfully."
+              echo
+              echo "Commit: \`$RUN_SHA\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          python3 - "$RAW_LOG" "$REPORT" "$RUN_ID" "$RUN_URL" "$RUN_SHA" "$RUN_CONCLUSION" "$RUN_TITLE" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          raw_log, report, run_id, run_url, run_sha, conclusion, title = sys.argv[1:]
+          log = Path(raw_log).read_text(encoding="utf-8", errors="replace")
+          # Keep complete diagnostic output while avoiding publishing temporary
+          # Microsoft download signatures or authorization credentials in this public repo.
+          log = re.sub(
+              r"(https://software\.download\.prss\.microsoft\.com/[^\s?]+)\?[^\s]+",
+              r"\1?<signed ISO query redacted>",
+              log,
+          )
+          log = re.sub(
+              r"(?i)(authorization:\s*bearer\s+)[^\s]+",
+              r"\1<redacted>",
+              log,
+          )
+          log = re.sub(
+              r"(?i)((?:GH_TOKEN|GITHUB_TOKEN|WINDOWS_PANEL_TOKEN)\s*[:=]\s*)[^\s]+",
+              r"\1<redacted>",
+              log,
+          )
+          lines = [
+              "WINDOWS 10 CI FAILURE",
+              f"Workflow: {title}",
+              f"Run ID: {run_id}",
+              f"Run URL: {run_url}",
+              f"Commit: {run_sha}",
+              f"Conclusion: {conclusion}",
+              "",
+              "The complete available GitHub Actions log follows.",
+              "Temporary signed download query strings and authorization credentials are redacted.",
+              "",
+              "=" * 80,
+              "COMPLETE WORKFLOW LOG",
+              "=" * 80,
+              log,
+          ]
+          Path(report).write_text("\n".join(lines), encoding="utf-8")
+          PY
+
+          echo "::error title=Windows 10 CI FAILED::The Windows 10 VM workflow concluded with $RUN_CONCLUSION. Full diagnostics are in errors.txt."
+          echo "FAIL: Windows 10 VM workflow concluded with $RUN_CONCLUSION."
+          echo "The complete diagnostic report is printed below and will be pushed to origin/main."
+          cat "$REPORT"
+          echo "result=fail" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Windows 10 CI Checker"
+            echo
+            echo "**FAIL** — [Windows 10 run $RUN_ID]($RUN_URL) concluded with \`$RUN_CONCLUSION\`."
+            echo
+            echo "The full available log has been saved to \`errors.txt\` and will be committed to \`main\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload errors.txt for direct download
+        if: steps.inspect.outputs.result == 'fail'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-errors
+          path: errors.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Push errors.txt to origin main (or clear stale errors after a pass)
+        if: steps.inspect.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- errors.txt
+          if git diff --cached --quiet; then
+            echo "No errors.txt change needs to be pushed."
+            exit 0
+          fi
+          git commit -m "Record Windows 10 CI diagnostics"
+          git push origin HEAD:main
+          echo "Diagnostic update pushed to origin/main."
