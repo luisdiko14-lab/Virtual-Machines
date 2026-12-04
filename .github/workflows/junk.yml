@@ -1,0 +1,28 @@
+name: Create Junk Files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  create-junk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure git as Junker bot
+        run: |
+          git config user.name "Junker Bot"
+          git config user.email "bot[bot].github.com"
+
+      - name: Create, commit, and push 100 files
+        run: |
+          mkdir -p junk
+          for i in {1..100}; do
+            printf 'console.log("hehe")\n%.0s' {1..1001} > "junk/file_$i.js"
+            git add "junk/file_$i.js"
+            git commit -m "Add file_$i.js"
+            git push
+          done
