@@ -153,6 +153,8 @@ def main() -> None:
         fail("a time-limited signed Windows ISO URL must not be committed as a default")
     if "REPOSITORY_PRIVATE:" not in workflow or "Snapshot upload skipped because this GitHub repository is public" not in workflow:
         fail("raw Windows snapshots must not be uploaded from a public repository")
+    if "could not parse or process" not in workflow.lower():
+        fail("Windows Setup answer-file errors must be detected instead of waiting 45 minutes")
 
     print("Windows 10 workflow, launcher choices, boolean defaults, answer-file limits, audio routes, and NIC configuration passed.")
 
