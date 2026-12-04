@@ -176,6 +176,34 @@ jobs:
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
 
+      - name: Download and prepare FreeDomain.One SSL certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          SSL_URL='https://freedomain.one/tmp/windows10.publicvm.com.b8r3j8by.zip'
+          SSL_DIR='/etc/nginx/ssl/windows10.publicvm.com'
+          TMP_DIR="$RUNNER_TEMP/freedomain-ssl"
+          sudo install -d -m 700 "$SSL_DIR"
+          mkdir -p "$TMP_DIR"
+          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 "$SSL_URL" -o "$TMP_DIR/certificate.zip"
+          unzip -oq "$TMP_DIR/certificate.zip" -d "$TMP_DIR/extracted"
+          KEY_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*.key' -o -iname 'private.key' \) -print -quit)"
+          CERT_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*.crt' -o -iname '*.cer' -o -iname 'certificate.pem' \) ! -iname '*ca*' ! -iname '*bundle*' -print -quit)"
+          CA_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*ca*.crt' -o -iname '*ca*.cer' -o -iname '*bundle*.crt' -o -iname '*chain*.crt' \) -print -quit || true)"
+          [[ -n "$KEY_FILE" && -n "$CERT_FILE" ]] || { echo "::error::The FreeDomain.One ZIP must contain a private key and a domain certificate. Inspect the archive contents."; find "$TMP_DIR/extracted" -type f -printf '%P\n'; exit 1; }
+          sudo install -m 600 "$KEY_FILE" "$SSL_DIR/private.key"
+          sudo install -m 644 "$CERT_FILE" "$SSL_DIR/domain.crt"
+          if [[ -n "$CA_FILE" ]]; then
+            cat "$CERT_FILE" "$CA_FILE" | sudo tee "$SSL_DIR/fullchain.crt" >/dev/null
+          else
+            sudo install -m 644 "$CERT_FILE" "$SSL_DIR/fullchain.crt"
+          fi
+          sudo chmod 600 "$SSL_DIR/private.key"
+          sudo chmod 644 "$SSL_DIR/domain.crt" "$SSL_DIR/fullchain.crt"
+          openssl x509 -in "$SSL_DIR/domain.crt" -noout -checkhost windows10.publicvm.com
+          openssl x509 -in "$SSL_DIR/domain.crt" -noout -dates
+          echo "FreeDomain.One certificate and private key installed in the runner's protected Nginx SSL directory."
+
       - name: Configure DNSExit dynamic DNS before Windows installation
         shell: bash
         env:
@@ -673,7 +701,13 @@ jobs:
           sudo tee /etc/nginx/sites-available/windows-vm >/dev/null <<NGINX
           server {
             listen 6080;
-            server_name _;
+            listen 443 ssl;
+            server_name windows10.publicvm.com;
+            ssl_certificate /etc/nginx/ssl/windows10.publicvm.com/fullchain.crt;
+            ssl_certificate_key /etc/nginx/ssl/windows10.publicvm.com/private.key;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            ssl_session_cache shared:SSL:10m;
+            ssl_session_timeout 10m;
             root ${NOVNC_WEB_DIR};
             client_max_body_size 8k;
             location = /control { return 302 /control/; }
