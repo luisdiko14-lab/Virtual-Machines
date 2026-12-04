@@ -921,6 +921,9 @@ jobs:
             for pidfile in /tmp/win-qemu.pid /tmp/win-websockify.pid /tmp/windows-control.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required service stopped: $pidfile"; exit 1; }
             done
+            if [[ -f /tmp/cloudflared.pid ]]; then
+              kill -0 "$(cat /tmp/cloudflared.pid)" 2>/dev/null || { echo "::error::Cloudflare fallback tunnel stopped."; exit 1; }
+            fi
             sleep 60
             if (( minute % 5 == 0 )); then
               curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null
