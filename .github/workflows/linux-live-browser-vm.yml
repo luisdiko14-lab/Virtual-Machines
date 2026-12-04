@@ -221,7 +221,7 @@ jobs:
             -drive "file=$WORK/system.iso,media=cdrom,readonly=on,index=2" \
             "${BOOT_ARGS[@]}" \
             -vga std -display none -vnc 127.0.0.1:0 \
-            -device qemu-xhci -device usb-tablet -device usb-kbd \
+            -device qemu-xhci,id=usb -device usb-tablet,bus=usb.0 -device usb-kbd,bus=usb.0 \
             -netdev user,id=net0 -device e1000,netdev=net0 \
             -rtc base=utc >/tmp/linux-live-qemu.log 2>&1 &
           echo $! >/tmp/linux-live-qemu.pid
@@ -292,7 +292,7 @@ jobs:
             if (( tunnel_attempt < 4 )); then sleep $((tunnel_attempt*20)); fi
           done
           [[ -n "$URL" ]] || { cat /tmp/linux-live-cloudflared-*.log; echo "::error::Cloudflare did not issue a public URL."; exit 1; }
-          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify&show_dot_cursor=true"
           echo "PUBLIC_LINUX_LIVE_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           READY=0
           for attempt in $(seq 1 60); do
