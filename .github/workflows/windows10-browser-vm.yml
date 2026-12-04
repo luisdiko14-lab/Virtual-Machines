@@ -176,36 +176,37 @@ jobs:
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
 
-      - name: Start DNSExit Remote Access tunnel before Windows installation
+      - name: Configure DNSExit dynamic DNS before Windows installation
         shell: bash
         env:
-          DNSEXIT_FRP_TOKEN: ${{ secrets.DNSEXIT_FRP_TOKEN }}
+          DNSEXIT_DNS_UPDATE_APIKEY: ${{ secrets.DNSEXIT_DNS_UPDATE_APIKEY }}
         run: |
           set -euo pipefail
-          [[ -n "${DNSEXIT_FRP_TOKEN:-}" ]] || { echo "::error::Add the rotated DNSExit token as the repository Actions secret DNSEXIT_FRP_TOKEN."; exit 1; }
-          curl -fsSL https://dnsexit.com/remote-access/install-frpc.sh | sudo bash
-          sudo install -d -m 0755 /etc/frp
-          sudo tee /etc/frp/frpc.toml >/dev/null <<EOF
-          serverAddr = "remote1.dnsexit.com"
-          serverPort = 7000
-          user = "r1222"
-          metadatas.token = "${DNSEXIT_FRP_TOKEN}"
-
-          [[proxies]]
-          name = "web"
-          type = "http"
-          localIP = "127.0.0.1"
-          localPort = 6080
-          subdomain = "ra1222"
-          customDomains = ["windows10.publicvm.com"]
-          EOF
-          sudo chmod 600 /etc/frp/frpc.toml
-          sudo /usr/local/bin/frpc -c /etc/frp/frpc.toml >/tmp/win-frpc.log 2>&1 &
-          echo $! >/tmp/win-frpc.pid
-          sleep 3
-          kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { cat /tmp/win-frpc.log; echo "::error::DNSExit frpc did not stay running."; exit 1; }
-          echo "DNSExit reverse tunnel client started. Public URL: https://windows10.publicvm.com"
-          echo "DNSExit tunnel will forward to the local browser gateway on port 6080 as soon as nginx starts."
+          [[ -n "${DNSEXIT_DNS_UPDATE_APIKEY:-}" ]] || { echo "::error::Add a newly rotated DNSExit API key as repository Actions secret DNSEXIT_DNS_UPDATE_APIKEY."; exit 1; }
+          cat > "$GITHUB_WORKSPACE/ipupdate.sh" <<'SCRIPT'
+          #!/bin/bash
+          set -euo pipefail
+          : "${DNSEXIT_DNS_UPDATE_APIKEY:?Set DNSEXIT_DNS_UPDATE_APIKEY}"
+          curl --fail --silent --show-error --get \
+            --data-urlencode "apikey=${DNSEXIT_DNS_UPDATE_APIKEY}" \
+            --data-urlencode "host=windows10.publicvm.com" \
+            https://api.dnsexit.com/dns/ud/ >> /var/log/ipupdate.log 2>&1
+          SCRIPT
+          chmod 700 "$GITHUB_WORKSPACE/ipupdate.sh"
+          sudo install -m 700 "$GITHUB_WORKSPACE/ipupdate.sh" /usr/local/sbin/ipupdate.sh
+          sudo install -d -m 0755 /var/log
+          printf 'DNSEXIT_DNS_UPDATE_APIKEY=%q\n' "$DNSEXIT_DNS_UPDATE_APIKEY" | sudo tee /etc/dnsexit-ipupdate.env >/dev/null
+          sudo chmod 600 /etc/dnsexit-ipupdate.env
+          sudo bash -c 'set -a; source /etc/dnsexit-ipupdate.env; set +a; /usr/local/sbin/ipupdate.sh'
+          sudo tee /etc/cron.d/dnsexit-ipupdate >/dev/null <<'CRON'
+          SHELL=/bin/bash
+          PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          */12 * * * * root set -a; source /etc/dnsexit-ipupdate.env; set +a; /usr/local/sbin/ipupdate.sh
+          CRON
+          sudo chmod 600 /etc/cron.d/dnsexit-ipupdate
+          sudo systemctl restart cron
+          echo "Updated windows10.publicvm.com to this runner's current public IP."
+          echo "Scheduled DNSExit IP refresh every 12 minutes."
 
       - name: Free runner disk space for Windows image
         shell: bash
@@ -514,7 +515,7 @@ jobs:
             echo "Attached the separate 10 TiB virtual USB disk; Windows initializes it as E: on first logon."
           fi
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
-          # Keep the guest paused until the public browser tunnel is verified and published.
+          # Keep the guest paused until the public browser URL is verified and published.
           qemu-system-x86_64 -S "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
           echo $! >/tmp/win-qemu.pid
           READY=0
@@ -536,12 +537,11 @@ jobs:
           echo "QEMU Windows VM configured with its 256 MB virtual VGA adapter and Intel HD Audio device."
           echo "QEMU Windows VM and noVNC gateway are ready."
 
-      - name: Expose live Windows setup through the early DNSExit tunnel
+      - name: Expose live Windows setup through DNSExit dynamic DNS
         shell: bash
         run: |
           set -euo pipefail
           URL="https://windows10.publicvm.com"
-          [[ -s /tmp/win-frpc.pid ]] && kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { cat /tmp/win-frpc.log 2>/dev/null || true; echo "::error::DNSExit frpc tunnel process is not running."; exit 1; }
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
           NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
@@ -582,7 +582,7 @@ jobs:
           curl --fail --silent --max-time 10 http://127.0.0.1:6080/vnc.html >/dev/null
 
           # Put a browser audio player beside the noVNC desktop.
-          cat > "$NOVNC_WEB_DIR/index.html" <<'HTML'
+          sudo tee "$NOVNC_WEB_DIR/index.html" >/dev/null <<'HTML'
           <!doctype html>
           <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows 10 Cloud Desktop</title>
           <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font:14px system-ui}header{height:54px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#20242b}header strong{white-space:nowrap}audio{height:36px;max-width:min(520px,65vw)}#hint{opacity:.75;font-size:12px}iframe{display:block;width:100%;height:calc(100% - 54px);border:0;background:#111}</style></head>
@@ -597,7 +597,7 @@ jobs:
             echo "Public browser route not ready yet (attempt $attempt/60)"
             sleep 3
           done
-          [[ "$READY" == "1" ]] || { echo "::error::The pre-installation DNSExit route did not become reachable; Windows Setup was not started."; tail -100 /tmp/win-frpc.log 2>/dev/null || true; exit 1; }
+          [[ "$READY" == "1" ]] || { echo "::error::windows10.publicvm.com did not resolve/reach this runner. Check DNSExit A-record update and DNS propagation."; exit 1; }
           echo "::notice title=Windows 10 live setup desktop::Open $PUBLIC_URL"
           echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
           echo "Windows Setup has not started yet. Open the link now; the guest will boot in the next step."
@@ -607,17 +607,17 @@ jobs:
             echo
             echo "[Open the browser desktop]($PUBLIC_URL)"
             echo
-            echo "The public tunnel and browser gateway are ready. Windows Setup will start only after this link is verified."
+            echo "The public DNS hostname and browser gateway are ready. Windows Setup will start only after this link is verified."
             echo
             echo "**Security:** Anyone with this URL can control the VM. Treat it as a password."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Start Windows Setup after the browser tunnel is live
+      - name: Start Windows Setup after the public DNS hostname is live
         shell: bash
         run: |
           set -euo pipefail
           [[ -S /tmp/win-monitor.sock ]] || { echo "::error::QEMU monitor socket is missing."; exit 1; }
-          echo "Starting the Windows guest now that the browser tunnel is public and verified."
+          echo "Starting the Windows guest now that the public DNS hostname is reachable and verified."
           printf 'cont\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null
           if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Sending brief early Enter keypresses to catch the Windows DVD boot prompt..."
@@ -713,10 +713,9 @@ jobs:
         run: |
           set -euo pipefail
           URL="https://windows10.publicvm.com"
-          [[ -s /tmp/win-frpc.pid ]] && kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { echo "::error::DNSExit frpc tunnel process is not running."; exit 1; }
           CONTROL_URL="$URL/control/"
           echo "PUBLIC_CONTROL_URL=$CONTROL_URL" >> "$GITHUB_ENV"
-          echo "Checking the Control Center route through the already-published tunnel..."
+          echo "Checking the Control Center route through the public DNS hostname..."
           READY=0
           for attempt in $(seq 1 60); do
             if curl -fsSL --max-time 15 "$CONTROL_URL" -o /dev/null; then READY=1; break; fi
@@ -770,7 +769,7 @@ jobs:
               print(f"::warning::Python 3.15 winget step failed; continuing to Ninite: {error}")
           PY
 
-      - name: Download and launch Ninite inside Windows 10 after tunnel starts
+      - name: Download and launch Ninite inside Windows 10 after public DNS is configured
         shell: bash
         run: |
           set -euo pipefail
@@ -817,7 +816,7 @@ jobs:
           echo "Windows 10 session available for up to $SESSION_MINUTES minutes."
           echo "Browser: $PUBLIC_WINDOWS_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/win-qemu.pid /tmp/win-frpc.pid /tmp/win-websockify.pid /tmp/windows-control.pid; do
+            for pidfile in /tmp/win-qemu.pid /tmp/win-websockify.pid /tmp/windows-control.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required service stopped: $pidfile"; exit 1; }
             done
             sleep 60
@@ -896,7 +895,6 @@ jobs:
             /tmp/win-qemu.log
             /tmp/win-websockify.log
             /tmp/windows-control.log
-            /tmp/win-frpc.log
             ${{ runner.temp }}/win10/autounattend.xml
             ${{ runner.temp }}/windows10-setup-error.ppm
             ${{ runner.temp }}/windows10-setup-error.txt
