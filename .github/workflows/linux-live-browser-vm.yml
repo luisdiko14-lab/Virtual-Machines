@@ -86,7 +86,7 @@ jobs:
           sudo chown -R "$USER:$USER" /var/cache/apt/archives
 
       - name: Cache QEMU and VNC packages
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /var/cache/apt/archives
           key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/linux-live-browser-vm.yml') }}
@@ -104,6 +104,13 @@ jobs:
           sudo chmod 0666 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           qemu-system-x86_64 --version
+
+      - name: Save QEMU and VNC package cache
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: /var/cache/apt/archives
+          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/linux-live-browser-vm.yml') }}
 
       - name: Free runner disk space
         shell: bash
@@ -213,6 +220,7 @@ jobs:
             sleep 2
           done
           [[ "$READY" == "1" ]] || { cat /tmp/linux-live-qemu.log; echo "::error::QEMU VNC did not start."; exit 1; }
+          touch "$RUNNER_TEMP/$VM_ID-qemu-started"
 
       - name: Start noVNC browser gateway
         shell: bash
@@ -302,7 +310,7 @@ jobs:
           done
 
       - name: Save persistent virtual disk snapshot
-        if: success()
+        if: always()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -310,11 +318,19 @@ jobs:
           set -euo pipefail
           WORK="$RUNNER_TEMP/linux-live/$VM_ID"
           DISK="$WORK/$VM_ID.qcow2"
+          if [[ ! -f "$RUNNER_TEMP/$VM_ID-qemu-started" ]]; then echo "QEMU never started; no new snapshot to save."; exit 0; fi
           if [[ ! -s "$DISK" ]]; then echo "No virtual disk was created; snapshot skipped."; exit 0; fi
           if [[ -s /tmp/linux-live-qemu.pid ]] && kill -0 "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null; then
             kill -INT "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || true
-            for attempt in $(seq 1 10); do kill -0 "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || break; sleep 1; done
-            kill -KILL "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || true
+            QEMU_STOPPED=0
+            for attempt in $(seq 1 30); do
+              if ! kill -0 "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null; then QEMU_STOPPED=1; break; fi
+              sleep 1
+            done
+            if [[ "$QEMU_STOPPED" != "1" ]]; then
+              echo "::error::QEMU did not stop cleanly; refusing to snapshot a live virtual disk."
+              exit 1
+            fi
             wait "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || true
           fi
           qemu-img check "$DISK"
