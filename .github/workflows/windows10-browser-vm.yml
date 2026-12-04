@@ -489,7 +489,7 @@ jobs:
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
           # VNC has no audio channel. Stream the PulseAudio monitor to the browser as HLS.
-          AUDIO_DIR="$RUNNER_TEMP/win-audio"
+          AUDIO_DIR="/tmp/win-audio"
           mkdir -p "$AUDIO_DIR"
           (parec --device=vm_audio.monitor --format=s16le --rate=44100 --channels=2 2>/tmp/win-parec.log | ffmpeg -hide_banner -loglevel warning -f s16le -ar 44100 -ac 2 -i pipe:0 -vn -c:a aac -b:a 128k -f hls -hls_time 2 -hls_list_size 8 -hls_flags delete_segments+append_list+omit_endlist "$AUDIO_DIR/live.m3u8") >/tmp/win-audio-ffmpeg.log 2>&1 &
           echo $! >/tmp/win-audio.pid
@@ -587,7 +587,7 @@ jobs:
           <!doctype html>
           <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows 10 Cloud Desktop</title>
           <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font:14px system-ui}header{height:54px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#20242b}header strong{white-space:nowrap}audio{height:36px;max-width:min(520px,65vw)}#hint{opacity:.75;font-size:12px}iframe{display:block;width:100%;height:calc(100% - 54px);border:0;background:#111}</style></head>
-          <body><header><strong>Windows 10</strong><audio controls preload="none" src="/audio/live.m3u8"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe></body></html>
+          <body><header><strong>Windows 10</strong><audio id="vm-audio" controls preload="none"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script><script>(()=>{const a=document.getElementById('vm-audio'),u='/audio/live.m3u8';if(a.canPlayType('application/vnd.apple.mpegurl')){a.src=u;}else if(window.Hls&&Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource(u);h.attachMedia(a);}else{document.getElementById('hint').textContent='This browser cannot play the live audio stream.';}})();</script></body></html>
           HTML
           PUBLIC_URL="$URL/"
           echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
