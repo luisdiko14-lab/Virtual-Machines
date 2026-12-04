@@ -35,12 +35,14 @@ Open [the Windows 10 setup page](windows10.html) for the touch-friendly configur
 
 Default configuration:
 - Windows 10 Pro x64
-- 6 GB RAM and 2 virtual CPU cores
+- 14 GB requested guest RAM (automatically reduced to the largest safe supported setting when the runner cannot reserve enough host memory)
+- 4 virtual CPU cores (the VM may overcommit the runner's available CPU threads)
 - 1280 × 720 target desktop
-- 40 GB dynamically allocated virtual disk
-- 60-minute browser session
+- 100 GB dynamically allocated C: disk, plus a separately prepared optional 1 TB E: data disk
+- 240-minute browser session
 - USB tablet pointer support for touch-to-mouse input
-- noVNC browser desktop, suitable for iPad and phone browsers
+- noVNC browser desktop with a fullscreen control and optional browser audio
+- optional 10 TB E: data-disk mode and a fresh-install option that skips the saved snapshot
 
 ### First launch
 
@@ -48,10 +50,10 @@ Default configuration:
 2. Obtain the direct HTTPS ISO download URL from Microsoft's download flow. The URL is time-limited and must be pasted into the workflow's `windows_iso_url` input.
 3. Open **Actions → Launch Windows 10 Browser VM → Run workflow**.
 4. Keep the default settings or change them, paste the ISO URL, and start the job.
-5. Wait for the runner to download the ISO, create the VM and start QEMU. Open `PUBLIC_WINDOWS_URL` from the workflow log.
+5. On a fresh install, wait for the runner to download the ISO, create the VM and start QEMU. A restored snapshot skips the ISO download. Open `PUBLIC_WINDOWS_URL` from the workflow log.
 6. Windows setup is configured to install Windows 10 Pro and create a temporary local `CloudUser` account. First boot and installation can take several minutes.
 
-The workflow uses the official Microsoft ISO you supply. Windows activation is not bypassed; activate Windows with a valid licence. The VM's qcow2 disk is saved as a ZIP snapshot on the vm-snapshots-windows10 Git branch after the session and restored on the next launch.
+The workflow requires a current direct HTTPS Microsoft ISO URL for a fresh installation; signed download URLs expire and are not stored as a workflow default. Windows activation is not bypassed; activate Windows with a valid licence. After a successful session, the VM's qcow2 system disk, optional data disk and UEFI variables are saved as a ZIP snapshot on the `vm-snapshots-windows10` Git branch and restored on the next launch. Select **Fresh install** to ignore the saved snapshot and reinstall Windows. Snapshot contents are unencrypted; anyone with repository read access can inspect them, so keep the repository private and do not store sensitive information in the VM.
 
 Touch taps and drags are delivered as pointer/mouse input through QEMU's USB tablet and noVNC. This is touch-friendly remote control, not guaranteed native multi-touch or pinch support. Use noVNC's fullscreen control in the browser when desired. The selected resolution is a target setting; the Windows display driver may need to be adjusted from inside Windows if it chooses a different initial mode.
 
