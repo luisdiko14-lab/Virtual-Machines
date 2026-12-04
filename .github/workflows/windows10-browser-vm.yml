@@ -100,7 +100,7 @@ jobs:
             sudo udevadm settle
           done
           [[ -b /dev/nbd0p1 ]] || { echo "The optional data disk partition did not appear."; exit 1; }
-          sudo mkfs.ntfs -F -L Data /dev/nbd0p1
+          sudo mkfs.ntfs -Q -F -L Data /dev/nbd0p1
           cleanup_data_nbd
           trap - EXIT
           qemu-img check "$DATA_DISK"
