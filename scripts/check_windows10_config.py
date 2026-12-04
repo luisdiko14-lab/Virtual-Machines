@@ -151,6 +151,8 @@ def main() -> None:
         fail("Intel 82599 (ixgbe) network adapter is missing")
     if "P1=1796474117" in workflow or "default: 'https://" in workflow:
         fail("a time-limited signed Windows ISO URL must not be committed as a default")
+    if "REPOSITORY_PRIVATE:" not in workflow or "Snapshot upload skipped because this GitHub repository is public" not in workflow:
+        fail("raw Windows snapshots must not be uploaded from a public repository")
 
     print("Windows 10 workflow, launcher choices, boolean defaults, answer-file limits, audio routes, and NIC configuration passed.")
 
