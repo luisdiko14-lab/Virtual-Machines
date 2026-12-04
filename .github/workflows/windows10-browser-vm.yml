@@ -19,7 +19,7 @@ on:
         type: choice
         required: true
         default: "6144"
-        options: ["4096", "6144", "8192", "13312", "14336"]
+        options: ["4096", "6144", "8192", "13312", "14336", "14848"]
       cpu_cores:
         description: VM CPU cores
         type: choice
@@ -97,7 +97,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336)$ ]] || { echo "Invalid RAM setting"; exit 1; }
+          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336|14848)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
           [[ "$DISK_GB" =~ ^(40|64|100|135|10000)$ ]] || { echo "Invalid disk size"; exit 1; }
@@ -110,8 +110,10 @@ jobs:
           MIN_HOST_RAM_MB=4096
           [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
           [[ "$RAM_MB" == "14336" ]] && MIN_HOST_RAM_MB=1024
+          [[ "$RAM_MB" == "14848" ]] && MIN_HOST_RAM_MB=768
           [[ "$RAM_MB" -le $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]] || { echo "::error::Selected RAM leaves less than ${MIN_HOST_RAM_MB} MB for Linux."; exit 1; }
-          echo "Windows 10 Pro: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
+          RAM_GIB=$(awk -v mb="$RAM_MB" 'BEGIN { printf "%.1f", mb/1024 }')
+          echo "Windows 10 Pro: ${RAM_GIB} GiB (${RAM_MB} MiB) RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
       - name: Prepare APT package cache directory
