@@ -105,6 +105,18 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           qemu-system-x86_64 --version
 
+      - name: Prepare downloaded APT packages for cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /var/cache/apt/archives/partial
+          sudo chown -R "$USER:$USER" /var/cache/apt/archives
+          test -r /var/cache/apt/archives && test -w /var/cache/apt/archives
+          if find /var/cache/apt/archives -type f -not -readable -print -quit | grep -q .; then
+            echo "::error::Downloaded package archive files are not readable by the cache runner."
+            exit 1
+          fi
+
       - name: Save QEMU and VNC package cache
         if: success()
         uses: actions/cache/save@v4
