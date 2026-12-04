@@ -176,47 +176,36 @@ jobs:
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
 
-      - name: Provision Cloudflare tunnel before Windows installation
+      - name: Start DNSExit Remote Access tunnel before Windows installation
         shell: bash
+        env:
+          DNSEXIT_FRP_TOKEN: ${{ secrets.DNSEXIT_FRP_TOKEN }}
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
-          sudo dpkg -i /tmp/cloudflared.deb
-          URL=""
-          for tunnel_attempt in 1 2 3 4 5; do
-            LOG="/tmp/win-cloudflared-attempt-${tunnel_attempt}.log"
-            echo "Provisioning the browser tunnel early (attempt ${tunnel_attempt}/5)..."
-            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
-            TUNNEL_PID=$!
-            echo "$TUNNEL_PID" >/tmp/win-cloudflared.pid
-            for attempt in $(seq 1 45); do
-              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
-              [[ -n "$URL" ]] && break
-              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
-              sleep 2
-            done
-            if [[ -n "$URL" ]]; then
-              echo "Cloudflare tunnel reserved: $URL"
-              echo "CLOUDFLARE_URL=$URL" >> "$GITHUB_ENV"
-              break
-            fi
-            cat "$LOG"
-            kill "$TUNNEL_PID" 2>/dev/null || true
-            wait "$TUNNEL_PID" 2>/dev/null || true
-            if grep -qE 'status 429|Too Many Requests|Tunnelstore request failed' "$LOG"; then
-              if (( tunnel_attempt < 5 )); then
-                COOLDOWN=$((tunnel_attempt * 30))
-                echo "Cloudflare rate-limited tunnel creation; retrying in ${COOLDOWN}s, before Windows setup begins."
-                sleep "$COOLDOWN"
-              fi
-            else
-              echo "::error::Cloudflare Quick Tunnel exited without issuing a URL."
-              exit 1
-            fi
-          done
-          [[ -n "$URL" ]] || { echo "::error::Cloudflare Quick Tunnel remained rate-limited. Windows installation has not started, so no 30-minute setup was wasted."; exit 1; }
-          echo "Early tunnel provisioning succeeded. Windows setup can now begin."
-          
+          [[ -n "${DNSEXIT_FRP_TOKEN:-}" ]] || { echo "::error::Add the rotated DNSExit token as the repository Actions secret DNSEXIT_FRP_TOKEN."; exit 1; }
+          curl -fsSL https://dnsexit.com/remote-access/install-frpc.sh | sudo bash
+          sudo install -d -m 0755 /etc/frp
+          sudo tee /etc/frp/frpc.toml >/dev/null <<EOF
+          serverAddr = "remote1.dnsexit.com"
+          serverPort = 7000
+          user = "r1222"
+          metadatas.token = "${DNSEXIT_FRP_TOKEN}"
+
+          [[proxies]]
+          name = "web"
+          type = "http"
+          localIP = "127.0.0.1"
+          localPort = 6080
+          subdomain = "ra1222"
+          EOF
+          sudo chmod 600 /etc/frp/frpc.toml
+          sudo /usr/local/bin/frpc -c /etc/frp/frpc.toml >/tmp/win-frpc.log 2>&1 &
+          echo $! >/tmp/win-frpc.pid
+          sleep 3
+          kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { cat /tmp/win-frpc.log; echo "::error::DNSExit frpc did not stay running."; exit 1; }
+          echo "DNSExit reverse tunnel client started. Public URL: https://ra1222.tunnel.dnsexit.com"
+          echo "DNSExit tunnel will forward to the local browser gateway on port 6080 as soon as nginx starts."
+
       - name: Free runner disk space for Windows image
         shell: bash
         run: |
@@ -546,12 +535,12 @@ jobs:
           echo "QEMU Windows VM configured with its 256 MB virtual VGA adapter and Intel HD Audio device."
           echo "QEMU Windows VM and noVNC gateway are ready."
 
-      - name: Expose live Windows setup through the early Cloudflare tunnel
+      - name: Expose live Windows setup through the early DNSExit tunnel
         shell: bash
         run: |
           set -euo pipefail
-          URL="${CLOUDFLARE_URL:-}"
-          [[ -n "$URL" ]] || { echo "::error::The early Cloudflare tunnel URL is missing."; exit 1; }
+          URL="https://ra1222.tunnel.dnsexit.com"
+          [[ -s /tmp/win-frpc.pid ]] && kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { cat /tmp/win-frpc.log 2>/dev/null || true; echo "::error::DNSExit frpc tunnel process is not running."; exit 1; }
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
           NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
@@ -607,7 +596,7 @@ jobs:
             echo "Public browser route not ready yet (attempt $attempt/60)"
             sleep 3
           done
-          [[ "$READY" == "1" ]] || { echo "::error::The pre-installation Cloudflare route did not become reachable; Windows Setup was not started."; tail -100 /tmp/win-cloudflared-attempt-*.log 2>/dev/null || true; exit 1; }
+          [[ "$READY" == "1" ]] || { echo "::error::The pre-installation DNSExit route did not become reachable; Windows Setup was not started."; tail -100 /tmp/win-frpc.log 2>/dev/null || true; exit 1; }
           echo "::notice title=Windows 10 live setup desktop::Open $PUBLIC_URL"
           echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
           echo "Windows Setup has not started yet. Open the link now; the guest will boot in the next step."
@@ -722,8 +711,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          URL="${CLOUDFLARE_URL:-}"
-          [[ -n "$URL" ]] || { echo "::error::Cloudflare URL is missing."; exit 1; }
+          URL="https://ra1222.tunnel.dnsexit.com"
+          [[ -s /tmp/win-frpc.pid ]] && kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { echo "::error::DNSExit frpc tunnel process is not running."; exit 1; }
           CONTROL_URL="$URL/control/"
           echo "PUBLIC_CONTROL_URL=$CONTROL_URL" >> "$GITHUB_ENV"
           echo "Checking the Control Center route through the already-published tunnel..."
@@ -827,7 +816,7 @@ jobs:
           echo "Windows 10 session available for up to $SESSION_MINUTES minutes."
           echo "Browser: $PUBLIC_WINDOWS_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/win-qemu.pid /tmp/win-cloudflared.pid /tmp/win-websockify.pid /tmp/windows-control.pid; do
+            for pidfile in /tmp/win-qemu.pid /tmp/win-frpc.pid /tmp/win-websockify.pid /tmp/windows-control.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::Required service stopped: $pidfile"; exit 1; }
             done
             sleep 60
@@ -906,7 +895,7 @@ jobs:
             /tmp/win-qemu.log
             /tmp/win-websockify.log
             /tmp/windows-control.log
-            /tmp/win-cloudflared-attempt-*.log
+            /tmp/win-frpc.log
             ${{ runner.temp }}/win10/autounattend.xml
             ${{ runner.temp }}/windows10-setup-error.ppm
             ${{ runner.temp }}/windows10-setup-error.txt
