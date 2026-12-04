@@ -485,10 +485,10 @@ jobs:
             </settings>
             <settings pass="specialize">
               <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-                                <RunSynchronous>
-                                  <RunSynchronousCommand wcm:action="add"><Order>1</Order><Description>Install VirtIO network driver</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\NetKVM\w10\amd64\netkvm.inf pnputil.exe /add-driver %D:\NetKVM\*.inf /subdirs /install"</Path></RunSynchronousCommand>
-                                </RunSynchronous>
-                              </component>
+                <RunSynchronous>
+                  <RunSynchronousCommand wcm:action="add"><Order>1</Order><Description>Install VirtIO network driver</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\NetKVM\w10\amd64\netkvm.inf pnputil.exe /add-driver %D:\NetKVM\*.inf /subdirs /install"</Path></RunSynchronousCommand>
+                </RunSynchronous>
+              </component>
                               <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN10-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
             </settings>
             <settings pass="oobeSystem">
