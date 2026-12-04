@@ -1,0 +1,348 @@
+name: Launch Slax / Tiny Core Browser VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      distribution:
+        description: Linux live distribution
+        type: choice
+        required: true
+        default: "Slax"
+        options: ["Slax", "Tiny Core"]
+      boot_mode:
+        description: Boot live media or an OS installed to the persistent virtual disk
+        type: choice
+        required: true
+        default: "live"
+        options: ["live", "disk"]
+      ram_mb:
+        description: Guest memory (MB)
+        type: choice
+        required: true
+        default: "2048"
+        options: ["1024", "2048", "4096", "6144", "8192"]
+      cpu_cores:
+        description: Guest CPU cores
+        type: choice
+        required: true
+        default: "2"
+        options: ["1", "2", "4"]
+      disk_gb:
+        description: Persistent virtual disk capacity (GB)
+        type: choice
+        required: true
+        default: "32"
+        options: ["8", "16", "32", "64"]
+      session_minutes:
+        description: Browser session duration
+        type: choice
+        required: true
+        default: "60"
+        options: ["30", "60", "120", "240", "300"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-live-browser-vm-${{ inputs.distribution || 'slax' }}
+  cancel-in-progress: false
+
+jobs:
+  vm:
+    name: ${{ inputs.distribution || 'Slax' }} · Browser VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      DISTRIBUTION: ${{ inputs.distribution || 'Slax' }}
+      BOOT_MODE: ${{ inputs.boot_mode || 'live' }}
+      RAM_MB: ${{ inputs.ram_mb || '2048' }}
+      CPU_CORES: ${{ inputs.cpu_cores || '2' }}
+      DISK_GB: ${{ inputs.disk_gb || '32' }}
+      SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+      VM_ID: ${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}
+      ISO_URL: ${{ inputs.distribution == 'Tiny Core' && 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/TinyCore-current.iso' || 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/slax-32bit-debian-12.2.0.iso' }}
+      SNAPSHOT_BRANCH: ${{ inputs.distribution == 'Tiny Core' && 'vm-snapshots-tinycore' || 'vm-snapshots-slax' }}
+    steps:
+      - name: Validate configuration and runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VM_ID" =~ ^(slax|tinycore)$ ]] || { echo "::error::Unsupported Linux distribution"; exit 1; }
+          [[ "$BOOT_MODE" == "live" || "$BOOT_MODE" == "disk" ]] || { echo "::error::Unsupported boot mode"; exit 1; }
+          [[ "$RAM_MB" =~ ^(1024|2048|4096|6144|8192)$ ]] || { echo "::error::Invalid guest memory"; exit 1; }
+          [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "::error::Invalid guest CPU count"; exit 1; }
+          [[ "$DISK_GB" =~ ^(8|16|32|64)$ ]] || { echo "::error::Invalid disk size"; exit 1; }
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]] || { echo "::error::Invalid session length"; exit 1; }
+          [[ "$ISO_URL" == https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/* ]] || { echo "::error::ISO URL is outside the configured release."; exit 1; }
+          TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          (( RAM_MB <= TOTAL_RAM_MB - 4096 )) || { echo "::error::Guest memory leaves less than 4 GiB for the Linux runner."; exit 1; }
+          (( CPU_CORES <= $(nproc) )) || { echo "::error::Guest CPU count exceeds runner capacity."; exit 1; }
+          echo "Validated $DISTRIBUTION: $RAM_MB MiB RAM, $CPU_CORES cores, $DISK_GB GiB disk, $SESSION_MINUTES minutes, boot=$BOOT_MODE"
+
+      - name: Prepare APT package cache directory
+        shell: bash
+        run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo chown -R "$USER:$USER" /var/cache/apt/archives
+
+      - name: Cache QEMU and VNC packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/linux-live-browser-vm.yml') }}
+          restore-keys: |
+            qemu-vnc-apt-${{ runner.os }}-
+
+      - name: Install QEMU and browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'APT::Keep-Downloaded-Packages "true";' | sudo tee /etc/apt/apt.conf.d/keep-cache >/dev/null
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils novnc websockify curl git zip unzip file jq
+          [[ -e /dev/kvm ]] || { echo "::error::GitHub runner does not expose /dev/kvm."; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          qemu-system-x86_64 --version
+
+      - name: Free runner disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Identify live ISO cache key
+        shell: bash
+        run: |
+          set -euo pipefail
+          ISO_KEY="$(printf '%s' "$ISO_URL" | sha256sum | cut -d' ' -f1)"
+          echo "ISO_CACHE_KEY=$ISO_KEY" >> "$GITHUB_ENV"
+
+      - name: Cache live ISO
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/linux-live/${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}/system.iso
+          key: linux-live-iso-v1-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
+
+      - name: Download and validate selected live ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/linux-live/$VM_ID"
+          mkdir -p "$WORK"
+          ISO="$WORK/system.iso"
+          if [[ ! -s "$ISO" ]]; then
+            echo "Downloading $DISTRIBUTION live ISO from its GitHub release asset."
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 4 --connect-timeout 30 --max-time 2400 "$ISO_URL" -o "$ISO"
+          else
+            echo "Reusing the cached $DISTRIBUTION ISO."
+          fi
+          SIZE=$(stat -c%s "$ISO")
+          (( SIZE > 10000000 )) || { echo "::error::Downloaded ISO is unexpectedly small ($SIZE bytes)."; file "$ISO"; exit 1; }
+          file "$ISO" | grep -Eiq 'ISO 9660|bootable' || { echo "::error::Downloaded file is not a recognizable ISO image."; file "$ISO"; exit 1; }
+          sha256sum "$ISO"
+          echo "$DISTRIBUTION installer media validated: $((SIZE/1024/1024)) MiB"
+
+      - name: Restore persistent disk or create a new one
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/linux-live/$VM_ID"
+          STORE="$RUNNER_TEMP/linux-live-snapshot-store"
+          RESTORE="$RUNNER_TEMP/linux-live-restore"
+          mkdir -p "$STORE" "$RESTORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git -C "$STORE" fetch --depth=1 origin "$SNAPSHOT_BRANCH"; then
+            git -C "$STORE" checkout -q -B snapshot FETCH_HEAD
+            if compgen -G "$STORE/$VM_ID-disk.zip.part-*" >/dev/null; then
+              cat "$STORE"/"$VM_ID"-disk.zip.part-* > "$RESTORE/disk.zip"
+              unzip -tq "$RESTORE/disk.zip"
+              unzip -q "$RESTORE/disk.zip" -d "$RESTORE"
+              test -s "$RESTORE/$VM_ID.qcow2"
+              cp "$RESTORE/$VM_ID.qcow2" "$WORK/$VM_ID.qcow2"
+              touch "$RUNNER_TEMP/$VM_ID-restored"
+              echo "Restored the $DISTRIBUTION virtual disk from $SNAPSHOT_BRANCH."
+            else
+              echo "Snapshot branch exists without disk chunks; a fresh disk will be created."
+            fi
+          else
+            echo "No $DISTRIBUTION snapshot exists yet; first launch will use the live ISO."
+          fi
+          DISK="$WORK/$VM_ID.qcow2"
+          if [[ ! -s "$DISK" ]]; then
+            qemu-img create -f qcow2 "$DISK" "${DISK_GB}G"
+          else
+            qemu-img check "$DISK"
+            CURRENT_BYTES=$(qemu-img info --output=json "$DISK" | jq -r '.["virtual-size"]')
+            REQUESTED_BYTES=$((DISK_GB*1024*1024*1024))
+            if (( REQUESTED_BYTES > CURRENT_BYTES )); then qemu-img resize "$DISK" "${DISK_GB}G"; fi
+            if (( REQUESTED_BYTES < CURRENT_BYTES )); then echo "Requested disk is smaller than the saved disk; keeping its existing ${CURRENT_BYTES} byte capacity."; fi
+          fi
+
+      - name: Start Slax or Tiny Core VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/linux-live/$VM_ID"
+          if [[ "$BOOT_MODE" == "disk" ]]; then
+            BOOT_ARGS=(-boot order=c,menu=on)
+            echo "Booting the persistent virtual disk first; the live ISO remains attached as recovery media."
+          else
+            BOOT_ARGS=(-boot order=d,menu=on)
+            echo "Booting $DISTRIBUTION live media; use its installer if you want an OS that boots directly from the saved virtual disk."
+          fi
+          qemu-system-x86_64 \
+            -name "$DISTRIBUTION-Live-VM" \
+            -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" \
+            -drive "file=$WORK/$VM_ID.qcow2,format=qcow2,if=ide,index=0" \
+            -drive "file=$WORK/system.iso,media=cdrom,readonly=on,index=2" \
+            "${BOOT_ARGS[@]}" \
+            -vga std -display none -vnc 127.0.0.1:0 \
+            -device qemu-xhci -device usb-tablet -device usb-kbd \
+            -netdev user,id=net0 -device e1000,netdev=net0 \
+            -rtc base=utc >/tmp/linux-live-qemu.log 2>&1 &
+          echo $! >/tmp/linux-live-qemu.pid
+          READY=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || { cat /tmp/linux-live-qemu.log; echo "::error::QEMU stopped during startup."; exit 1; }
+            if timeout 2 bash -c '</dev/tcp/127.0.0.1/5900' 2>/dev/null; then READY=1; break; fi
+            sleep 2
+          done
+          [[ "$READY" == "1" ]] || { cat /tmp/linux-live-qemu.log; echo "::error::QEMU VNC did not start."; exit 1; }
+
+      - name: Start noVNC browser gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          HTML=$(find /usr/share -type f -name vnc.html -print -quit)
+          [[ -n "$HTML" ]] || { echo "::error::noVNC client missing."; exit 1; }
+          websockify --web="$(dirname "$HTML")" 6080 127.0.0.1:5900 >/tmp/linux-live-websockify.log 2>&1 &
+          echo $! >/tmp/linux-live-websockify.pid
+          READY=0
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null; then READY=1; break; fi
+            sleep 1
+          done
+          [[ "$READY" == "1" ]] || { cat /tmp/linux-live-websockify.log; echo "::error::noVNC gateway did not become ready."; exit 1; }
+
+      - name: Cache Cloudflare Tunnel client
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/linux-live-cache/cloudflared-linux-amd64.deb
+          key: cloudflared-linux-amd64-linux-live-v1-${{ hashFiles('.github/workflows/linux-live-browser-vm.yml') }}
+
+      - name: Install Cloudflare Tunnel client
+        shell: bash
+        run: |
+          set -euo pipefail
+          CACHE="$RUNNER_TEMP/linux-live-cache/cloudflared-linux-amd64.deb"
+          mkdir -p "$(dirname "$CACHE")"
+          if [[ ! -s "$CACHE" ]]; then
+            curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$CACHE"
+          fi
+          sudo dpkg -i "$CACHE"
+          cloudflared --version
+
+      - name: Publish browser VM through Cloudflare Quick Tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL=""
+          TUNNEL_LOG=""
+          for tunnel_attempt in 1 2 3 4; do
+            TUNNEL_LOG="/tmp/linux-live-cloudflared-${tunnel_attempt}.log"
+            echo "Starting one Cloudflare Quick Tunnel (attempt $tunnel_attempt/4)."
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$TUNNEL_LOG" 2>&1 &
+            TUNNEL_PID=$!
+            echo "$TUNNEL_PID" >/tmp/linux-live-cloudflared.pid
+            for attempt in $(seq 1 45); do
+              URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG" | head -1 || true)
+              [[ -n "$URL" ]] && break
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            [[ -n "$URL" ]] && break
+            cat "$TUNNEL_LOG"
+            kill -INT "$TUNNEL_PID" 2>/dev/null || true
+            wait "$TUNNEL_PID" 2>/dev/null || true
+            if (( tunnel_attempt < 4 )); then sleep $((tunnel_attempt*20)); fi
+          done
+          [[ -n "$URL" ]] || { cat /tmp/linux-live-cloudflared-*.log; echo "::error::Cloudflare did not issue a public URL."; exit 1; }
+          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          echo "PUBLIC_LINUX_LIVE_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+          READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --location --silent --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            echo "Public route not ready ($attempt/60); waiting for tunnel DNS."
+            sleep 3
+          done
+          [[ "$READY" == "1" ]] || { cat "$TUNNEL_LOG"; echo "::error::Public VNC route did not become reachable."; exit 1; }
+          echo "::notice title=$DISTRIBUTION browser VM::$PUBLIC_URL"
+          echo "Browser desktop: $PUBLIC_URL"
+          echo "Anyone with this temporary URL can control the VM. Do not enter personal credentials."
+
+      - name: Keep Linux live VM session alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$DISTRIBUTION live VM is available for $SESSION_MINUTES minutes."
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            for pidfile in /tmp/linux-live-qemu.pid /tmp/linux-live-websockify.pid /tmp/linux-live-cloudflared.pid; do
+              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::VM service stopped: $pidfile"; exit 1; }
+            done
+            sleep 60
+            if (( minute % 5 == 0 )); then
+              curl -fsS --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null
+              echo "Session healthy: $minute/$SESSION_MINUTES minutes"
+            fi
+          done
+
+      - name: Save persistent virtual disk snapshot
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/linux-live/$VM_ID"
+          DISK="$WORK/$VM_ID.qcow2"
+          if [[ ! -s "$DISK" ]]; then echo "No virtual disk was created; snapshot skipped."; exit 0; fi
+          if [[ -s /tmp/linux-live-qemu.pid ]] && kill -0 "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null; then
+            kill -INT "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || true
+            for attempt in $(seq 1 10); do kill -0 "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || break; sleep 1; done
+            kill -KILL "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || true
+            wait "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || true
+          fi
+          qemu-img check "$DISK"
+          SAVE="$RUNNER_TEMP/linux-live-snapshot-save"
+          rm -rf "$SAVE"
+          mkdir -p "$SAVE"
+          cp --reflink=auto "$DISK" "$SAVE/$VM_ID.qcow2"
+          (cd "$SAVE" && zip -q -1 "$VM_ID-disk.zip" "$VM_ID.qcow2")
+          split -b 90m -d -a 3 "$SAVE/$VM_ID-disk.zip" "$SAVE/$VM_ID-disk.zip.part-"
+          rm "$SAVE/$VM_ID-disk.zip"
+          git -C "$SAVE" init -q
+          git -C "$SAVE" checkout -q --orphan snapshot
+          git -C "$SAVE" config user.name "github-actions[bot]"
+          git -C "$SAVE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$SAVE" add "$VM_ID-disk.zip.part-"*
+          git -C "$SAVE" commit -m "Save $DISTRIBUTION virtual disk snapshot"
+          git -C "$SAVE" remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          git -C "$SAVE" push --force origin "HEAD:$SNAPSHOT_BRANCH"
+          echo "Saved $DISTRIBUTION disk snapshot to $SNAPSHOT_BRANCH."
+
+      - name: Upload Linux live VM diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-vm-diagnostics
+          path: |
+            /tmp/linux-live-qemu.log
+            /tmp/linux-live-websockify.log
+            /tmp/linux-live-cloudflared-*.log
+          if-no-files-found: ignore
+          retention-days: 3

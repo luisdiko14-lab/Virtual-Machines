@@ -127,20 +127,23 @@ This is a legacy community Android-x86 build, not a Google Play-certified device
 
 ## Additional browser virtual machines
 
-Four additional QEMU/KVM browser VMs are available from **Actions → Run workflow**:
+Additional QEMU/KVM browser VMs are available from **Actions → Run workflow**:
 
 - **Ubuntu 24.04 LTS** — launch [Ubuntu 24.04 Browser VM](.github/workflows/ubuntu2404-browser-vm.yml). The first run boots the official Ubuntu Desktop installer ISO; install Ubuntu onto the virtual disk to keep the system between sessions.
 - **Windows XP** — launch [Windows XP Browser VM](.github/workflows/windowsxp-browser-vm.yml). Supply an HTTPS URL for your own legally obtained Windows XP ISO. No Windows installation media or product key is included, and activation/licensing remains the user's responsibility.
 - **Windows Server 2003 R2 Standard x64** — launch [Windows Server 2003 Browser VM](.github/workflows/windows-server-2003-browser-vm.yml). Defaults to Microsoft-hosted 180-day evaluation Disc 1 and Disc 2 media. The separate 475 MB SP2 service-pack ISO is not bootable installation media; do not use it as Disc 1.
 - **ChromiumOS** — launch [ChromiumOS Browser VM](.github/workflows/chromiumos-browser-vm.yml). It downloads the prebuilt amd64-generic-vm-public image from the official ChromiumOS image archive and runs it in QEMU. This is open-source ChromiumOS, not Google's licensed ChromeOS product; Google-account sign-in and some Chromebook-only features may not be available in a generic VM.
 - **Kali Linux** — launch [Kali Linux Browser VM](.github/workflows/kali-browser-vm.yml). The first run boots the official Kali live ISO; use the installer in the desktop to install Kali onto the virtual disk.
+- **Slax / Tiny Core Linux** — launch [Slax / Tiny Core Browser VM](.github/workflows/linux-live-browser-vm.yml) and choose either distro. It uses the project release ISOs, boots live media by default, and saves a separate virtual disk snapshot for Slax and Tiny Core. Install the system to the virtual disk inside the guest, then choose `disk` boot on later runs to start the saved installation. The public browser desktop is temporary and uses the same noVNC/Cloudflare pattern.
 
-All four workflows provide selectable guest RAM, CPU, virtual disk size and session duration, publish the real QEMU display through noVNC and a temporary Cloudflare Quick Tunnel, and save a disk snapshot to a dedicated Git branch after the session. Snapshot branches:
+These workflows provide selectable guest RAM, CPU, virtual disk size and session duration, publish the real QEMU display through noVNC and a temporary Cloudflare Quick Tunnel, and save a disk snapshot to a dedicated Git branch after the session. Snapshot branches:
 - Ubuntu 24.04: `vm-snapshots-ubuntu2404`
 - Windows XP: `vm-snapshots-windowsxp`
 - Windows Server 2003: `vm-snapshots-windowsserver2003`
 - ChromiumOS: `vm-snapshots-chromiumos`
 - Kali Linux: `vm-snapshots-kali`
+- Slax: `vm-snapshots-slax`
+- Tiny Core: `vm-snapshots-tinycore`
 
 The Cloudflare URLs are public while active. Anyone with the random URL can control the VM, so do not enter personal credentials or sensitive information. The Windows XP workflow requires the user to supply installation media; this repository does not distribute Windows XP.
 
