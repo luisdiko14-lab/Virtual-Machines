@@ -149,8 +149,9 @@ def main() -> None:
         fail("all four QEMU boot modes must use the optional audio-device array")
     if "-device ixgbe,netdev=net2" not in workflow:
         fail("Intel 82599 (ixgbe) network adapter is missing")
-    if "P1=1796474117" in workflow or "default: 'https://" in workflow:
-        fail("a time-limited signed Windows ISO URL must not be committed as a default")
+    expected_iso = "https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=48a67232-28f1-44e0-b611-bd46ae64d3db&P1=1796494665&P2=602&P3=2&P4=JIYTnQ0wMu1n8cNPwkB6yNFro83XZQGgkdS5KbCRQC1ekkbeyFFOnW9uuyHOcZH6q%2bHSCYsdmcDPIwJElBbdZGLgLL%2bKD4WF6AMDeE9V32nKCYSXnXNm6qq0yzLpbD60Xcdz3LZKNTL1zFigBSV53sXA%2b%2fChMv5C2E2%2fv%2bsb3kS27DMfWXzDzDpi0r4bvgrvG0BrvzvJJGihdL06pXk%2bCr28TIpsXt4%2bkYb5%2bdKPyyC5ACAarHq78DO8Cd%2fa53jaF%2bpnTrK%2b5R1C4obw00qgusanaIdxBTtWxa%2bglhJyHm8fnSz7SPE6Hn0fHHUY92G9M%2bE9KlSv8z89qQog4kegxA%3d%3d"
+    if f"default: '{expected_iso}'" not in workflow:
+        fail("workflow_dispatch must keep the requested Microsoft Windows 10 ISO URL as its default")
     if "REPOSITORY_PRIVATE:" not in workflow or "Snapshot upload skipped because this GitHub repository is public" not in workflow:
         fail("raw Windows snapshots must not be uploaded from a public repository")
     if "could not parse or process" not in workflow.lower():
