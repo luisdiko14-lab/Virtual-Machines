@@ -183,6 +183,12 @@ jobs:
               unzip -q "$RESTORE/disk.zip" -d "$RESTORE"
               test -s "$RESTORE/$VM_ID.qcow2"
               cp "$RESTORE/$VM_ID.qcow2" "$WORK/$VM_ID.qcow2"
+              if [[ -s "$RESTORE/$VM_ID-usb.qcow2" ]]; then
+                cp "$RESTORE/$VM_ID-usb.qcow2" "$WORK/$VM_ID-usb.qcow2"
+                echo "Restored the persistent 1 TiB USB storage disk."
+              else
+                echo "The restored snapshot predates the USB disk; a new 1 TiB USB disk will be created."
+              fi
               touch "$RUNNER_TEMP/$VM_ID-restored"
               echo "Restored the $DISTRIBUTION virtual disk from $SNAPSHOT_BRANCH."
             else
@@ -201,6 +207,17 @@ jobs:
             if (( REQUESTED_BYTES > CURRENT_BYTES )); then qemu-img resize "$DISK" "${DISK_GB}G"; fi
             if (( REQUESTED_BYTES < CURRENT_BYTES )); then echo "Requested disk is smaller than the saved disk; keeping its existing ${CURRENT_BYTES} byte capacity."; fi
           fi
+          USB_DISK="$WORK/$VM_ID-usb.qcow2"
+          USB_SIZE_BYTES=$((1024*1024*1024*1024))
+          if [[ ! -s "$USB_DISK" ]]; then
+            qemu-img create -f qcow2 "$USB_DISK" 1T
+          else
+            qemu-img check "$USB_DISK"
+            CURRENT_USB_BYTES=$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')
+            if (( USB_SIZE_BYTES > CURRENT_USB_BYTES )); then qemu-img resize "$USB_DISK" 1T; fi
+            if (( USB_SIZE_BYTES < CURRENT_USB_BYTES )); then echo "Saved USB disk is larger than 1 TiB; preserving its existing ${CURRENT_USB_BYTES} byte capacity."; fi
+          fi
+          echo "Attached guest storage: OS disk ${DISK_GB} GiB plus persistent 1 TiB USB disk. The USB disk is blank and can be partitioned/formatted in the guest."
 
       - name: Start Slax or Tiny Core VM
         shell: bash
@@ -221,7 +238,10 @@ jobs:
             -drive "file=$WORK/system.iso,media=cdrom,readonly=on,index=2" \
             "${BOOT_ARGS[@]}" \
             -vga std -display none -vnc 127.0.0.1:0 \
-            -device qemu-xhci,id=usb -device usb-tablet,bus=usb.0 -device usb-kbd,bus=usb.0 \
+            -device qemu-xhci,id=usb \
+            -drive "if=none,id=usbdata,file=$WORK/$VM_ID-usb.qcow2,format=qcow2" \
+            -device usb-storage,drive=usbdata,bus=usb.0,removable=on \
+            -device usb-tablet,bus=usb.0 -device usb-kbd,bus=usb.0 \
             -netdev user,id=net0 -device e1000,netdev=net0 \
             -rtc base=utc >/tmp/linux-live-qemu.log 2>&1 &
           echo $! >/tmp/linux-live-qemu.pid
@@ -346,11 +366,13 @@ jobs:
             wait "$(cat /tmp/linux-live-qemu.pid)" 2>/dev/null || true
           fi
           qemu-img check "$DISK"
+          qemu-img check "$WORK/$VM_ID-usb.qcow2"
           SAVE="$RUNNER_TEMP/linux-live-snapshot-save"
           rm -rf "$SAVE"
           mkdir -p "$SAVE"
           cp --reflink=auto "$DISK" "$SAVE/$VM_ID.qcow2"
-          (cd "$SAVE" && zip -q -1 "$VM_ID-disk.zip" "$VM_ID.qcow2")
+          cp --reflink=auto "$WORK/$VM_ID-usb.qcow2" "$SAVE/$VM_ID-usb.qcow2"
+          (cd "$SAVE" && zip -q -1 "$VM_ID-disk.zip" "$VM_ID.qcow2" "$VM_ID-usb.qcow2")
           split -b 90m -d -a 3 "$SAVE/$VM_ID-disk.zip" "$SAVE/$VM_ID-disk.zip.part-"
           rm "$SAVE/$VM_ID-disk.zip"
           git -C "$SAVE" init -q
