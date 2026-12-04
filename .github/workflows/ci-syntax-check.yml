@@ -88,6 +88,9 @@ jobs:
           done
           echo "YAML syntax passed for ${#files[@]} file(s)."
 
+      - name: Check Windows 10 workflow and launcher consistency
+        shell: bash
+        run: python3 scripts/check_windows10_config.py
       - name: Check every HTML file
         shell: bash
         run: |
