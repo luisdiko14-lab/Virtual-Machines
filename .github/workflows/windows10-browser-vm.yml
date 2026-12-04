@@ -110,8 +110,9 @@ jobs:
           # be larger than the memory actually assigned to the runner container.
           # Use the cgroup limit/current usage when available, then retain 2 GiB
           # for Ubuntu, QEMU overhead, VNC, audio, nginx, and the tunnel.
-          python3 - <<'PY'
+          RAM_MB="$(python3 - <<'PY'
           import os
+          import sys
           from pathlib import Path
 
           mib = 1024 * 1024
@@ -175,12 +176,13 @@ jobs:
                   f"::warning::Requested VM RAM {requested} MiB exceeds safe runner "
                   f"capacity. Automatically reducing it to {effective_vm_mb} MiB "
                   f"(runner available: {effective_mb} MiB; reserved for host: "
-                  f"{reserve_mb} MiB)."
+                  f"{reserve_mb} MiB).",
+                  file=sys.stderr,
               )
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-              env_file.write(f"RAM_MB={effective_vm_mb}\\n")
-          print(f"RAM_MB={effective_vm_mb}")
+          print(effective_vm_mb)
           PY
+          )"
+          echo "RAM_MB=$RAM_MB" >> "$GITHUB_ENV"
           RAM_GIB=$(awk -v mb="$RAM_MB" 'BEGIN { printf "%.1f", mb/1024 }')
           echo "Effective Windows VM RAM: ${RAM_GIB} GiB (${RAM_MB} MiB); runner host reserve: 2 GiB."
           echo "Windows 10 Pro: ${RAM_GIB} GiB (${RAM_MB} MiB) RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
@@ -245,82 +247,6 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
-
-      - name: Download and prepare FreeDomain.One SSL certificate
-        shell: bash
-        run: |
-          set -uo pipefail
-          SSL_URL='https://freedomain.one/tmp/windows10.publicvm.com.b8r3j8by.zip'
-          SSL_DIR='/etc/nginx/ssl/windows10.publicvm.com'
-          TMP_DIR="$RUNNER_TEMP/freedomain-ssl"
-          sudo install -d -m 700 "$SSL_DIR"
-          mkdir -p "$TMP_DIR/extracted"
-          if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 "$SSL_URL" -o "$TMP_DIR/certificate.zip"; then
-            echo "::warning::FreeDomain.One certificate ZIP could not be downloaded; the workflow will use the Cloudflare Tunnel fallback."
-            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          if ! unzip -oq "$TMP_DIR/certificate.zip" -d "$TMP_DIR/extracted"; then
-            echo "::warning::The SSL ZIP could not be extracted; the workflow will use the Cloudflare Tunnel fallback."
-            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          KEY_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*.key' -o -iname '*private*.pem' \) -print -quit)"
-          CERT_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*.crt' -o -iname '*.cer' -o -iname '*.pem' \) ! -iname '*key*' ! -iname '*ca*' ! -iname '*bundle*' ! -iname '*chain*' -print -quit)"
-          CA_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*ca*.crt' -o -iname '*ca*.pem' -o -iname '*bundle*.crt' -o -iname '*chain*.pem' \) -print -quit || true)"
-          if [[ -z "$KEY_FILE" || -z "$CERT_FILE" ]]; then
-            echo "::warning::SSL ZIP is missing a recognizable certificate or private key; using Cloudflare Tunnel fallback."
-            find "$TMP_DIR/extracted" -type f -printf 'Archive file: %P\n'
-            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          if ! openssl x509 -in "$CERT_FILE" -noout -checkhost windows10.publicvm.com >/dev/null 2>&1; then
-            echo "::warning::Certificate does not match windows10.publicvm.com; using Cloudflare Tunnel fallback."
-            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          CERT_PUB="$(openssl x509 -in "$CERT_FILE" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)"
-          KEY_PUB="$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)"
-          if [[ -z "$CERT_PUB" || "$CERT_PUB" != "$KEY_PUB" ]]; then
-            echo "::warning::Certificate and private key do not match; using Cloudflare Tunnel fallback."
-            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          sudo install -m 600 "$KEY_FILE" "$SSL_DIR/private.key"
-          sudo install -m 644 "$CERT_FILE" "$SSL_DIR/domain.crt"
-          if [[ -n "$CA_FILE" ]]; then
-            cat "$CERT_FILE" "$CA_FILE" | sudo tee "$SSL_DIR/fullchain.crt" >/dev/null
-          else
-            sudo install -m 644 "$CERT_FILE" "$SSL_DIR/fullchain.crt"
-          fi
-          sudo chmod 600 "$SSL_DIR/private.key"
-          sudo chmod 644 "$SSL_DIR/domain.crt" "$SSL_DIR/fullchain.crt"
-          if ! sudo openssl x509 -in "$SSL_DIR/domain.crt" -noout -dates; then
-            echo "::warning::Could not read installed certificate dates (permission check failed); continuing anyway."
-          fi
-          echo "SSL_CERT_READY=true" >> "$GITHUB_ENV"
-          echo "FreeDomain.One certificate validated and installed."
-      - name: Configure DNSExit dynamic DNS before Windows installation
-        shell: bash
-        env:
-          DNSEXIT_DNS_UPDATE_APIKEY: ${{ secrets.DNSEXIT_DNS_UPDATE_APIKEY }}
-        run: |
-          set -euo pipefail
-          [[ -n "${DNSEXIT_DNS_UPDATE_APIKEY:-}" ]] || { echo "::error::Add a newly rotated DNSExit API key as repository Actions secret DNSEXIT_DNS_UPDATE_APIKEY."; exit 1; }
-          sudo install -m 700 "$GITHUB_WORKSPACE/ipupdate.sh" /usr/local/sbin/ipupdate.sh
-          sudo install -d -m 0755 /var/log
-          printf 'DNSEXIT_DNS_UPDATE_APIKEY=%q\n' "$DNSEXIT_DNS_UPDATE_APIKEY" | sudo tee /etc/dnsexit-ipupdate.env >/dev/null
-          sudo chmod 600 /etc/dnsexit-ipupdate.env
-          sudo bash -c 'set -a; source /etc/dnsexit-ipupdate.env; set +a; /usr/local/sbin/ipupdate.sh'
-          sudo tee /etc/cron.d/dnsexit-ipupdate >/dev/null <<'CRON'
-          SHELL=/bin/bash
-          PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-          */12 * * * * root set -a; source /etc/dnsexit-ipupdate.env; set +a; /usr/local/sbin/ipupdate.sh
-          CRON
-          sudo chmod 600 /etc/cron.d/dnsexit-ipupdate
-          sudo systemctl restart cron
-          echo "Updated windows10.publicvm.com to this runner's current public IP."
-          echo "Scheduled DNSExit IP refresh every 12 minutes."
 
       - name: Free runner disk space for Windows image
         shell: bash
@@ -388,6 +314,8 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
+          [[ "$RAM_MB" =~ ^[0-9]+$ ]] || { echo "::error::Invalid effective VM RAM value: [$RAM_MB]"; exit 1; }
+          [[ "$RAM_MB" -ge 4096 ]] || { echo "::error::VM RAM is below the supported minimum."; exit 1; }
           # Headless PulseAudio sink provides a host audio backend for the guest HDA device.
           pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
           pactl info >/dev/null
@@ -701,11 +629,11 @@ jobs:
           echo "QEMU Windows VM configured with its 256 MB virtual VGA adapter and Intel HD Audio device."
           echo "QEMU Windows VM and noVNC gateway are ready."
 
-      - name: Expose live Windows setup through DNSExit dynamic DNS
+      - name: Expose live Windows setup through Cloudflare Quick Tunnel
         shell: bash
         run: |
           set -euo pipefail
-          URL="https://windows10.publicvm.com"
+          URL="http://127.0.0.1:6080"
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
           NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
@@ -718,20 +646,10 @@ jobs:
 
           # The guest is still paused here. Bring up the complete browser path
           # before Windows Setup is allowed to execute.
-          SSL_LISTEN=''
-          SSL_SERVER_NAME='_'
-          SSL_CONFIG=''
-          if [[ "${SSL_CERT_READY:-false}" == "true" ]]; then
-            SSL_LISTEN='listen 443 ssl;'
-            SSL_SERVER_NAME='windows10.publicvm.com'
-            SSL_CONFIG='ssl_certificate /etc/nginx/ssl/windows10.publicvm.com/fullchain.crt; ssl_certificate_key /etc/nginx/ssl/windows10.publicvm.com/private.key; ssl_protocols TLSv1.2 TLSv1.3;'
-          fi
           sudo tee /etc/nginx/sites-available/windows-vm >/dev/null <<NGINX
           server {
             listen 6080;
-            ${SSL_LISTEN}
-            server_name ${SSL_SERVER_NAME};
-            ${SSL_CONFIG}
+            server_name _;
             root ${NOVNC_WEB_DIR};
             location /audio/ {
               alias /tmp/win-audio/;
@@ -762,55 +680,39 @@ jobs:
           <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font:14px system-ui}header{height:54px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#20242b}header strong{white-space:nowrap}audio{height:36px;max-width:min(520px,65vw)}#hint{opacity:.75;font-size:12px}iframe{display:block;width:100%;height:calc(100% - 54px);border:0;background:#111}</style></head>
           <body><header><strong>Windows 10</strong><audio id="vm-audio" controls preload="none"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script><script>(()=>{const a=document.getElementById('vm-audio'),u='/audio/live.m3u8';if(a.canPlayType('application/vnd.apple.mpegurl')){a.src=u;}else if(window.Hls&&Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource(u);h.attachMedia(a);}else{document.getElementById('hint').textContent='This browser cannot play the live audio stream.';}})();</script></body></html>
           HTML
-          PUBLIC_URL=''
-          READY=0
-          if [[ "${SSL_CERT_READY:-false}" == "true" ]]; then
-            echo "Checking the custom HTTPS domain while the Windows guest remains paused..."
-            for attempt in $(seq 1 20); do
-              if curl -fsSL --connect-timeout 5 --max-time 10 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
-              echo "Custom domain not ready (attempt $attempt/20)"
-              sleep 3
-            done
-          else
-            echo "::warning::Custom domain HTTPS is unavailable because its SSL certificate did not validate."
+          echo "Starting the Cloudflare Quick Tunnel."
+          CLOUDFLARED="$RUNNER_TEMP/cloudflared"
+          if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$CLOUDFLARED"; then
+            echo "::error::Could not download cloudflared."
+            exit 1
           fi
-          if [[ "$READY" == "1" ]]; then
-            PUBLIC_URL="$URL/"
-            echo "Custom domain is reachable; using https://windows10.publicvm.com."
-          else
-            echo "::warning::Custom domain failed its HTTPS reachability check. Starting Cloudflare Quick Tunnel fallback."
-            echo "::warning::Cloudflare may rate-limit Quick Tunnel creation; the fallback will retry."
-            CLOUDFLARED="$RUNNER_TEMP/cloudflared"
-            if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$CLOUDFLARED"; then
-              echo "::error::Could not download cloudflared; neither the custom domain nor fallback is available."
-              exit 1
-            fi
-            chmod +x "$CLOUDFLARED"
-            TUNNEL_READY=0
-            for tunnel_attempt in 1 2 3; do
-              LOG="$RUNNER_TEMP/cloudflared-${tunnel_attempt}.log"
-              "$CLOUDFLARED" tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
-              TUNNEL_PID=$!
-              echo "$TUNNEL_PID" >/tmp/cloudflared.pid
-              for probe in $(seq 1 40); do
-                TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
-                if [[ -n "$TUNNEL_URL" ]]; then TUNNEL_READY=1; break; fi
-                if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
-                sleep 2
-              done
-              if [[ "$TUNNEL_READY" == "1" ]]; then
+          chmod +x "$CLOUDFLARED"
+          TUNNEL_READY=0
+          PUBLIC_URL=''
+          for tunnel_attempt in 1 2 3; do
+            LOG="$RUNNER_TEMP/cloudflared-$tunnel_attempt.log"
+            "$CLOUDFLARED" tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            TUNNEL_PID=$!
+            echo "$TUNNEL_PID" >/tmp/cloudflared.pid
+            for probe in $(seq 1 40); do
+              TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              if [[ -n "$TUNNEL_URL" ]]; then
+                TUNNEL_READY=1
                 PUBLIC_URL="$TUNNEL_URL/"
                 break
               fi
-              kill "$TUNNEL_PID" 2>/dev/null || true
-              wait "$TUNNEL_PID" 2>/dev/null || true
-              echo "::warning::Cloudflare Quick Tunnel attempt $tunnel_attempt did not provision; waiting 60 seconds before retry."
-              tail -30 "$LOG" || true
-              sleep 60
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+              sleep 2
             done
-            [[ "$TUNNEL_READY" == "1" ]] || { echo "::error::Cloudflare Quick Tunnel could not be provisioned after 3 attempts."; exit 1; }
-            echo "::warning title=Cloudflare fallback active::The custom domain failed; use the temporary Cloudflare URL instead."
-          fi
+            if [[ "$TUNNEL_READY" == "1" ]]; then break; fi
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            wait "$TUNNEL_PID" 2>/dev/null || true
+            echo "::warning::Cloudflare Quick Tunnel attempt $tunnel_attempt did not provision; waiting 60 seconds before retry."
+            tail -30 "$LOG" || true
+            sleep 60
+          done
+          [[ "$TUNNEL_READY" == "1" ]] || { echo "::error::Cloudflare Quick Tunnel could not be provisioned after 3 attempts."; exit 1; }
+          echo "Cloudflare Quick Tunnel is live: $PUBLIC_URL"
           echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           echo "::notice title=Windows 10 live setup desktop::Open $PUBLIC_URL"
           echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
@@ -826,12 +728,12 @@ jobs:
             echo "**Security:** Anyone with this URL can control the VM. Treat it as a password."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Start Windows Setup after the public DNS hostname is live
+      - name: Start Windows Setup after the Cloudflare URL is live
         shell: bash
         run: |
           set -euo pipefail
           [[ -S /tmp/win-monitor.sock ]] || { echo "::error::QEMU monitor socket is missing."; exit 1; }
-          echo "Starting the Windows guest now that the public DNS hostname is reachable and verified."
+          echo "Starting the Windows guest now that the Cloudflare URL is reachable and verified."
           printf 'cont\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null
           if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Sending brief early Enter keypresses to catch the Windows DVD boot prompt..."
@@ -900,20 +802,10 @@ jobs:
           curl --fail --silent http://127.0.0.1:8765/health >/dev/null
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
-          SSL_LISTEN=''
-          SSL_SERVER_NAME='_'
-          SSL_CONFIG=''
-          if [[ "${SSL_CERT_READY:-false}" == "true" ]]; then
-            SSL_LISTEN='listen 443 ssl;'
-            SSL_SERVER_NAME='windows10.publicvm.com'
-            SSL_CONFIG='ssl_certificate /etc/nginx/ssl/windows10.publicvm.com/fullchain.crt; ssl_certificate_key /etc/nginx/ssl/windows10.publicvm.com/private.key; ssl_protocols TLSv1.2 TLSv1.3; ssl_session_cache shared:SSL:10m; ssl_session_timeout 10m;'
-          fi
           sudo tee /etc/nginx/sites-available/windows-vm >/dev/null <<NGINX
           server {
             listen 6080;
-            ${SSL_LISTEN}
-            server_name ${SSL_SERVER_NAME};
-            ${SSL_CONFIG}
+            server_name _;
             root ${NOVNC_WEB_DIR};
             client_max_body_size 8k;
             location = /control { return 302 /control/; }
