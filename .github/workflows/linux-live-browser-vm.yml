@@ -85,14 +85,14 @@ jobs:
           sudo mkdir -p /var/cache/apt/archives
           sudo chown -R "$USER:$USER" /var/cache/apt/archives
 
-      - name: Restore QEMU and browser gateway package cache
-        id: qemu-packages-cache
-        uses: actions/cache/restore@v4
+      - name: Cache QEMU and VNC packages
+        uses: actions/cache@v4
         with:
           path: /var/cache/apt/archives
-          key: linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-v1
+          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/linux-live-browser-vm.yml') }}
           restore-keys: |
             linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-
+            qemu-vnc-apt-${{ runner.os }}-
 
       - name: Install QEMU and browser gateway
         shell: bash
