@@ -1,6 +1,10 @@
 name: Launch Windows 10 Browser VM
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/windows10-browser-vm.yml
   workflow_dispatch:
     inputs:
       windows_iso_url:
@@ -15,16 +19,16 @@ on:
         default: "Pro"
         options: ["Pro"]
       ram_mb:
-        description: VM memory (MB)
+        description: "VM memory in MiB (14336 = 14 GiB / about 14 GB)"
         type: choice
         required: true
-        default: "6144"
+        default: "14336"
         options: ["4096", "6144", "8192", "13312", "14336", "14848"]
       cpu_cores:
         description: VM CPU cores
         type: choice
         required: true
-        default: "2"
+        default: "4"
         options: ["1", "2", "4"]
       resolution:
         description: Requested desktop resolution
@@ -36,13 +40,13 @@ on:
         description: "System disk size (GB); choose 10000 for 100 GB C: plus 10 TB USB E:"
         type: choice
         required: true
-        default: "10000"
+        default: "100"
         options: ["40", "64", "100", "135", "10000"]
       session_minutes:
         description: Session duration
         type: choice
         required: true
-        default: "60"
+        default: "240"
         options: ["30", "60", "120", "240"]
       fresh_install:
         description: Fresh GPT/UEFI install; select once when moving from an older BIOS/MBR disk to 10 TB
@@ -69,19 +73,20 @@ concurrency:
 
 jobs:
   windows10:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-win10-14gb]'))
     name: Windows 10 Pro · Cloud desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      RAM_MB: ${{ inputs.ram_mb }}
-      CPU_CORES: ${{ inputs.cpu_cores }}
-      RESOLUTION: ${{ inputs.resolution }}
-      DISK_GB: ${{ inputs.disk_gb }}
-      FRESH_INSTALL: ${{ inputs.fresh_install }}
-      SESSION_MINUTES: ${{ inputs.session_minutes }}
-      ISO_URL: ${{ inputs.windows_iso_url }}
-      TOUCH_CONTROLS: ${{ inputs.touch_controls }}
-      FULLSCREEN: ${{ inputs.fullscreen }}
+      RAM_MB: ${{ inputs.ram_mb || '14336' }}
+      CPU_CORES: ${{ inputs.cpu_cores || '4' }}
+      RESOLUTION: ${{ inputs.resolution || '1280x720' }}
+      DISK_GB: ${{ inputs.disk_gb || '100' }}
+      FRESH_INSTALL: ${{ inputs.fresh_install || 'false' }}
+      SESSION_MINUTES: ${{ inputs.session_minutes || '240' }}
+      ISO_URL: ${{ inputs.windows_iso_url || 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=9a677dc2-a5b4-4159-ad43-09a802487d2e&P1=1796474117&P2=602&P3=2&P4=gCi5sX%2fRn5%2byGqKzyOppVYV%2f4PLwDxpedUYeOspPvj9ZBV230bAYAYFqT9owrdk5dMA3QoV6GC5CD2cClCwY9Qm0QuMT3r1TTMkUjlzuc%2b3LTDrYqa2DVLjW%2fJc%2fLuwqu5ev4VH6lSBR7dQEAL6zPE1v%2blL3qdEBz61uS94bfdvQOuk%2bU6oVPMbGJakuAa3WU6JBi%2b4a1T%2bFeYdryWr%2baNgR8ZrAg0IQKErZvxhd2Sp5RuIyXG8yYsO5kPihPuk%2fxiXZyR4vKcoHwEpXfTYxxcqOzfYY%2ba8m6A6PqKz2cTHSVOvklYfBHjxdI9OG9Eq%2bDZa65k5Oc6xjnEOKcVy7Lw%3d%3d' }}
+      TOUCH_CONTROLS: ${{ inputs.touch_controls || 'true' }}
+      FULLSCREEN: ${{ inputs.fullscreen || 'true' }}
     steps:
       - name: Checkout VM control panel
         uses: actions/checkout@v4
