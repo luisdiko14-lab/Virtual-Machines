@@ -572,6 +572,8 @@ jobs:
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
+          [[ "$RAM_MB" =~ ^[0-9]+$ ]] || { echo "::error::Invalid effective VM RAM value: [$RAM_MB]"; exit 1; }
+          [[ "$RAM_MB" -ge 4096 ]] || { echo "::error::VM RAM is below the supported minimum."; exit 1; }
           # Headless PulseAudio sink provides a host audio backend for the guest HDA device.
           pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
           pactl info >/dev/null
