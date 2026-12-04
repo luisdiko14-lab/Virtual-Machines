@@ -401,7 +401,10 @@ jobs:
                 ;;
               dos|mbr)
                 WINDOWS_UEFI_MODE=false
-                echo "Detected MBR partition table: selecting SeaBIOS/legacy boot."
+                ACTIVE_PARTITIONS="$(jq -r '[.partitiontable.partitions[]? | select(.bootable == true)] | length' <<<"$PARTITION_JSON")"
+                echo "MBR active/bootable partitions: $ACTIVE_PARTITIONS"
+                [[ "$ACTIVE_PARTITIONS" -gt 0 ]] || { echo "::error::Restored MBR disk has no active boot partition; SeaBIOS cannot boot a standard Windows MBR installation."; exit 1; }
+                echo "Detected MBR + active partition: selecting SeaBIOS/legacy boot."
                 ;;
               *)
                 echo "::error::Restored disk has no recognizable GPT/MBR partition table (label: $PARTITION_LABEL). Disk may be blank or damaged."
@@ -785,6 +788,12 @@ jobs:
               tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
               SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
               echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              if grep -Eiq 'Boot failed: not a bootable disk|No bootable device|Operating system not found|Reboot and Select proper Boot device' /tmp/win-screen.txt; then
+                echo "::error::Firmware displayed a no-bootable-disk error. Review the earlier partition-table and firmware diagnostics; the restored disk may have a missing bootloader or an incompatible firmware layout."
+                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
+                cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
+                exit 1
+              fi
               if grep -Eiq 'Windows could not complete the installation|Windows cannot complete the installation|The computer restarted unexpectedly|Windows Setup could not configure Windows' /tmp/win-screen.txt; then
                 echo "::error::Windows Setup reported a first-boot installation failure."
                 cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
