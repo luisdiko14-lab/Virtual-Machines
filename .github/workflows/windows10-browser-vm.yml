@@ -158,7 +158,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg; then
               installed=1
               break
             fi
@@ -488,6 +488,11 @@ jobs:
           fi
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
+          # VNC has no audio channel. Stream the PulseAudio monitor to the browser as HLS.
+          AUDIO_DIR="$RUNNER_TEMP/win-audio"
+          mkdir -p "$AUDIO_DIR"
+          (parec --device=vm_audio.monitor --format=s16le --rate=44100 --channels=2 2>/tmp/win-parec.log | ffmpeg -hide_banner -loglevel warning -f s16le -ar 44100 -ac 2 -i pipe:0 -vn -c:a aac -b:a 128k -f hls -hls_time 2 -hls_list_size 8 -hls_flags delete_segments+append_list+omit_endlist "$AUDIO_DIR/live.m3u8") >/tmp/win-audio-ffmpeg.log 2>&1 &
+          echo $! >/tmp/win-audio.pid
           if [[ "${WINDOWS_UEFI_MODE:-false}" == "true" ]]; then
             [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::UEFI variable store missing."; exit 1; }
             UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide")
@@ -555,6 +560,12 @@ jobs:
             listen 6080;
             server_name _;
             root ${NOVNC_WEB_DIR};
+            location /audio/ {
+              alias /tmp/win-audio/;
+              add_header Cache-Control "no-store";
+              add_header Access-Control-Allow-Origin "*";
+              types { application/vnd.apple.mpegurl m3u8; video/mp2t ts; }
+            }
             location /websockify {
               proxy_pass http://127.0.0.1:6081;
               proxy_http_version 1.1;
@@ -571,7 +582,14 @@ jobs:
           sudo systemctl restart nginx
           curl --fail --silent --max-time 10 http://127.0.0.1:6080/vnc.html >/dev/null
 
-          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          # Put a browser audio player beside the noVNC desktop.
+          cat > "$NOVNC_WEB_DIR/index.html" <<'HTML'
+          <!doctype html>
+          <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows 10 Cloud Desktop</title>
+          <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font:14px system-ui}header{height:54px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#20242b}header strong{white-space:nowrap}audio{height:36px;max-width:min(520px,65vw)}#hint{opacity:.75;font-size:12px}iframe{display:block;width:100%;height:calc(100% - 54px);border:0;background:#111}</style></head>
+          <body><header><strong>Windows 10</strong><audio controls preload="none" src="/audio/live.m3u8"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe></body></html>
+          HTML
+          PUBLIC_URL="$URL/"
           echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           echo "Checking the public browser route while the Windows guest remains paused..."
           READY=0
