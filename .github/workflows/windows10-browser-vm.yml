@@ -104,7 +104,7 @@ jobs:
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
-          [[ "$ISO_HOST" == "software-download.microsoft.com" || "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
+          [[ "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
           [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
           TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
           MIN_HOST_RAM_MB=4096
@@ -344,11 +344,22 @@ jobs:
           export PULSE_SINK=vm_audio
           mkdir -p "$WORK"
           RESTORED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
-          if [[ "$DISK_GB" != "10000" && -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
+          # The 10 TB configuration uses a GPT/UEFI-compatible Windows system disk
+          # even on its first run. Restored UEFI disks reuse their saved NVRAM;
+          # fresh installs start from Microsoft's Secure Boot variable template.
+          if [[ "$DISK_GB" == "10000" || -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
             WINDOWS_UEFI_MODE=true
             echo "WINDOWS_UEFI_MODE=true" >> "$GITHUB_ENV"
             CODE_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.fd" -print -quit)"
             [[ -n "$CODE_FD" ]] || { echo "::error::OVMF UEFI code firmware not found."; exit 1; }
+            if [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
+              cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"
+            else
+              VARS_TEMPLATE="/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
+              [[ -s "$VARS_TEMPLATE" ]] || { echo "::error::Microsoft Secure Boot OVMF variable template not found."; exit 1; }
+              cp "$VARS_TEMPLATE" "$WORK/OVMF_VARS.fd"
+              echo "Initialized fresh Windows 10 UEFI NVRAM with Microsoft Secure Boot keys."
+            fi
             echo "OVMF_CODE_FD=$CODE_FD" >> "$GITHUB_ENV"
           fi
           if [[ -s "$RESTORED_DISK" ]]; then
@@ -356,8 +367,6 @@ jobs:
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
             if [[ "$DISK_GB" == "10000" ]]; then
               cp "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" "$WORK/windows10-data.qcow2"
-            elif [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
-              cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"
             fi
             CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows10.qcow2" | jq -r '."virtual-size"')"
             REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
@@ -897,7 +906,7 @@ jobs:
             /tmp/win-qemu.log
             /tmp/win-websockify.log
             /tmp/windows-control.log
-            /tmp/win-cloudflared.log
+            /tmp/win-cloudflared-attempt-*.log
             ${{ runner.temp }}/win10/autounattend.xml
             ${{ runner.temp }}/windows10-setup-error.ppm
             ${{ runner.temp }}/windows10-setup-error.txt
