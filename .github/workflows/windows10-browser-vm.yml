@@ -484,7 +484,12 @@ jobs:
               </component>
             </settings>
             <settings pass="specialize">
-              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN10-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
+              <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                                <RunSynchronous>
+                                  <RunSynchronousCommand wcm:action="add"><Order>1</Order><Description>Install VirtIO network driver</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\NetKVM\w10\amd64\netkvm.inf pnputil.exe /add-driver %D:\NetKVM\*.inf /subdirs /install"</Path></RunSynchronousCommand>
+                                </RunSynchronous>
+                              </component>
+                              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN10-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
             </settings>
             <settings pass="oobeSystem">
               <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
@@ -567,6 +572,18 @@ jobs:
             echo "Saved Windows installation restored; skipping unattended setup media creation."
           fi
 
+      - name: Download VirtIO network driver ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win10"
+          mkdir -p "$WORK"
+          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 600 \
+            https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso \
+            -o "$WORK/virtio-win.iso"
+          file "$WORK/virtio-win.iso" | grep -Eiq 'ISO 9660|bootable' || { echo "::error::VirtIO driver download is not a valid ISO."; exit 1; }
+          echo "Downloaded VirtIO network driver ISO."
+          
       - name: Start Windows 10 VM and noVNC gateway
         shell: bash
         run: |
@@ -608,6 +625,8 @@ jobs:
             QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows10-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
             echo "Attached the separate 10 TiB virtual USB disk; Windows initializes it as E: on first logon."
           fi
+          # E1000 remains as a compatibility fallback; VirtIO-Net is the high-performance adapter.
+          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1 -device virtio-net-pci,netdev=net1)
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           # Keep the guest paused until the public browser URL is verified and published.
           qemu-system-x86_64 -S "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
