@@ -106,13 +106,78 @@ jobs:
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
           [[ "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
           [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
-          TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-          MIN_HOST_RAM_MB=4096
-          [[ "$RAM_MB" == "13312" ]] && MIN_HOST_RAM_MB=2048
-          [[ "$RAM_MB" == "14336" ]] && MIN_HOST_RAM_MB=1024
-          [[ "$RAM_MB" == "14848" ]] && MIN_HOST_RAM_MB=768
-          [[ "$RAM_MB" -le $((TOTAL_RAM_MB-MIN_HOST_RAM_MB)) ]] || { echo "::error::Selected RAM leaves less than ${MIN_HOST_RAM_MB} MB for Linux."; exit 1; }
+          # GitHub-hosted runners expose host RAM through /proc/meminfo, which can
+          # be larger than the memory actually assigned to the runner container.
+          # Use the cgroup limit/current usage when available, then retain 3 GiB
+          # for Ubuntu, QEMU overhead, VNC, audio, nginx, and the tunnel.
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import os
+          from pathlib import Path
+
+          mib = 1024 * 1024
+          limits = []
+          for path in ("/sys/fs/cgroup/memory.max",
+                       "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+              try:
+                  raw = Path(path).read_text().strip()
+                  if raw != "max":
+                      value = int(raw)
+                      if value < (1 << 60):
+                          limits.append(value)
+              except (OSError, ValueError):
+                  pass
+
+          usage = 0
+          for path in ("/sys/fs/cgroup/memory.current",
+                       "/sys/fs/cgroup/memory/memory.usage_in_bytes"):
+              try:
+                  usage = int(Path(path).read_text().strip())
+                  break
+              except (OSError, ValueError):
+                  pass
+
+          available = None
+          try:
+              for line in Path("/proc/meminfo").read_text().splitlines():
+                  if line.startswith("MemAvailable:"):
+                      available = int(line.split()[1]) * 1024
+                      break
+          except OSError:
+              pass
+
+          ceilings = []
+          if limits:
+              ceilings.append(max(0, min(limits) - usage))
+          if available is not None:
+              ceilings.append(available)
+          if not ceilings:
+              raise SystemExit("Could not determine runner memory capacity safely.")
+
+          effective_mb = min(ceilings) // mib
+          reserve_mb = 3072
+          safe_budget_mb = effective_mb - reserve_mb
+          supported = [4096, 6144, 8192, 13312, 14336, 14848]
+          safe_choices = [value for value in supported if value <= safe_budget_mb]
+          if not safe_choices:
+              raise SystemExit(
+                  f"Runner has about {effective_mb} MiB available; after reserving "
+                  f"{reserve_mb} MiB for Linux and VM services, even the 4096 MiB "
+                  "minimum VM setting is unsafe."
+              )
+
+          requested = int(os.environ["RAM_MB"])
+          effective_vm_mb = max(value for value in safe_choices if value <= requested)               if any(value <= requested for value in safe_choices) else min(safe_choices)
+          if effective_vm_mb != requested:
+              print(
+                  f"::warning::Requested VM RAM {requested} MiB exceeds safe runner "
+                  f"capacity. Automatically reducing it to {effective_vm_mb} MiB "
+                  f"(runner available: {effective_mb} MiB; reserved for host: "
+                  f"{reserve_mb} MiB)."
+              )
+          print(f"RAM_MB={effective_vm_mb}")
+          PY
           RAM_GIB=$(awk -v mb="$RAM_MB" 'BEGIN { printf "%.1f", mb/1024 }')
+          echo "Effective Windows VM RAM: ${RAM_GIB} GiB (${RAM_MB} MiB); runner host reserve: 3 GiB."
           echo "Windows 10 Pro: ${RAM_GIB} GiB (${RAM_MB} MiB) RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
