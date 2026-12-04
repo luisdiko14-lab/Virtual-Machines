@@ -626,7 +626,7 @@ jobs:
             echo "Attached the separate 10 TiB virtual USB disk; Windows initializes it as E: on first logon."
           fi
           # E1000 remains as a compatibility fallback; VirtIO-Net is the high-performance adapter.
-          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1 -device virtio-net-pci,netdev=net1)
+          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1)
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           # Keep the guest paused until the public browser URL is verified and published.
           qemu-system-x86_64 -S "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
