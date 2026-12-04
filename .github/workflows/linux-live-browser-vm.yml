@@ -85,13 +85,14 @@ jobs:
           sudo mkdir -p /var/cache/apt/archives
           sudo chown -R "$USER:$USER" /var/cache/apt/archives
 
-      - name: Cache QEMU and VNC packages
+      - name: Restore QEMU and browser gateway package cache
+        id: qemu-packages-cache
         uses: actions/cache/restore@v4
         with:
           path: /var/cache/apt/archives
-          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/linux-live-browser-vm.yml') }}
+          key: linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-v1
           restore-keys: |
-            qemu-vnc-apt-${{ runner.os }}-
+            linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-
 
       - name: Install QEMU and browser gateway
         shell: bash
@@ -117,12 +118,12 @@ jobs:
             exit 1
           fi
 
-      - name: Save QEMU and VNC package cache
-        if: success()
+      - name: Save QEMU and browser gateway package cache
+        if: success() && steps.qemu-packages-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /var/cache/apt/archives
-          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/linux-live-browser-vm.yml') }}
+          key: linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-v1
 
       - name: Free runner disk space
         shell: bash
