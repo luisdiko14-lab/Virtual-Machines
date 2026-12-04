@@ -388,7 +388,12 @@ jobs:
               </component>
             </settings>
             <settings pass="specialize">
-              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN11-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
+              <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                                <RunSynchronous>
+                                  <RunSynchronousCommand wcm:action="add"><Order>1</Order><Description>Install VirtIO network driver</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\NetKVM\w10\amd64\netkvm.inf pnputil.exe /add-driver %D:\NetKVM\*.inf /subdirs /install"</Path></RunSynchronousCommand>
+                                </RunSynchronous>
+                              </component>
+                              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN11-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
             </settings>
             <settings pass="oobeSystem">
               <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
@@ -449,6 +454,18 @@ jobs:
           genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
           echo "Created ${DISK_GB}GB sparse Windows 11 $EDITION VM disk and unattended setup answer media."
 
+      - name: Download VirtIO network driver ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win11"
+          mkdir -p "$WORK"
+          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 600 \
+            https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso \
+            -o "$WORK/virtio-win.iso"
+          file "$WORK/virtio-win.iso" | grep -Eiq 'ISO 9660|bootable' || { echo "::error::VirtIO driver download is not a valid ISO."; exit 1; }
+          echo "Downloaded VirtIO network driver ISO."
+          
       - name: Start Windows 11 VM and noVNC gateway
         shell: bash
         run: |
@@ -461,6 +478,8 @@ jobs:
             echo "Booting Windows Setup from the installation ISO."
             QEMU_ARGS=(-name Windows11Cloud -machine q35,smm=on,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd -drive "if=pflash,format=raw,unit=1,file=$WORK/OVMF_VARS.fd" -global driver=cfi.pflash01,property=secure,value=on -drive "file=$WORK/windows11.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows11.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
+          # E1000 remains as a compatibility fallback; VirtIO-Net is the high-performance adapter.
+          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1 -device virtio-net-pci,netdev=net1)
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           qemu-system-x86_64 "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
           echo $! >/tmp/win-qemu.pid
