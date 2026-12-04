@@ -82,9 +82,29 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-utils
-          qemu-img create -f qcow2 -o preallocation=off "$GITHUB_WORKSPACE/windows10-data-1tb.qcow2" 1T
-          qemu-img info --output=json "$GITHUB_WORKSPACE/windows10-data-1tb.qcow2" > "$RUNNER_TEMP/data-disk-info.json"
+          sudo apt-get install -y --no-install-recommends qemu-utils parted ntfs-3g
+          DATA_DISK="$GITHUB_WORKSPACE/windows10-data-1tb.qcow2"
+          qemu-img create -f qcow2 -o preallocation=off "$DATA_DISK" 1T
+          # Pre-format the separate disk so existing Windows snapshots can mount it too.
+          sudo modprobe nbd max_part=16
+          sudo qemu-nbd --connect=/dev/nbd0 "$DATA_DISK"
+          cleanup_data_nbd() { sudo qemu-nbd --disconnect /dev/nbd0 >/dev/null 2>&1 || true; }
+          trap cleanup_data_nbd EXIT
+          sudo parted -s /dev/nbd0 mklabel gpt mkpart primary ntfs 1MiB 100%
+          sudo partprobe /dev/nbd0
+          sudo udevadm settle
+          for attempt in $(seq 1 20); do
+            [[ -b /dev/nbd0p1 ]] && break
+            sleep 1
+            sudo partprobe /dev/nbd0 || true
+            sudo udevadm settle
+          done
+          [[ -b /dev/nbd0p1 ]] || { echo "The optional data disk partition did not appear."; exit 1; }
+          sudo mkfs.ntfs -F -L Data /dev/nbd0p1
+          cleanup_data_nbd
+          trap - EXIT
+          qemu-img check "$DATA_DISK"
+          qemu-img info --output=json "$DATA_DISK" > "$RUNNER_TEMP/data-disk-info.json"
           python3 - "$RUNNER_TEMP/data-disk-info.json" <<'PY'
           import json, sys
           info = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -579,7 +599,7 @@ jobs:
           fi
           FIRST_LOGON_COMMANDS='<FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Initialize the 10 TB USB disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand bQBvAHUAbgB0AHYAbwBsACAARQA6ACAALwBkADsAIABHAGUAdAAtAEQAaQBzAGsAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABfAC4ATgB1AG0AYgBlAHIAIAAtAG4AZQAgADAAIAAtAGEAbgBkACAAJABfAC4AUwBpAHoAZQAgAC0AZwB0ACAAOQBUAEIAIAAtAGEAbgBkACAAJABfAC4AUABhAHIAdABpAHQAaQBvAG4AUwB0AHkAbABlACAALQBlAHEAIAAnAFIAQQBXACcAIAB9ACAAfAAgAEkAbgBpAHQAaQBhAGwAaQB6AGUALQBEAGkAcwBrACAALQBQAGEAcgB0AGkAdABpAG8AbgBTAHQAeQBsAGUAIABHAFAAVAAgAC0AUABhAHMAcwBUAGgAcgB1ACAAfAAgAE4AZQB3AC0AUABhAHIAdABpAHQAaQBvAG4AIAAtAFUAcwBlAE0AYQB4AGkAbQB1AG0AUwBpAHoAZQAgAC0ARAByAGkAdgBlAEwAZQB0AHQAZQByACAARQAgAHwAIABGAG8AcgBtAGEAdAAtAFYAbwBsAHUAbQBlACAALQBGAGkAbABlAFMAeQBzAHQAZQBtACAATgBUAEYAUwAgAC0ATgBlAHcARgBpAGwAZQBTAHkAcwB0AGUAbQBMAGEAYgBlAGwAIABVAFMAQgAgAC0AQwBvAG4AZgBpAHIAbQA6ACQAZgBhAGwAcwBlAA==</CommandLine></SynchronousCommand></FirstLogonCommands>'
           if [[ "$DISK_GB" != "10000" ]]; then
-            DATA_DISK_PS='$ErrorActionPreference="Stop"; $disk=$null; for ($attempt=0; $attempt -lt 30 -and -not $disk; $attempt++) { $disk=Get-Disk | Where-Object { $_.Number -ne 0 -and $_.Size -ge 900GB -and $_.Size -lt 2TB } | Select-Object -First 1; if (-not $disk) { Start-Sleep -Seconds 2 } }; if ($disk -and $disk.PartitionStyle -eq "RAW") { $optical=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($optical -and $optical.DriveType -eq "CD-ROM") { mountvol E: /D 2>$null | Out-Null }; Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -DriveLetter E | Format-Volume -FileSystem NTFS -NewFileSystemLabel "Data" -Confirm:$false | Out-Null }; $volume=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($volume -and $volume.FileSystem -eq "NTFS" -and $volume.FileSystemLabel -eq "Data") { Unregister-ScheduledTask -TaskName "InitializeOptionalDataDisk" -Confirm:$false -ErrorAction SilentlyContinue }'
+            DATA_DISK_PS='$ErrorActionPreference="Stop"; $disk=$null; for ($attempt=0; $attempt -lt 30 -and -not $disk; $attempt++) { $disk=Get-Disk | Where-Object { $_.Number -ne 0 -and $_.Size -ge 900GB -and $_.Size -lt 2TB } | Select-Object -First 1; if (-not $disk) { Start-Sleep -Seconds 2 } }; if ($disk -and $disk.PartitionStyle -eq "RAW") { $optical=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($optical -and $optical.DriveType -eq "CD-ROM") { mountvol E: /D 2>$null | Out-Null }; Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -DriveLetter E | Format-Volume -FileSystem NTFS -NewFileSystemLabel "Data" -Confirm:$false | Out-Null } elseif ($disk) { $partition=Get-Partition -DiskNumber $disk.Number | Select-Object -First 1; $e=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($partition -and $partition.DriveLetter -ne "E" -and (-not $e -or $e.DriveType -eq "CD-ROM")) { if ($e) { mountvol E: /D 2>$null | Out-Null }; Set-Partition -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber -NewDriveLetter E } }; $volume=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($volume -and $volume.FileSystem -eq "NTFS" -and $volume.FileSystemLabel -eq "Data") { Unregister-ScheduledTask -TaskName "InitializeOptionalDataDisk" -Confirm:$false -ErrorAction SilentlyContinue }'
             DATA_DISK_B64="$(printf '%s' "$DATA_DISK_PS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)"
             DATA_DISK_WRAPPER_PS="$(cat <<PS
             \$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64'
