@@ -4,10 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       windows_iso_url:
-        description: Microsoft Windows 10 22H2 English x64 ISO (temporary signed URL; may expire)
+        description: Direct HTTPS Windows 10 x64 ISO URL from Microsoft's download flow (signed URLs expire)
         type: string
         required: true
-        default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=9a677dc2-a5b4-4159-ad43-09a802487d2e&P1=1796474117&P2=602&P3=2&P4=gCi5sX%2fRn5%2byGqKzyOppVYV%2f4PLwDxpedUYeOspPvj9ZBV230bAYAYFqT9owrdk5dMA3QoV6GC5CD2cClCwY9Qm0QuMT3r1TTMkUjlzuc%2b3LTDrYqa2DVLjW%2fJc%2fLuwqu5ev4VH6lSBR7dQEAL6zPE1v%2blL3qdEBz61uS94bfdvQOuk%2bU6oVPMbGJakuAa3WU6JBi%2b4a1T%2bFeYdryWr%2baNgR8ZrAg0IQKErZvxhd2Sp5RuIyXG8yYsO5kPihPuk%2fxiXZyR4vKcoHwEpXfTYxxcqOzfYY%2ba8m6A6PqKz2cTHSVOvklYfBHjxdI9OG9Eq%2bDZa65k5Oc6xjnEOKcVy7Lw%3d%3d'
       edition:
         description: Windows edition
         type: choice
@@ -70,6 +69,7 @@ concurrency:
 jobs:
   prepare-data-disk:
     name: Optional 1 TB data disk (E:)
+    if: inputs.disk_gb != '10000'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -147,7 +147,7 @@ jobs:
     needs: [prepare-data-disk]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
       RAM_MB: ${{ inputs.ram_mb == '14 GB' && '14336' || inputs.ram_mb || '14336' }}
       CPU_CORES: ${{ inputs.cpu_cores || '4' }}
@@ -155,9 +155,9 @@ jobs:
       DISK_GB: ${{ inputs.disk_gb || '100' }}
       FRESH_INSTALL: ${{ inputs.fresh_install || 'false' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '240' }}
-      ISO_URL: ${{ inputs.windows_iso_url || 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=9a677dc2-a5b4-4159-ad43-09a802487d2e&P1=1796474117&P2=602&P3=2&P4=gCi5sX%2fRn5%2byGqKzyOppVYV%2f4PLwDxpedUYeOspPvj9ZBV230bAYAYFqT9owrdk5dMA3QoV6GC5CD2cClCwY9Qm0QuMT3r1TTMkUjlzuc%2b3LTDrYqa2DVLjW%2fJc%2fLuwqu5ev4VH6lSBR7dQEAL6zPE1v%2blL3qdEBz61uS94bfdvQOuk%2bU6oVPMbGJakuAa3WU6JBi%2b4a1T%2bFeYdryWr%2baNgR8ZrAg0IQKErZvxhd2Sp5RuIyXG8yYsO5kPihPuk%2fxiXZyR4vKcoHwEpXfTYxxcqOzfYY%2ba8m6A6PqKz2cTHSVOvklYfBHjxdI9OG9Eq%2bDZa65k5Oc6xjnEOKcVy7Lw%3d%3d' }}
-      TOUCH_CONTROLS: ${{ inputs.touch_controls || 'true' }}
-      FULLSCREEN: ${{ inputs.fullscreen || 'true' }}
+      ISO_URL: ${{ inputs.windows_iso_url }}
+      TOUCH_CONTROLS: ${{ inputs.touch_controls }}
+      FULLSCREEN: ${{ inputs.fullscreen }}
     steps:
       - name: Checkout VM control panel
         uses: actions/checkout@v4
@@ -199,8 +199,11 @@ jobs:
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
-          [[ "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
-          [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
+          [[ "$ISO_HOST" == "microsoft.com" || "$ISO_HOST" == *.microsoft.com ]] || { echo "::error::ISO host must be Microsoft."; exit 1; }
+          HOST_CPUS="$(nproc)"
+          if (( CPU_CORES > HOST_CPUS )); then
+            echo "::warning::The VM requests $CPU_CORES vCPUs but this runner exposes $HOST_CPUS logical CPUs. QEMU will overcommit the host CPUs; performance may be lower under load."
+          fi
           # GitHub-hosted runners expose host RAM through /proc/meminfo, which can
           # be larger than the memory actually assigned to the runner container.
           # Use the cgroup limit/current usage when available, then retain 1.2 GiB
@@ -454,7 +457,10 @@ jobs:
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
           mkdir -p "$WORK"
-          curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$WORK/windows10.iso"
+          EFFECTIVE_ISO_URL="$(curl --fail --location --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 --write-out '%{url_effective}' "$ISO_URL" -o "$WORK/windows10.iso")"
+          EFFECTIVE_ISO_HOST="$(python3 -c 'import sys,urllib.parse; print((urllib.parse.urlparse(sys.argv[1]).hostname or "").lower())' "$EFFECTIVE_ISO_URL")"
+          [[ "$EFFECTIVE_ISO_HOST" == "microsoft.com" || "$EFFECTIVE_ISO_HOST" == *.microsoft.com ]] || { echo "::error::Microsoft ISO download redirected outside a microsoft.com domain."; exit 1; }
+          echo "Verified final ISO download host: $EFFECTIVE_ISO_HOST"
           SIZE=$(stat -c%s "$WORK/windows10.iso")
           [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 10 ISO. Check the direct Microsoft download link."; file "$WORK/windows10.iso"; exit 1; }
           sudo mkdir -p /mnt/win10iso
@@ -600,8 +606,13 @@ jobs:
           FIRST_LOGON_COMMANDS='<FirstLogonCommands><SynchronousCommand wcm:action="add"><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand bQBvAHUAbgB0AHYAbwBsACAARQA6ACAALwBkADsAIABHAGUAdAAtAEQAaQBzAGsAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABfAC4ATgB1AG0AYgBlAHIAIAAtAG4AZQAgADAAIAAtAGEAbgBkACAAJABfAC4AUwBpAHoAZQAgAC0AZwB0ACAAOQBUAEIAIAAtAGEAbgBkACAAJABfAC4AUABhAHIAdABpAHQAaQBvAG4AUwB0AHkAbABlACAALQBlAHEAIAAnAFIAQQBXACcAIAB9ACAAfAAgAEkAbgBpAHQAaQBhAGwAaQB6AGUALQBEAGkAcwBrACAALQBQAGEAcgB0AGkAdABpAG8AbgBTAHQAeQBsAGUAIABHAFAAVAAgAC0AUABhAHMAcwBUAGgAcgB1ACAAfAAgAE4AZQB3AC0AUABhAHIAdABpAHQAaQBvAG4AIAAtAFUAcwBlAE0AYQB4AGkAbQB1AG0AUwBpAHoAZQAgAC0ARAByAGkAdgBlAEwAZQB0AHQAZQByACAARQAgAHwAIABGAG8AcgBtAGEAdAAtAFYAbwBsAHUAbQBlACAALQBGAGkAbABlAFMAeQBzAHQAZQBtACAATgBUAEYAUwAgAC0ATgBlAHcARgBpAGwAZQBTAHkAcwB0AGUAbQBMAGEAYgBlAGwAIABVAFMAQgAgAC0AQwBvAG4AZgBpAHIAbQA6ACQAZgBhAGwAcwBlAA==</CommandLine><Description>Initialize the 10 TB USB disk as E:</Description><Order>1</Order></SynchronousCommand></FirstLogonCommands>'
           if [[ "$DISK_GB" != "10000" ]]; then
             DATA_DISK_PS='$ErrorActionPreference="Stop"; $disk=$null; for ($attempt=0; $attempt -lt 30 -and -not $disk; $attempt++) { $disk=Get-Disk | Where-Object { $_.Number -ne 0 -and $_.Size -ge 900GB -and $_.Size -lt 2TB } | Select-Object -First 1; if (-not $disk) { Start-Sleep -Seconds 2 } }; if ($disk -and $disk.PartitionStyle -eq "RAW") { $optical=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($optical -and $optical.DriveType -eq "CD-ROM") { mountvol E: /D 2>$null | Out-Null }; Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -DriveLetter E | Format-Volume -FileSystem NTFS -NewFileSystemLabel "Data" -Confirm:$false | Out-Null } elseif ($disk) { $partition=Get-Partition -DiskNumber $disk.Number | Select-Object -First 1; $e=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($partition -and $partition.DriveLetter -ne "E" -and (-not $e -or $e.DriveType -eq "CD-ROM")) { if ($e) { mountvol E: /D 2>$null | Out-Null }; Set-Partition -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber -NewDriveLetter E } }; $volume=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($volume -and $volume.FileSystem -eq "NTFS" -and $volume.FileSystemLabel -eq "Data") { Unregister-ScheduledTask -TaskName "InitializeOptionalDataDisk" -Confirm:$false -ErrorAction SilentlyContinue }'
-            DATA_DISK_B64="$(printf '%s' "$DATA_DISK_PS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)"
-            FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command &quot;\$action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64'; \$trigger=New-ScheduledTaskTrigger -AtStartup; Register-ScheduledTask -TaskName 'InitializeOptionalDataDisk' -Action \$action -Trigger \$trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null; Start-ScheduledTask -TaskName 'InitializeOptionalDataDisk'&quot;</CommandLine><Description>Initialize optional 1 TB data disk as E:</Description><Order>1</Order></SynchronousCommand></FirstLogonCommands>"
+            FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command &quot;\$src=Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=5' | ForEach-Object { Join-Path \$_.DeviceID 'InitializeOptionalDataDisk.ps1' } | Where-Object { Test-Path \$_ } | Select-Object -First 1; if (\$src) { \$dest='C:\\ProgramData\\InitializeOptionalDataDisk.ps1'; Copy-Item -LiteralPath \$src -Destination \$dest -Force; \$action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\\ProgramData\\InitializeOptionalDataDisk.ps1'; \$trigger=New-ScheduledTaskTrigger -AtStartup; Register-ScheduledTask -TaskName 'InitializeOptionalDataDisk' -Action \$action -Trigger \$trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null; Start-ScheduledTask -TaskName 'InitializeOptionalDataDisk' }&quot;</CommandLine><Description>Initialize optional 1 TB data disk as E:</Description><Order>1</Order></SynchronousCommand></FirstLogonCommands>"
+          fi
+          mkdir -p "$WORK/answer"
+          if [[ -n "${DATA_DISK_PS:-}" ]]; then
+            printf '%s\n' "$DATA_DISK_PS" > "$WORK/answer/InitializeOptionalDataDisk.ps1"
+            chmod 0644 "$WORK/answer/InitializeOptionalDataDisk.ps1"
+            echo "Staged optional 1 TB disk initializer on answer media instead of embedding it in XML."
           fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
@@ -638,6 +649,7 @@ jobs:
           echo "Validating generated Windows unattended answer XML and disk layout..."
           python3 - "$WORK/autounattend.xml" "$INSTALL_PARTITION" "$DISK_GB" "$WINDOWS_UEFI_MODE" <<'PY'
           import sys
+          from pathlib import Path
           import xml.etree.ElementTree as ET
 
           path, install_partition, disk_gb = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
@@ -724,8 +736,18 @@ jobs:
                   )
               if command.get("{http://schemas.microsoft.com/WMIConfig/2002/State}action") != "add":
                   raise SystemExit("FirstLogonCommands SynchronousCommand is missing wcm:action='add'.")
+              command_line = command.findtext("u:CommandLine", default="", namespaces=ns)
+              if len(command_line) > 1024:
+                  raise SystemExit(
+                      f"FirstLogonCommands CommandLine is {len(command_line)} characters; Microsoft max is 1024."
+                  )
 
-          print("Unattended XML is well-formed; disk layout, oobeSystem schema order, and FirstLogonCommands validated.")
+          if disk_gb != 10000:
+              script_path = Path(path).parent / "answer" / "InitializeOptionalDataDisk.ps1"
+              if not script_path.is_file() or script_path.stat().st_size == 0:
+                  raise SystemExit("The optional 1 TB disk initializer is missing from answer media.")
+
+          print("Unattended XML is well-formed; disk layout, oobeSystem schema order, FirstLogonCommands, and command-line limits validated.")
           PY
           mkdir -p "$WORK/answer"
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
@@ -762,6 +784,17 @@ jobs:
           fi
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
+          AUDIO_HELP="$(qemu-system-x86_64 -audiodev help 2>&1 || true)"
+          AUDIO_ARGS=()
+          AUDIO_ENABLED=false
+          if grep -Eiq '(^|[[:space:],])pa([[:space:],]|$)' <<<"$AUDIO_HELP"; then
+            AUDIO_ARGS=(-audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0)
+            AUDIO_ENABLED=true
+            echo "QEMU PulseAudio backend is available; VM audio will be streamed to the browser."
+          else
+            echo "::warning::This QEMU build has no PulseAudio backend. Windows will start without VM audio; the browser desktop remains available."
+          fi
+          echo "AUDIO_ENABLED=$AUDIO_ENABLED" >> "$GITHUB_ENV"
           # VNC has no audio channel. Stream the PulseAudio monitor to the browser as HLS.
           AUDIO_DIR="/tmp/win-audio"
           mkdir -p "$AUDIO_DIR"
@@ -772,17 +805,17 @@ jobs:
             UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide")
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
               echo "Booting restored 10 TB GPT/UEFI Windows installation."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             else
               echo "Booting Windows Setup in UEFI mode for the 10 TB GPT disk."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             fi
           elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Booting the restored Windows installation directly from its virtual disk."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           else
             echo "Booting Windows Setup from the installation ISO."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
           if [[ -s "$WORK/windows10-data.qcow2" ]]; then
             QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows10-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
@@ -795,7 +828,8 @@ jobs:
             echo "No optional data disk is attached; Windows continues with C: only."
           fi
           # E1000 remains as a compatibility fallback; VirtIO-Net is the high-performance adapter.
-          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1)
+          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1 -netdev user,id=net2,net=10.0.4.0/24,dhcpstart=10.0.4.15 -device ixgbe,netdev=net2)
+          echo "Attached Intel 82599 10GbE (ixgbe) alongside the E1000 and VirtIO compatibility adapters."
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           # Keep the guest paused until the public browser URL is verified and published.
           qemu-system-x86_64 -S "${QEMU_ARGS[@]}" >/tmp/win-qemu.log 2>&1 &
@@ -867,9 +901,10 @@ jobs:
           sudo tee "$NOVNC_WEB_DIR/index.html" >/dev/null <<'HTML'
           <!doctype html>
           <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Windows 10 Cloud Desktop</title>
-          <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font:14px system-ui}header{height:54px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#20242b}header strong{white-space:nowrap}audio{height:36px;max-width:min(520px,65vw)}#hint{opacity:.75;font-size:12px}iframe{display:block;width:100%;height:calc(100% - 54px);border:0;background:#111}</style></head>
-          <body><header><strong>Windows 10</strong><audio id="vm-audio" controls preload="none"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script><script>(()=>{const a=document.getElementById('vm-audio'),u='/audio/live.m3u8';if(a.canPlayType('application/vnd.apple.mpegurl')){a.src=u;}else if(window.Hls&&Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource(u);h.attachMedia(a);}else{document.getElementById('hint').textContent='This browser cannot play the live audio stream.';}})();</script></body></html>
+          <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font:14px system-ui}header{height:54px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#20242b}header strong{white-space:nowrap}audio{height:36px;max-width:min(520px,55vw)}#hint{opacity:.75;font-size:12px}#fullscreen{border:1px solid #596575;border-radius:8px;background:#303844;color:#fff;padding:7px 10px;white-space:nowrap}#fullscreen.preferred{border-color:#57b7ff;background:#17476b}iframe{display:block;width:100%;height:calc(100% - 54px);border:0;background:#111}</style></head>
+          <body><header><strong>Windows 10</strong><button id="fullscreen" type="button">⛶ Fullscreen</button><audio id="vm-audio" controls preload="none"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script><script>(()=>{const a=document.getElementById('vm-audio'),hint=document.getElementById('hint'),u='/audio/live.m3u8';if('__AUDIO_ENABLED__'!=='true'){hint.textContent='VM audio is unavailable on this runner; the desktop is still available.';}else if(a.canPlayType('application/vnd.apple.mpegurl')){a.src=u;}else if(window.Hls&&Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource(u);h.attachMedia(a);}else{hint.textContent='This browser cannot play the live audio stream.';}const fs=document.getElementById('fullscreen');if('__PREFER_FULLSCREEN__'==='true')fs.classList.add('preferred');fs.addEventListener('click',async()=>{try{if(document.fullscreenElement){await document.exitFullscreen();}else if(document.documentElement.requestFullscreen){await document.documentElement.requestFullscreen();}else{hint.textContent='Fullscreen is unavailable in this browser; use the noVNC fullscreen control.';}}catch(e){hint.textContent='Fullscreen was blocked by the browser; tap the noVNC fullscreen control instead.';}});})();</script></body></html>
           HTML
+          sed -i "s/__AUDIO_ENABLED__/$AUDIO_ENABLED/g; s/__PREFER_FULLSCREEN__/$FULLSCREEN/g" "$NOVNC_WEB_DIR/index.html"
           echo "Starting the Cloudflare Quick Tunnel."
           CLOUDFLARED="$RUNNER_TEMP/cloudflared"
           if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$CLOUDFLARED"; then
@@ -1002,6 +1037,12 @@ jobs:
             location /control/ { proxy_pass http://127.0.0.1:8765/; proxy_set_header Host \$host; }
             location /api/ { proxy_pass http://127.0.0.1:8765/api/; proxy_set_header Host \$host; }
             location = /health { proxy_pass http://127.0.0.1:8765/health; }
+            location /audio/ {
+              alias /tmp/win-audio/;
+              add_header Cache-Control "no-store";
+              add_header Access-Control-Allow-Origin "*";
+              types { application/vnd.apple.mpegurl m3u8; video/mp2t ts; }
+            }
             location /websockify {
               proxy_pass http://127.0.0.1:6081;
               proxy_http_version 1.1;
