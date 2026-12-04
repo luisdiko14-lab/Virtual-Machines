@@ -991,6 +991,12 @@ jobs:
                 cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
                 exit 1
               fi
+              if grep -Eiq 'could not parse or process|answer file is invalid|for pass.*oobeSystem' /tmp/win-screen.txt; then
+                echo "::error::Windows Setup rejected autounattend.xml. The answer file or an oobeSystem setting is invalid; inspect the captured screen and answer-file diagnostics."
+                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
+                cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
+                exit 1
+              fi
               if grep -Eiq 'Windows could not complete the installation|Windows cannot complete the installation|The computer restarted unexpectedly|Windows Setup could not configure Windows' /tmp/win-screen.txt; then
                 echo "::error::Windows Setup reported a first-boot installation failure."
                 cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
