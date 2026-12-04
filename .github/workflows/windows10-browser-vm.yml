@@ -68,8 +68,64 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare-data-disk:
+    name: Optional 1 TB data disk (E:)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      disk_ready: ${{ steps.report.outputs.disk_ready }}
+    steps:
+      - name: Create sparse 1 TB QCOW2 data disk
+        id: create
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils
+          qemu-img create -f qcow2 -o preallocation=off "$GITHUB_WORKSPACE/windows10-data-1tb.qcow2" 1T
+          qemu-img info --output=json "$GITHUB_WORKSPACE/windows10-data-1tb.qcow2" > "$RUNNER_TEMP/data-disk-info.json"
+          python3 - "$RUNNER_TEMP/data-disk-info.json" <<'PY'
+          import json, sys
+          info = json.load(open(sys.argv[1], encoding="utf-8"))
+          expected = 1024 ** 4
+          if info.get("format") != "qcow2" or info.get("virtual-size") != expected:
+              raise SystemExit("Optional data disk failed QCOW2/1 TiB validation.")
+          print("Validated separate 1 TiB QCOW2 data disk; allocation is sparse.")
+          PY
+          ls -lh "$GITHUB_WORKSPACE/windows10-data-1tb.qcow2"
+
+      - name: Upload optional 1 TB data disk
+        id: upload
+        if: steps.create.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-optional-1tb-data-disk
+          path: windows10-data-1tb.qcow2
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Report optional disk result
+        id: report
+        if: always()
+        shell: bash
+        env:
+          CREATE_RESULT: ${{ steps.create.outcome }}
+          UPLOAD_RESULT: ${{ steps.upload.outcome }}
+        run: |
+          if [[ "$CREATE_RESULT" == "success" && "$UPLOAD_RESULT" == "success" ]]; then
+            echo "disk_ready=true" >> "$GITHUB_OUTPUT"
+            echo "The optional 1 TB data disk is ready for Windows 10."
+          else
+            echo "disk_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Didn't work: the optional 1 TB E: data disk could not be prepared or uploaded. Windows 10 will continue without it."
+          fi
   windows10:
     name: Windows 10 Pro · Cloud desktop
+    needs: [prepare-data-disk]
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
@@ -85,6 +141,25 @@ jobs:
     steps:
       - name: Checkout VM control panel
         uses: actions/checkout@v4
+
+      - name: Download optional 1 TB data disk
+        id: download-data-disk
+        if: needs.prepare-data-disk.result == 'success' && needs.prepare-data-disk.outputs.disk_ready == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: windows10-optional-1tb-data-disk
+          path: ${{ runner.temp }}/win10-optional-data
+
+      - name: Report optional data disk availability
+        if: always()
+        shell: bash
+        run: |
+          if [[ -s "$RUNNER_TEMP/win10-optional-data/windows10-data-1tb.qcow2" ]]; then
+            echo "Optional 1 TB data disk artifact downloaded successfully."
+          else
+            echo "::warning::Didn't work: no optional 1 TB data disk artifact is available. The Windows 10 VM will continue without E:."
+          fi
 
       - name: Configure GitHub Actions bot identity
         shell: bash
@@ -308,6 +383,34 @@ jobs:
             echo "No previous Windows snapshot yet; first run will create one."
           fi
 
+      - name: Select optional separate data disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win10"
+          mkdir -p "$WORK"
+          if [[ "$DISK_GB" == "10000" ]]; then
+            echo "The legacy 10 TB E: layout was selected; the separate 1 TB disk is not attached."
+            exit 0
+          fi
+          RESTORED_DATA="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
+          if [[ -s "$RESTORED_DATA" ]]; then
+            RESTORED_BYTES="$(qemu-img info --output=json "$RESTORED_DATA" | jq -r '."virtual-size"')"
+            if [[ "$RESTORED_BYTES" == "$((1024 * 1024 * 1024 * 1024))" ]]; then
+              cp "$RESTORED_DATA" "$WORK/windows10-data.qcow2"
+              echo "Restored the existing 1 TB E: data disk and its contents."
+              exit 0
+            fi
+            echo "::warning::Saved data disk is not 1 TB; it will not be reused for the standard 1 TB E: layout."
+          fi
+          NEW_DATA="$RUNNER_TEMP/win10-optional-data/windows10-data-1tb.qcow2"
+          if [[ -s "$NEW_DATA" ]]; then
+            cp "$NEW_DATA" "$WORK/windows10-data.qcow2"
+            qemu-img check "$WORK/windows10-data.qcow2"
+            echo "Attached the separately prepared sparse 1 TB data disk."
+          else
+            echo "::warning::Didn't work: optional 1 TB disk preparation was unavailable. Continuing with the Windows C: disk only."
+          fi
       - name: Download and inspect official Windows 10 ISO
         if: steps.restore.outputs.restored != 'true'
         shell: bash
@@ -435,7 +538,7 @@ jobs:
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 10 system disk..."
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
-            if [[ "$DISK_GB" == "10000" ]]; then
+            if [[ "$DISK_GB" == "10000" && -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]]; then
               cp "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" "$WORK/windows10-data.qcow2"
             fi
             CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows10.qcow2" | jq -r '."virtual-size"')"
@@ -469,7 +572,11 @@ jobs:
             echo "Generated legacy MBR layout: active NTFS system partition + Windows partition."
           fi
           FIRST_LOGON_COMMANDS='<FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Initialize the 10 TB USB disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand bQBvAHUAbgB0AHYAbwBsACAARQA6ACAALwBkADsAIABHAGUAdAAtAEQAaQBzAGsAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABfAC4ATgB1AG0AYgBlAHIAIAAtAG4AZQAgADAAIAAtAGEAbgBkACAAJABfAC4AUwBpAHoAZQAgAC0AZwB0ACAAOQBUAEIAIAAtAGEAbgBkACAAJABfAC4AUABhAHIAdABpAHQAaQBvAG4AUwB0AHkAbABlACAALQBlAHEAIAAnAFIAQQBXACcAIAB9ACAAfAAgAEkAbgBpAHQAaQBhAGwAaQB6AGUALQBEAGkAcwBrACAALQBQAGEAcgB0AGkAdABpAG8AbgBTAHQAeQBsAGUAIABHAFAAVAAgAC0AUABhAHMAcwBUAGgAcgB1ACAAfAAgAE4AZQB3AC0AUABhAHIAdABpAHQAaQBvAG4AIAAtAFUAcwBlAE0AYQB4AGkAbQB1AG0AUwBpAHoAZQAgAC0ARAByAGkAdgBlAEwAZQB0AHQAZQByACAARQAgAHwAIABGAG8AcgBtAGEAdAAtAFYAbwBsAHUAbQBlACAALQBGAGkAbABlAFMAeQBzAHQAZQBtACAATgBUAEYAUwAgAC0ATgBlAHcARgBpAGwAZQBTAHkAcwB0AGUAbQBMAGEAYgBlAGwAIABVAFMAQgAgAC0AQwBvAG4AZgBpAHIAbQA6ACQAZgBhAGwAcwBlAA==</CommandLine></SynchronousCommand></FirstLogonCommands>'
-          if [[ "$DISK_GB" != "10000" ]]; then FIRST_LOGON_COMMANDS=''; fi
+          if [[ "$DISK_GB" != "10000" ]]; then
+            DATA_DISK_PS='$ErrorActionPreference="Stop"; $disk=Get-Disk | Where-Object { $_.Number -ne 0 -and $_.Size -ge 900GB -and $_.Size -lt 2TB -and $_.PartitionStyle -eq "RAW" } | Select-Object -First 1; if ($disk) { $optical=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($optical -and $optical.DriveType -eq "CD-ROM") { mountvol E: /D 2>$null | Out-Null }; Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -DriveLetter E | Format-Volume -FileSystem NTFS -NewFileSystemLabel "Data" -Confirm:$false | Out-Null } else { Write-Output "No optional 1 TB RAW data disk detected; continuing." }'
+            DATA_DISK_B64="$(printf '%s' "$DATA_DISK_PS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)"
+            FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><Order>1</Order><Description>Initialize optional 1 TB data disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64</CommandLine></SynchronousCommand></FirstLogonCommands>"
+          fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
@@ -621,9 +728,15 @@ jobs:
             echo "Booting Windows Setup from the installation ISO."
             QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 -audiodev pa,id=pa0 -device ich9-intel-hda -device hda-duplex,audiodev=pa0 -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
-          if [[ "$DISK_GB" == "10000" ]]; then
+          if [[ -s "$WORK/windows10-data.qcow2" ]]; then
             QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows10-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
-            echo "Attached the separate 10 TiB virtual USB disk; Windows initializes it as E: on first logon."
+            if [[ "$DISK_GB" == "10000" ]]; then
+              echo "Attached the legacy separate 10 TiB virtual USB disk; Windows initializes it as E:."
+            else
+              echo "Attached the separate 1 TiB virtual USB data disk; Windows initializes it as E:."
+            fi
+          else
+            echo "No optional data disk is attached; Windows continues with C: only."
           fi
           # E1000 remains as a compatibility fallback; VirtIO-Net is the high-performance adapter.
           QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1)
