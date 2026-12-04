@@ -39,11 +39,11 @@ on:
         default: "100"
         options: ["64", "100"]
       session_minutes:
-        description: Minutes per leg (20 legs × 144 minutes = 48 hours)
+        description: Minutes per leg (25 legs × 315 minutes = 131 hours 15 minutes)
         type: choice
         required: true
-        default: "144"
-        options: ["30", "60", "120", "144", "240"]
+        default: "315"
+        options: ["30", "60", "120", "144", "240", "315"]
       leg_number:
         description: Internal automatic session leg counter
         type: string
@@ -87,7 +87,7 @@ jobs:
   windows11:
     name: Windows 11 ${{ inputs.edition }} · Cloud desktop
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
       RAM_MB: ${{ inputs.ram_mb }}
       CPU_CORES: ${{ inputs.cpu_cores }}
@@ -111,8 +111,8 @@ jobs:
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
           [[ "$DISK_GB" =~ ^(64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
-          [[ "$SESSION_MINUTES" =~ ^(30|60|120|144|240)$ ]] || { echo "Invalid session duration"; exit 1; }
-          [[ "$LEG_NUMBER" =~ ^([1-9]|1[0-9]|20)$ ]] || { echo "Invalid leg number"; exit 1; }
+          [[ "$SESSION_MINUTES" =~ ^(30|60|120|144|240|315)$ ]] || { echo "Invalid session duration"; exit 1; }
+          [[ "$LEG_NUMBER" =~ ^([1-9]|1[0-9]|2[0-5])$ ]] || { echo "Invalid leg number"; exit 1; }
           [[ "$CLEAN_SNAPSHOT_READY" == "true" || "$CLEAN_SNAPSHOT_READY" == "false" ]] || { echo "Invalid snapshot state"; exit 1; }
           [[ "$EDITION" == "Home" || "$EDITION" == "Pro" || "$EDITION" == "Enterprise Evaluation" ]] || { echo "::error::Unsupported Windows 11 edition: $EDITION"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide a direct HTTPS Windows 11 ISO download URL."; exit 1; }
@@ -712,14 +712,14 @@ jobs:
           echo "Requested Windows session duration completed."
 
       - name: Automatically launch the next session leg
-        if: ${{ success() && inputs.leg_number != '20' && (inputs.clean_snapshot_ready == true || steps.detect.outputs.ready == 'true') }}
+        if: ${{ success() && inputs.leg_number != '25' && (inputs.clean_snapshot_ready == true || steps.detect.outputs.ready == 'true') }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           NEXT_LEG=$((LEG_NUMBER + 1))
-          echo "Completed leg $LEG_NUMBER; dispatching leg $NEXT_LEG of 20 from the clean Windows baseline."
+          echo "Completed leg $LEG_NUMBER; dispatching leg $NEXT_LEG of 25 from the clean Windows baseline."
           PAYLOAD="$(jq -n \
             --arg ref "$GITHUB_REF_NAME" \
             --arg iso "$ISO_URL" \
