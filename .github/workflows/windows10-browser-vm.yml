@@ -108,7 +108,7 @@ jobs:
           [[ "$CPU_CORES" -le "$(nproc)" ]] || { echo "::error::CPU request exceeds runner capacity."; exit 1; }
           # GitHub-hosted runners expose host RAM through /proc/meminfo, which can
           # be larger than the memory actually assigned to the runner container.
-          # Use the cgroup limit/current usage when available, then retain 3 GiB
+          # Use the cgroup limit/current usage when available, then retain 2 GiB
           # for Ubuntu, QEMU overhead, VNC, audio, nginx, and the tunnel.
           python3 - <<'PY' >> "$GITHUB_ENV"
           import os
@@ -154,7 +154,7 @@ jobs:
               raise SystemExit("Could not determine runner memory capacity safely.")
 
           effective_mb = min(ceilings) // mib
-          reserve_mb = 3072
+          reserve_mb = 2048
           safe_budget_mb = effective_mb - reserve_mb
           supported = [4096, 6144, 8192, 13312, 14336, 14848]
           safe_choices = [value for value in supported if value <= safe_budget_mb]
@@ -166,7 +166,10 @@ jobs:
               )
 
           requested = int(os.environ["RAM_MB"])
-          effective_vm_mb = max(value for value in safe_choices if value <= requested)               if any(value <= requested for value in safe_choices) else min(safe_choices)
+          if any(value <= requested for value in safe_choices):
+              effective_vm_mb = max(value for value in safe_choices if value <= requested)
+          else:
+              effective_vm_mb = min(safe_choices)
           if effective_vm_mb != requested:
               print(
                   f"::warning::Requested VM RAM {requested} MiB exceeds safe runner "
@@ -177,7 +180,7 @@ jobs:
           print(f"RAM_MB={effective_vm_mb}")
           PY
           RAM_GIB=$(awk -v mb="$RAM_MB" 'BEGIN { printf "%.1f", mb/1024 }')
-          echo "Effective Windows VM RAM: ${RAM_GIB} GiB (${RAM_MB} MiB); runner host reserve: 3 GiB."
+          echo "Effective Windows VM RAM: ${RAM_GIB} GiB (${RAM_MB} MiB); runner host reserve: 2 GiB."
           echo "Windows 10 Pro: ${RAM_GIB} GiB (${RAM_MB} MiB) RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
