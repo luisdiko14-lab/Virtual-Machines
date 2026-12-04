@@ -179,18 +179,43 @@ jobs:
       - name: Download and prepare FreeDomain.One SSL certificate
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           SSL_URL='https://freedomain.one/tmp/windows10.publicvm.com.b8r3j8by.zip'
           SSL_DIR='/etc/nginx/ssl/windows10.publicvm.com'
           TMP_DIR="$RUNNER_TEMP/freedomain-ssl"
           sudo install -d -m 700 "$SSL_DIR"
-          mkdir -p "$TMP_DIR"
-          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 "$SSL_URL" -o "$TMP_DIR/certificate.zip"
-          unzip -oq "$TMP_DIR/certificate.zip" -d "$TMP_DIR/extracted"
-          KEY_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*.key' -o -iname 'private.key' \) -print -quit)"
-          CERT_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*.crt' -o -iname '*.cer' -o -iname 'certificate.pem' \) ! -iname '*ca*' ! -iname '*bundle*' -print -quit)"
-          CA_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*ca*.crt' -o -iname '*ca*.cer' -o -iname '*bundle*.crt' -o -iname '*chain*.crt' \) -print -quit || true)"
-          [[ -n "$KEY_FILE" && -n "$CERT_FILE" ]] || { echo "::error::The FreeDomain.One ZIP must contain a private key and a domain certificate. Inspect the archive contents."; find "$TMP_DIR/extracted" -type f -printf '%P\n'; exit 1; }
+          mkdir -p "$TMP_DIR/extracted"
+          if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 "$SSL_URL" -o "$TMP_DIR/certificate.zip"; then
+            echo "::warning::FreeDomain.One certificate ZIP could not be downloaded; the workflow will use the Cloudflare Tunnel fallback."
+            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if ! unzip -oq "$TMP_DIR/certificate.zip" -d "$TMP_DIR/extracted"; then
+            echo "::warning::The SSL ZIP could not be extracted; the workflow will use the Cloudflare Tunnel fallback."
+            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          KEY_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*.key' -o -iname '*private*.pem' \) -print -quit)"
+          CERT_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*.crt' -o -iname '*.cer' -o -iname '*.pem' \) ! -iname '*key*' ! -iname '*ca*' ! -iname '*bundle*' ! -iname '*chain*' -print -quit)"
+          CA_FILE="$(find "$TMP_DIR/extracted" -type f \( -iname '*ca*.crt' -o -iname '*ca*.pem' -o -iname '*bundle*.crt' -o -iname '*chain*.pem' \) -print -quit || true)"
+          if [[ -z "$KEY_FILE" || -z "$CERT_FILE" ]]; then
+            echo "::warning::SSL ZIP is missing a recognizable certificate or private key; using Cloudflare Tunnel fallback."
+            find "$TMP_DIR/extracted" -type f -printf 'Archive file: %P\n'
+            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if ! openssl x509 -in "$CERT_FILE" -noout -checkhost windows10.publicvm.com >/dev/null 2>&1; then
+            echo "::warning::Certificate does not match windows10.publicvm.com; using Cloudflare Tunnel fallback."
+            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          CERT_PUB="$(openssl x509 -in "$CERT_FILE" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)"
+          KEY_PUB="$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)"
+          if [[ -z "$CERT_PUB" || "$CERT_PUB" != "$KEY_PUB" ]]; then
+            echo "::warning::Certificate and private key do not match; using Cloudflare Tunnel fallback."
+            echo "SSL_CERT_READY=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
           sudo install -m 600 "$KEY_FILE" "$SSL_DIR/private.key"
           sudo install -m 644 "$CERT_FILE" "$SSL_DIR/domain.crt"
           if [[ -n "$CA_FILE" ]]; then
@@ -200,10 +225,9 @@ jobs:
           fi
           sudo chmod 600 "$SSL_DIR/private.key"
           sudo chmod 644 "$SSL_DIR/domain.crt" "$SSL_DIR/fullchain.crt"
-          openssl x509 -in "$SSL_DIR/domain.crt" -noout -checkhost windows10.publicvm.com
           openssl x509 -in "$SSL_DIR/domain.crt" -noout -dates
-          echo "FreeDomain.One certificate and private key installed in the runner's protected Nginx SSL directory."
-
+          echo "SSL_CERT_READY=true" >> "$GITHUB_ENV"
+          echo "FreeDomain.One certificate validated and installed."
       - name: Configure DNSExit dynamic DNS before Windows installation
         shell: bash
         env:
@@ -572,10 +596,20 @@ jobs:
 
           # The guest is still paused here. Bring up the complete browser path
           # before Windows Setup is allowed to execute.
+          SSL_LISTEN=''
+          SSL_SERVER_NAME='_'
+          SSL_CONFIG=''
+          if [[ "${SSL_CERT_READY:-false}" == "true" ]]; then
+            SSL_LISTEN='listen 443 ssl;'
+            SSL_SERVER_NAME='windows10.publicvm.com'
+            SSL_CONFIG='ssl_certificate /etc/nginx/ssl/windows10.publicvm.com/fullchain.crt; ssl_certificate_key /etc/nginx/ssl/windows10.publicvm.com/private.key; ssl_protocols TLSv1.2 TLSv1.3;'
+          fi
           sudo tee /etc/nginx/sites-available/windows-vm >/dev/null <<NGINX
           server {
             listen 6080;
-            server_name _;
+            ${SSL_LISTEN}
+            server_name ${SSL_SERVER_NAME};
+            ${SSL_CONFIG}
             root ${NOVNC_WEB_DIR};
             location /audio/ {
               alias /tmp/win-audio/;
@@ -606,16 +640,56 @@ jobs:
           <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font:14px system-ui}header{height:54px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#20242b}header strong{white-space:nowrap}audio{height:36px;max-width:min(520px,65vw)}#hint{opacity:.75;font-size:12px}iframe{display:block;width:100%;height:calc(100% - 54px);border:0;background:#111}</style></head>
           <body><header><strong>Windows 10</strong><audio id="vm-audio" controls preload="none"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script><script>(()=>{const a=document.getElementById('vm-audio'),u='/audio/live.m3u8';if(a.canPlayType('application/vnd.apple.mpegurl')){a.src=u;}else if(window.Hls&&Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource(u);h.attachMedia(a);}else{document.getElementById('hint').textContent='This browser cannot play the live audio stream.';}})();</script></body></html>
           HTML
-          PUBLIC_URL="$URL/"
-          echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
-          echo "Checking the public browser route while the Windows guest remains paused..."
+          PUBLIC_URL=''
           READY=0
-          for attempt in $(seq 1 60); do
-            if curl -fsSL --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
-            echo "Public browser route not ready yet (attempt $attempt/60)"
-            sleep 3
-          done
-          [[ "$READY" == "1" ]] || { echo "::error::windows10.publicvm.com did not resolve/reach this runner. Check DNSExit A-record update and DNS propagation."; exit 1; }
+          if [[ "${SSL_CERT_READY:-false}" == "true" ]]; then
+            echo "Checking the custom HTTPS domain while the Windows guest remains paused..."
+            for attempt in $(seq 1 20); do
+              if curl -fsSL --connect-timeout 5 --max-time 10 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+              echo "Custom domain not ready (attempt $attempt/20)"
+              sleep 3
+            done
+          else
+            echo "::warning::Custom domain HTTPS is unavailable because its SSL certificate did not validate."
+          fi
+          if [[ "$READY" == "1" ]]; then
+            PUBLIC_URL="$URL/"
+            echo "Custom domain is reachable; using https://windows10.publicvm.com."
+          else
+            echo "::warning::Custom domain failed its HTTPS reachability check. Starting Cloudflare Quick Tunnel fallback."
+            echo "::warning::Cloudflare may rate-limit Quick Tunnel creation; the fallback will retry."
+            CLOUDFLARED="$RUNNER_TEMP/cloudflared"
+            if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$CLOUDFLARED"; then
+              echo "::error::Could not download cloudflared; neither the custom domain nor fallback is available."
+              exit 1
+            fi
+            chmod +x "$CLOUDFLARED"
+            TUNNEL_READY=0
+            for tunnel_attempt in 1 2 3; do
+              LOG="$RUNNER_TEMP/cloudflared-${tunnel_attempt}.log"
+              "$CLOUDFLARED" tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+              TUNNEL_PID=$!
+              echo "$TUNNEL_PID" >/tmp/cloudflared.pid
+              for probe in $(seq 1 40); do
+                TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+                if [[ -n "$TUNNEL_URL" ]]; then TUNNEL_READY=1; break; fi
+                if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+                sleep 2
+              done
+              if [[ "$TUNNEL_READY" == "1" ]]; then
+                PUBLIC_URL="$TUNNEL_URL/"
+                break
+              fi
+              kill "$TUNNEL_PID" 2>/dev/null || true
+              wait "$TUNNEL_PID" 2>/dev/null || true
+              echo "::warning::Cloudflare Quick Tunnel attempt $tunnel_attempt did not provision; waiting 60 seconds before retry."
+              tail -30 "$LOG" || true
+              sleep 60
+            done
+            [[ "$TUNNEL_READY" == "1" ]] || { echo "::error::Cloudflare Quick Tunnel could not be provisioned after 3 attempts."; exit 1; }
+            echo "::warning title=Cloudflare fallback active::The custom domain failed; use the temporary Cloudflare URL instead."
+          fi
+          echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           echo "::notice title=Windows 10 live setup desktop::Open $PUBLIC_URL"
           echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"
           echo "Windows Setup has not started yet. Open the link now; the guest will boot in the next step."
@@ -625,7 +699,7 @@ jobs:
             echo
             echo "[Open the browser desktop]($PUBLIC_URL)"
             echo
-            echo "The public DNS hostname and browser gateway are ready. Windows Setup will start only after this link is verified."
+            echo "The selected public browser route is ready. Windows Setup will start only after this link is verified."
             echo
             echo "**Security:** Anyone with this URL can control the VM. Treat it as a password."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -698,16 +772,20 @@ jobs:
           curl --fail --silent http://127.0.0.1:8765/health >/dev/null
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
+          SSL_LISTEN=''
+          SSL_SERVER_NAME='_'
+          SSL_CONFIG=''
+          if [[ "${SSL_CERT_READY:-false}" == "true" ]]; then
+            SSL_LISTEN='listen 443 ssl;'
+            SSL_SERVER_NAME='windows10.publicvm.com'
+            SSL_CONFIG='ssl_certificate /etc/nginx/ssl/windows10.publicvm.com/fullchain.crt; ssl_certificate_key /etc/nginx/ssl/windows10.publicvm.com/private.key; ssl_protocols TLSv1.2 TLSv1.3; ssl_session_cache shared:SSL:10m; ssl_session_timeout 10m;'
+          fi
           sudo tee /etc/nginx/sites-available/windows-vm >/dev/null <<NGINX
           server {
             listen 6080;
-            listen 443 ssl;
-            server_name windows10.publicvm.com;
-            ssl_certificate /etc/nginx/ssl/windows10.publicvm.com/fullchain.crt;
-            ssl_certificate_key /etc/nginx/ssl/windows10.publicvm.com/private.key;
-            ssl_protocols TLSv1.2 TLSv1.3;
-            ssl_session_cache shared:SSL:10m;
-            ssl_session_timeout 10m;
+            ${SSL_LISTEN}
+            server_name ${SSL_SERVER_NAME};
+            ${SSL_CONFIG}
             root ${NOVNC_WEB_DIR};
             client_max_body_size 8k;
             location = /control { return 302 /control/; }
@@ -736,7 +814,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          URL="https://windows10.publicvm.com"
+          URL="${PUBLIC_WINDOWS_URL%/}"
           CONTROL_URL="$URL/control/"
           echo "PUBLIC_CONTROL_URL=$CONTROL_URL" >> "$GITHUB_ENV"
           echo "Checking the Control Center route through the public DNS hostname..."
@@ -746,7 +824,7 @@ jobs:
             echo "Control Center route not ready yet (attempt $attempt/60)"
             sleep 3
           done
-          [[ "$READY" == "1" ]] || { echo "::error::The Windows Control Center route did not become reachable."; tail -100 /tmp/windows-control.log 2>/dev/null || true; exit 1; }
+          [[ "$READY" == "1" ]] || { echo "::error::The Windows Control Center route did not become reachable through the selected public URL."; tail -100 /tmp/windows-control.log 2>/dev/null || true; exit 1; }
           echo "::notice title=Windows 10 Control Center::Open $CONTROL_URL"
           echo "WINDOWS_CONTROL_CENTER: $CONTROL_URL"
           {
