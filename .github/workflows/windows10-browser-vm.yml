@@ -1189,6 +1189,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
           DISK="$RUNNER_TEMP/win10/windows10.qcow2"
@@ -1208,6 +1209,15 @@ jobs:
               kill -TERM "$PID" || true
               sleep 5
             fi
+          fi
+          if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
+            echo "::warning::Snapshot upload skipped because this GitHub repository is public. A Windows disk image can contain personal files. Make the repository private to enable encrypted-access-controlled persistence."
+            {
+              echo "## Windows snapshot not saved"
+              echo
+              echo "The repository is public, so the raw Windows disk was not pushed. Make the repository private to enable snapshot persistence."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           echo "Creating snapshot archive (fast compression)..."
           SNAPSHOT_FILES=(windows10.qcow2)
