@@ -601,15 +601,7 @@ jobs:
           if [[ "$DISK_GB" != "10000" ]]; then
             DATA_DISK_PS='$ErrorActionPreference="Stop"; $disk=$null; for ($attempt=0; $attempt -lt 30 -and -not $disk; $attempt++) { $disk=Get-Disk | Where-Object { $_.Number -ne 0 -and $_.Size -ge 900GB -and $_.Size -lt 2TB } | Select-Object -First 1; if (-not $disk) { Start-Sleep -Seconds 2 } }; if ($disk -and $disk.PartitionStyle -eq "RAW") { $optical=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($optical -and $optical.DriveType -eq "CD-ROM") { mountvol E: /D 2>$null | Out-Null }; Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -DriveLetter E | Format-Volume -FileSystem NTFS -NewFileSystemLabel "Data" -Confirm:$false | Out-Null } elseif ($disk) { $partition=Get-Partition -DiskNumber $disk.Number | Select-Object -First 1; $e=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($partition -and $partition.DriveLetter -ne "E" -and (-not $e -or $e.DriveType -eq "CD-ROM")) { if ($e) { mountvol E: /D 2>$null | Out-Null }; Set-Partition -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber -NewDriveLetter E } }; $volume=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($volume -and $volume.FileSystem -eq "NTFS" -and $volume.FileSystemLabel -eq "Data") { Unregister-ScheduledTask -TaskName "InitializeOptionalDataDisk" -Confirm:$false -ErrorAction SilentlyContinue }'
             DATA_DISK_B64="$(printf '%s' "$DATA_DISK_PS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)"
-            DATA_DISK_WRAPPER_PS="$(cat <<PS
-            \$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64'
-            \$trigger = New-ScheduledTaskTrigger -AtStartup
-            Register-ScheduledTask -TaskName 'InitializeOptionalDataDisk' -Action \$action -Trigger \$trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64
-          PS
-            )"
-            DATA_DISK_WRAPPER_B64="$(printf '%s' "$DATA_DISK_WRAPPER_PS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)"
-            FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><Order>1</Order><Description>Initialize optional 1 TB data disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_WRAPPER_B64</CommandLine></SynchronousCommand></FirstLogonCommands>"
+            FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><Order>1</Order><Description>Initialize optional 1 TB data disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command &quot;\\$action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64'; \\$trigger=New-ScheduledTaskTrigger -AtStartup; Register-ScheduledTask -TaskName 'InitializeOptionalDataDisk' -Action \\$action -Trigger \\$trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null; Start-ScheduledTask -TaskName 'InitializeOptionalDataDisk'&quot;</CommandLine></SynchronousCommand></FirstLogonCommands>"
           fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
