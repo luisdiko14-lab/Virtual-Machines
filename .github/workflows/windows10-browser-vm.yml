@@ -395,19 +395,25 @@ jobs:
           fi
           RESTORED_DATA="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
           if [[ -s "$RESTORED_DATA" ]]; then
-            RESTORED_BYTES="$(qemu-img info --output=json "$RESTORED_DATA" | jq -r '."virtual-size"')"
-            if [[ "$RESTORED_BYTES" == "$((1024 * 1024 * 1024 * 1024))" ]]; then
-              cp "$RESTORED_DATA" "$WORK/windows10-data.qcow2"
-              echo "Restored the existing 1 TB E: data disk and its contents."
-              exit 0
+            if RESTORED_BYTES="$(qemu-img info --output=json "$RESTORED_DATA" | jq -r '."virtual-size"' 2>/dev/null)" && [[ "$RESTORED_BYTES" == "$((1024 * 1024 * 1024 * 1024))" ]]; then
+              if cp "$RESTORED_DATA" "$WORK/windows10-data.qcow2" && qemu-img check "$WORK/windows10-data.qcow2"; then
+                echo "Restored the existing 1 TB E: data disk and its contents."
+                exit 0
+              fi
+              rm -f "$WORK/windows10-data.qcow2"
+              echo "::warning::Saved 1 TB data disk could not be copied or validated; trying the new optional disk artifact."
+            else
+              echo "::warning::Saved data disk is not 1 TB; it will not be reused for the standard 1 TB E: layout."
             fi
-            echo "::warning::Saved data disk is not 1 TB; it will not be reused for the standard 1 TB E: layout."
           fi
           NEW_DATA="$RUNNER_TEMP/win10-optional-data/windows10-data-1tb.qcow2"
           if [[ -s "$NEW_DATA" ]]; then
-            cp "$NEW_DATA" "$WORK/windows10-data.qcow2"
-            qemu-img check "$WORK/windows10-data.qcow2"
-            echo "Attached the separately prepared sparse 1 TB data disk."
+            if cp "$NEW_DATA" "$WORK/windows10-data.qcow2" && qemu-img check "$WORK/windows10-data.qcow2"; then
+              echo "Attached the separately prepared sparse 1 TB data disk."
+            else
+              rm -f "$WORK/windows10-data.qcow2"
+              echo "::warning::Didn't work: optional 1 TB disk artifact failed copying or validation. Continuing with C: only."
+            fi
           else
             echo "::warning::Didn't work: optional 1 TB disk preparation was unavailable. Continuing with the Windows C: disk only."
           fi
@@ -573,9 +579,17 @@ jobs:
           fi
           FIRST_LOGON_COMMANDS='<FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Initialize the 10 TB USB disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand bQBvAHUAbgB0AHYAbwBsACAARQA6ACAALwBkADsAIABHAGUAdAAtAEQAaQBzAGsAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABfAC4ATgB1AG0AYgBlAHIAIAAtAG4AZQAgADAAIAAtAGEAbgBkACAAJABfAC4AUwBpAHoAZQAgAC0AZwB0ACAAOQBUAEIAIAAtAGEAbgBkACAAJABfAC4AUABhAHIAdABpAHQAaQBvAG4AUwB0AHkAbABlACAALQBlAHEAIAAnAFIAQQBXACcAIAB9ACAAfAAgAEkAbgBpAHQAaQBhAGwAaQB6AGUALQBEAGkAcwBrACAALQBQAGEAcgB0AGkAdABpAG8AbgBTAHQAeQBsAGUAIABHAFAAVAAgAC0AUABhAHMAcwBUAGgAcgB1ACAAfAAgAE4AZQB3AC0AUABhAHIAdABpAHQAaQBvAG4AIAAtAFUAcwBlAE0AYQB4AGkAbQB1AG0AUwBpAHoAZQAgAC0ARAByAGkAdgBlAEwAZQB0AHQAZQByACAARQAgAHwAIABGAG8AcgBtAGEAdAAtAFYAbwBsAHUAbQBlACAALQBGAGkAbABlAFMAeQBzAHQAZQBtACAATgBUAEYAUwAgAC0ATgBlAHcARgBpAGwAZQBTAHkAcwB0AGUAbQBMAGEAYgBlAGwAIABVAFMAQgAgAC0AQwBvAG4AZgBpAHIAbQA6ACQAZgBhAGwAcwBlAA==</CommandLine></SynchronousCommand></FirstLogonCommands>'
           if [[ "$DISK_GB" != "10000" ]]; then
-            DATA_DISK_PS='$ErrorActionPreference="Stop"; $disk=Get-Disk | Where-Object { $_.Number -ne 0 -and $_.Size -ge 900GB -and $_.Size -lt 2TB -and $_.PartitionStyle -eq "RAW" } | Select-Object -First 1; if ($disk) { $optical=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($optical -and $optical.DriveType -eq "CD-ROM") { mountvol E: /D 2>$null | Out-Null }; Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -DriveLetter E | Format-Volume -FileSystem NTFS -NewFileSystemLabel "Data" -Confirm:$false | Out-Null } else { Write-Output "No optional 1 TB RAW data disk detected; continuing." }'
+            DATA_DISK_PS='$ErrorActionPreference="Stop"; $disk=Get-Disk | Where-Object { $_.Number -ne 0 -and $_.Size -ge 900GB -and $_.Size -lt 2TB } | Select-Object -First 1; if ($disk -and $disk.PartitionStyle -eq "RAW") { $optical=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($optical -and $optical.DriveType -eq "CD-ROM") { mountvol E: /D 2>$null | Out-Null }; Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -DriveLetter E | Format-Volume -FileSystem NTFS -NewFileSystemLabel "Data" -Confirm:$false | Out-Null }; $volume=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($volume -and $volume.FileSystem -eq "NTFS" -and $volume.FileSystemLabel -eq "Data") { Unregister-ScheduledTask -TaskName "InitializeOptionalDataDisk" -Confirm:$false -ErrorAction SilentlyContinue }'
             DATA_DISK_B64="$(printf '%s' "$DATA_DISK_PS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)"
-            FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><Order>1</Order><Description>Initialize optional 1 TB data disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64</CommandLine></SynchronousCommand></FirstLogonCommands>"
+            DATA_DISK_WRAPPER_PS="$(cat <<PS
+            \$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64'
+            \$trigger = New-ScheduledTaskTrigger -AtStartup
+            Register-ScheduledTask -TaskName 'InitializeOptionalDataDisk' -Action \$action -Trigger \$trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_B64
+            PS
+            )"
+            DATA_DISK_WRAPPER_B64="$(printf '%s' "$DATA_DISK_WRAPPER_PS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)"
+            FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><Order>1</Order><Description>Initialize optional 1 TB data disk as E:</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $DATA_DISK_WRAPPER_B64</CommandLine></SynchronousCommand></FirstLogonCommands>"
           fi
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
