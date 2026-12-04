@@ -183,16 +183,6 @@ jobs:
         run: |
           set -euo pipefail
           [[ -n "${DNSEXIT_DNS_UPDATE_APIKEY:-}" ]] || { echo "::error::Add a newly rotated DNSExit API key as repository Actions secret DNSEXIT_DNS_UPDATE_APIKEY."; exit 1; }
-          cat > "$GITHUB_WORKSPACE/ipupdate.sh" <<'SCRIPT'
-          #!/bin/bash
-          set -euo pipefail
-          : "${DNSEXIT_DNS_UPDATE_APIKEY:?Set DNSEXIT_DNS_UPDATE_APIKEY}"
-          curl --fail --silent --show-error --get \
-            --data-urlencode "apikey=${DNSEXIT_DNS_UPDATE_APIKEY}" \
-            --data-urlencode "host=windows10.publicvm.com" \
-            https://api.dnsexit.com/dns/ud/ >> /var/log/ipupdate.log 2>&1
-          SCRIPT
-          chmod 700 "$GITHUB_WORKSPACE/ipupdate.sh"
           sudo install -m 700 "$GITHUB_WORKSPACE/ipupdate.sh" /usr/local/sbin/ipupdate.sh
           sudo install -d -m 0755 /var/log
           printf 'DNSEXIT_DNS_UPDATE_APIKEY=%q\n' "$DNSEXIT_DNS_UPDATE_APIKEY" | sudo tee /etc/dnsexit-ipupdate.env >/dev/null
