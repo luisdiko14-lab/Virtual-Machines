@@ -120,6 +120,8 @@ def main() -> None:
         fail("unattend validator no longer checks the 1024-character CommandLine limit")
     if "DATA_DISK_B64" in workflow:
         fail("large inline Base64 data-disk command returned to the answer file")
+    if "<NetworkLocation>" in workflow:
+        fail("deprecated Windows 10 OOBE NetworkLocation setting must stay removed")
     if "InitializeOptionalDataDisk.ps1" not in workflow or '"$WORK/answer/InitializeOptionalDataDisk.ps1"' not in workflow:
         fail("optional 1 TB data-disk script is not staged on the answer ISO")
 
