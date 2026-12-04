@@ -197,13 +197,14 @@ jobs:
           localIP = "127.0.0.1"
           localPort = 6080
           subdomain = "ra1222"
+          customDomains = ["windows10.publicvm.com"]
           EOF
           sudo chmod 600 /etc/frp/frpc.toml
           sudo /usr/local/bin/frpc -c /etc/frp/frpc.toml >/tmp/win-frpc.log 2>&1 &
           echo $! >/tmp/win-frpc.pid
           sleep 3
           kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { cat /tmp/win-frpc.log; echo "::error::DNSExit frpc did not stay running."; exit 1; }
-          echo "DNSExit reverse tunnel client started. Public URL: https://ra1222.tunnel.dnsexit.com"
+          echo "DNSExit reverse tunnel client started. Public URL: https://windows10.publicvm.com"
           echo "DNSExit tunnel will forward to the local browser gateway on port 6080 as soon as nginx starts."
 
       - name: Free runner disk space for Windows image
@@ -539,7 +540,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          URL="https://ra1222.tunnel.dnsexit.com"
+          URL="https://windows10.publicvm.com"
           [[ -s /tmp/win-frpc.pid ]] && kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { cat /tmp/win-frpc.log 2>/dev/null || true; echo "::error::DNSExit frpc tunnel process is not running."; exit 1; }
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
@@ -711,7 +712,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          URL="https://ra1222.tunnel.dnsexit.com"
+          URL="https://windows10.publicvm.com"
           [[ -s /tmp/win-frpc.pid ]] && kill -0 "$(cat /tmp/win-frpc.pid)" 2>/dev/null || { echo "::error::DNSExit frpc tunnel process is not running."; exit 1; }
           CONTROL_URL="$URL/control/"
           echo "PUBLIC_CONTROL_URL=$CONTROL_URL" >> "$GITHUB_ENV"
