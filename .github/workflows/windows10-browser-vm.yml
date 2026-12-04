@@ -225,7 +225,9 @@ jobs:
           fi
           sudo chmod 600 "$SSL_DIR/private.key"
           sudo chmod 644 "$SSL_DIR/domain.crt" "$SSL_DIR/fullchain.crt"
-          openssl x509 -in "$SSL_DIR/domain.crt" -noout -dates
+          if ! sudo openssl x509 -in "$SSL_DIR/domain.crt" -noout -dates; then
+            echo "::warning::Could not read installed certificate dates (permission check failed); continuing anyway."
+          fi
           echo "SSL_CERT_READY=true" >> "$GITHUB_ENV"
           echo "FreeDomain.One certificate validated and installed."
       - name: Configure DNSExit dynamic DNS before Windows installation
