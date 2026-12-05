@@ -23,29 +23,30 @@ concurrency:
 
 jobs:
   ios16:
-    # This repository is public: GitHub's standard Windows runner provides
-    # 4 CPUs and 16 GB RAM, matching ASoftware iOS 16's stated minimum.
-    runs-on: windows-latest
+    # Public repo standard Ubuntu runner provides 4 CPUs and 16 GB RAM.
+    runs-on: ubuntu-latest
     timeout-minutes: 350
 
     steps:
       - name: Check runner resources
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $cpu = [Environment]::ProcessorCount
-          $ram = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
-          $drive = Get-PSDrive -Name C
-          $free = [math]::Round($drive.Free / 1GB, 1)
-          Write-Host "Logical CPUs: $cpu"
-          Write-Host "RAM: $ram GB"
-          Write-Host "C: free: $free GB"
-          if ($cpu -lt 4 -or $ram -lt 15.5) {
-            throw "ASoftware iOS 16 requires at least 4 CPUs and 16 GB RAM. This runner does not meet the requirement."
-          }
-          if ($free -lt 30) {
-            throw "ASoftware iOS 16 needs about 27 GB free during installation. Only $free GB is available on C:."
-          }
+          set -euo pipefail
+          cpu=$(nproc)
+          ram=$(awk '/MemTotal/ {printf "%.1f", $2/1024/1024}' /proc/meminfo)
+          free=$(df -BG --output=avail "$RUNNER_TEMP" | tail -n1 | tr -dc '0-9')
+          echo "Logical CPUs: $cpu"
+          echo "RAM: $ram GB"
+          echo "Free space on RUNNER_TEMP: $free GB"
+
+          if [ "$cpu" -lt 4 ] || awk "BEGIN {exit !($ram < 15.5)}"; then
+            echo "::error::ASoftware iOS 16 requires at least 4 CPUs and 16 GB RAM."
+            exit 1
+          fi
+          if [ "$free" -lt 30 ]; then
+            echo "::error::ASoftware iOS 16 needs about 27 GB free during installation. Only ${free} GB is available."
+            exit 1
+          fi
 
       - name: Check out ASoftware iOS
         uses: actions/checkout@v4
@@ -55,103 +56,119 @@ jobs:
           path: asoft-ios
 
       - name: Install iOS 16.7.16 (iPhone X)
-        shell: pwsh
+        shell: bash
         timeout-minutes: 240
         run: |
-          $ErrorActionPreference = 'Stop'
-          $installDir = 'C:\ASoftware'
-          New-Item -ItemType Directory -Force $installDir | Out-Null
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\asoft-ios\installer\Install-ASoftware.ps1" -Dir $installDir -Cpus 4 -NoShortcut
-          if ($LASTEXITCODE -ne 0) {
-            throw "ASoftware iOS 16 installer failed with exit code $LASTEXITCODE."
-          }
-          $base = Join-Path $installDir 'work\root\ios16-base.qcow2'
-          $ready = Join-Path $installDir 'work\root\ios16-base.ready'
-          if (-not (Test-Path $base) -or -not (Test-Path $ready)) {
-            throw "The iOS 16 disk did not reach its ready state. Check the installer log."
-          }
-          "ASoftware iOS 16 disk ready: $base" | Tee-Object -FilePath "$env:GITHUB_WORKSPACE\ios16-install-result.txt"
+          set -euo pipefail
+          INSTALL_DIR="$RUNNER_TEMP/asoftware"
+          mkdir -p "$INSTALL_DIR/work/root"
+
+          # TODO: alpersamur3/asoft-ios currently only ships Windows scripts
+          # (installer/Install-ASoftware.ps1). Replace this block with a Linux
+          # installer/disk-build command once available or using your own Linux qemu-sptm build.
+          echo "::error::No native Linux installer exists in alpersamur3/asoft-ios yet."
+          exit 1
+
+          BASE="$INSTALL_DIR/work/root/ios16-base.qcow2"
+          READY="$INSTALL_DIR/work/root/ios16-base.ready"
+          if [ ! -f "$BASE" ] || [ ! -f "$READY" ]; then
+            echo "::error::The iOS 16 disk did not reach its ready state."
+            exit 1
+          fi
+          echo "ASoftware iOS 16 disk ready: $BASE" | tee "$GITHUB_WORKSPACE/ios16-install-result.txt"
 
       - name: Install browser VNC bridge
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          py -3 -m pip install --disable-pip-version-check websockify
-          if ($LASTEXITCODE -ne 0) { throw "Could not install websockify." }
-          git clone --depth 1 https://github.com/novnc/noVNC.git "$env:RUNNER_TEMP\noVNC"
-          if ($LASTEXITCODE -ne 0) { throw "Could not download noVNC." }
-          Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile "$env:RUNNER_TEMP\cloudflared.exe"
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check websockify
+          git clone --depth 1 https://github.com/novnc/noVNC.git "$RUNNER_TEMP/noVNC"
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
 
       - name: Boot iOS 16 and publish browser session
-        shell: pwsh
+        shell: bash
         env:
           KEEP_ALIVE_MINUTES: ${{ inputs.keep_alive_minutes }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $repo = "$env:GITHUB_WORKSPACE\asoft-ios"
-          $work = 'C:\ASoftware\work'
-          $runScript = Join-Path $repo 'scripts\run-windows.ps1'
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/asoftware/work"
 
-          $qemuArgs = @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', $runScript,
-            '-Work', $work,
-            '-Cpus', '4',
-            '-Display', 'vnc=127.0.0.1:0',
-            '-Persist'
-          )
-          $qemu = Start-Process -FilePath 'powershell.exe' -ArgumentList $qemuArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\ios16-qemu.log" -RedirectStandardError "$env:RUNNER_TEMP\ios16-qemu-error.log"
+          # TODO: Replace with your Linux QEMU launch command exposing VNC on 127.0.0.1:5900
+          # (alpersamur3/asoft-ios only ships scripts/run-windows.ps1).
+          # Example placeholder:
+          # qemu-system-aarch64 ... -smp 4 -vnc 127.0.0.1:0 >"$RUNNER_TEMP/ios16-qemu.log" 2>"$RUNNER_TEMP/ios16-qemu-error.log" &
+          echo "::error::No native Linux run script exists in alpersamur3/asoft-ios yet."
+          exit 1
+          QEMU_PID=$!
 
-          $ready = $false
-          for ($i = 0; $i -lt 180; $i++) {
-            if ($qemu.HasExited) {
-              Get-Content "$env:RUNNER_TEMP\ios16-qemu.log" -ErrorAction SilentlyContinue
-              Get-Content "$env:RUNNER_TEMP\ios16-qemu-error.log" -ErrorAction SilentlyContinue
-              throw "The iOS QEMU process exited before opening its VNC display."
-            }
-            $client = [System.Net.Sockets.TcpClient]::new()
-            try {
-              $task = $client.BeginConnect('127.0.0.1', 5900, $null, $null)
-              if ($task.AsyncWaitHandle.WaitOne(1000) -and $client.Connected) { $ready = $true; break }
-            } catch {
-            } finally {
-              $client.Dispose()
-            }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $ready) { throw "iOS did not open VNC port 5900 within 6 minutes." }
+          ready=false
+          for _ in $(seq 1 180); do
+            if ! kill -0 "$QEMU_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/ios16-qemu.log" || true
+              cat "$RUNNER_TEMP/ios16-qemu-error.log" || true
+              echo "::error::The iOS QEMU process exited before opening its VNC display."
+              exit 1
+            fi
+            if nc -z 127.0.0.1 5900 2>/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            echo "::error::iOS did not open VNC port 5900 within 6 minutes."
+            exit 1
+          fi
 
-          $websockify = Start-Process -FilePath 'py' -ArgumentList @('-3', '-m', 'websockify', '--web', "$env:RUNNER_TEMP\noVNC", '6080', '127.0.0.1:5900') -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\websockify.log" -RedirectStandardError "$env:RUNNER_TEMP\websockify-error.log"
+          "$RUNNER_TEMP/venv/bin/python" -m websockify --web "$RUNNER_TEMP/noVNC" 6080 127.0.0.1:5900 \
+            >"$RUNNER_TEMP/websockify.log" 2>"$RUNNER_TEMP/websockify-error.log" &
 
-          $cloudflared = Start-Process -FilePath "$env:RUNNER_TEMP\cloudflared.exe" -ArgumentList @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:6080') -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\cloudflared.log" -RedirectStandardError "$env:RUNNER_TEMP\cloudflared-error.log"
+          "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:6080 \
+            >"$RUNNER_TEMP/cloudflared.log" 2>"$RUNNER_TEMP/cloudflared-error.log" &
+          CLOUDFLARED_PID=$!
 
-          $publicUrl = $null
-          for ($i = 0; $i -lt 90; $i++) {
-            $log = (Get-Content "$env:RUNNER_TEMP\cloudflared.log" -Raw -ErrorAction SilentlyContinue) + (Get-Content "$env:RUNNER_TEMP\cloudflared-error.log" -Raw -ErrorAction SilentlyContinue)
-            if ($log -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $publicUrl = $Matches[0]; break }
-            if ($cloudflared.HasExited) { break }
-            Start-Sleep -Seconds 2
-          }
-          if (-not $publicUrl) {
-            Get-Content "$env:RUNNER_TEMP\cloudflared.log" -ErrorAction SilentlyContinue
-            Get-Content "$env:RUNNER_TEMP\cloudflared-error.log" -ErrorAction SilentlyContinue
-            throw "Cloudflare did not issue a Quick Tunnel URL. Check the logs; the tunnel service may be rate-limited."
-          }
+          PUBLIC_URL=""
+          for _ in $(seq 1 90); do
+            PUBLIC_URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" "$RUNNER_TEMP/cloudflared-error.log" 2>/dev/null | head -n1 || true)
+            if [ -n "$PUBLIC_URL" ]; then
+              break
+            fi
+            if ! kill -0 "$CLOUDFLARED_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
 
-          $viewer = "$publicUrl/vnc.html?autoconnect=true&resize=scale"
-          "## iOS 16.7.16 — iPhone X" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "[Open the live iOS screen]($viewer)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "The session remains available for $env:KEEP_ALIVE_MINUTES minutes. Closing this workflow ends the VM." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          Write-Host "LIVE_IOS_URL=$viewer"
+          if [ -z "$PUBLIC_URL" ]; then
+            cat "$RUNNER_TEMP/cloudflared.log" || true
+            cat "$RUNNER_TEMP/cloudflared-error.log" || true
+            echo "::error::Cloudflare did not issue a Quick Tunnel URL. Check the logs; the tunnel service may be rate-limited."
+            exit 1
+          fi
 
-          $minutes = [int]$env:KEEP_ALIVE_MINUTES
-          for ($i = 0; $i -lt $minutes; $i++) {
-            if ($qemu.HasExited) { throw "The iOS QEMU process stopped during the session." }
-            if ($cloudflared.HasExited) { throw "The Cloudflare tunnel stopped during the session." }
-            Start-Sleep -Seconds 60
-          }
+          VIEWER="${PUBLIC_URL}/vnc.html?autoconnect=true&resize=scale"
+          {
+            echo "## iOS 16.7.16 — iPhone X"
+            echo ""
+            echo "[Open the live iOS screen]($VIEWER)"
+            echo ""
+            echo "The session remains available for $KEEP_ALIVE_MINUTES minutes. Closing this workflow ends the VM."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "LIVE_IOS_URL=$VIEWER"
+
+          for _ in $(seq 1 "$KEEP_ALIVE_MINUTES"); do
+            if ! kill -0 "$QEMU_PID" 2>/dev/null; then
+              echo "::error::The iOS QEMU process stopped during the session."
+              exit 1
+            fi
+            if ! kill -0 "$CLOUDFLARED_PID" 2>/dev/null; then
+              echo "::error::The Cloudflare tunnel stopped during the session."
+              exit 1
+            fi
+            sleep 60
+          done
 
       - name: Upload iOS 16 diagnostics
         if: always()
@@ -159,14 +176,14 @@ jobs:
         with:
           name: ios16-iphone-x-diagnostics
           path: |
-            C:\ASoftware\work\install16.log
-            C:\ASoftware\work\run\serial.txt
+            ${{ runner.temp }}/asoftware/work/install16.log
+            ${{ runner.temp }}/asoftware/work/run/serial.txt
             ios16-install-result.txt
-            ${{ runner.temp }}\ios16-qemu.log
-            ${{ runner.temp }}\ios16-qemu-error.log
-            ${{ runner.temp }}\websockify.log
-            ${{ runner.temp }}\websockify-error.log
-            ${{ runner.temp }}\cloudflared.log
-            ${{ runner.temp }}\cloudflared-error.log
+            ${{ runner.temp }}/ios16-qemu.log
+            ${{ runner.temp }}/ios16-qemu-error.log
+            ${{ runner.temp }}/websockify.log
+            ${{ runner.temp }}/websockify-error.log
+            ${{ runner.temp }}/cloudflared.log
+            ${{ runner.temp }}/cloudflared-error.log
           if-no-files-found: warn
           retention-days: 7
