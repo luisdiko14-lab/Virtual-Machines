@@ -157,6 +157,8 @@ def main() -> None:
         fail("Windows 10 launcher must retain the VirtIO performance adapter and E1000 compatibility adapter")
     if 'Using the Intel e1000e Gigabit fallback' not in workflow:
         fail("Windows 10 launcher must clearly report when the 10GbE model is unavailable")
+    if 'sudo sed -i "s/__AUDIO_ENABLED__/$AUDIO_ENABLED/g; s/__PREFER_FULLSCREEN__/$FULLSCREEN/g" "$NOVNC_WEB_DIR/index.html"' not in workflow:
+        fail("noVNC index.html is root-owned via sudo tee and must be updated with sudo sed")
     expected_iso = "https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=71e0289d-b732-4558-beb0-f6530b878686&P1=1796547797&P2=602&P3=2&P4=xKwHY7BuCvC5yEGdCzjtmiIL7p9cXTkQjgXiBiqnUImOLzZfT81%2bOiST6KPQDA%2b4zYNqEbKTVSLY8mk88nNT3iY5Co%2b5Y9zTjacOv%2b6oPxhvUdnfc0FTH%2fcqorn15SvFdJzWLAhXi0sLdi0K2qWLC%2bqryTMyIbZq4EZmzO2n1lA%2bFH6RqsN51Zd1XCqNCj3tIwIwbPUEVGzJ62AMitkoe2bPh%2f1iU19Qo6%2f4cnz4t4RVV0uw5PRTtzB7XHBtBTKlqZM6XCX0zrzfR8%2bvGmUiOt0vuUhRt8b7ZjaafaPf7xswmtodsdGQwh0Am8sxBD6w2JQPyH%2fKzOrSvy%2flhz7W2g%3d%3d"
     if f"default: '{expected_iso}'" not in workflow:
         fail("workflow_dispatch must keep the requested Microsoft Windows 10 ISO URL as its default")
