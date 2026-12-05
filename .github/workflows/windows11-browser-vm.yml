@@ -7,7 +7,7 @@ on:
         description: Direct Windows 11 x64 ISO URL (Microsoft or Internet Archive)
         type: string
         required: true
-        default: 'https://software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_en-us_26300_9457.iso?t=9c1bc5c9-845a-4152-b9ac-cfdff8598565&P1=1796389800&P2=602&P3=2&P4=qNSS32FoUmHuhqiePEvMJOgy1Pg725KHxynSxv76t%2f9mVaCfIixy4Spu3WpXw9VZv%2bo%2f3ldnSi%2f566w%2fW%2b%2b0sbGCmRmuhVeaW%2fnPKn3fUU%2bnpkoAkKYLjhoz1JOhfk4Y%2fp1E3S%2bC1n4JtrjyW1flP2v%2fbVUFYCwWkBcRgJw3JYF%2fg1x%2bQ%2fO7wV6Xv5rZY6deWTzzzb2rVWihdUF83TStXj67PYuh8TIWSSvhz03sBSVd0GVCGjpTMpoMhCkt2fyVJif%2fdNIQY7ZipmetCGlmR6f%2bB%2fWjF1nnvl0li0rCAKI0Jnd75oPWiqYYoBZv619BBQO%2bf5pUGnzDEdN1G3tSTg%3d%3d'
+        default: 'https://software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_en-us_26300_9457.iso?t=329863cb-aadd-41c9-a8d8-e8eaeab96c19&P1=1796554705&P2=602&P3=2&P4=msJubvTY5M8TNg4%2b31z4Ao2vGT0bixsnxNkMrOVbbISu2WAdo3mV6IZN1sZRS2APV6HQQhgV1ILNW4jCkTQ55awAK5XCSuIkesQa5Q3PpjKP9BBZ9x0FOhxQ46lLp%2bu%2fLsCduxr8F8%2bYtA%2bDEyTVvZrtwLwFarlFvXAlo9xIKFzuA3bb6eJCoYnNk5hwEyv%2fXDaGXvREa2ZRNqCiR0B4yNf%2flBgCQaVUWxOvGAWkW9h%2b50vy7dEjVb4Qble8PuEg8qjnJEDKOvUy1SuDh0325eRKrROfmg9o04bDeeQfE8CcUDSZUxoxCAJ8ZKABBr652xL6rNLMcB7oR46inUIjQg%3d%3d'
       edition:
         description: Windows edition
         type: choice
