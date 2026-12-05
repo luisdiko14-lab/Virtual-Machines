@@ -1,0 +1,15 @@
+WINDOWS 10 CI FAILURE
+Workflow: \
+Run ID: \
+Run URL: \
+Commit: \
+Conclusion: \
+
+The complete available GitHub Actions log follows.
+Temporary signed download query strings and authorization credentials are redacted.
+
+================================================================================
+COMPLETE WORKFLOW LOG
+================================================================================
+failed to get run: HTTP 401: Bad credentials (https://api.github.com/repos/luisdiko14-lab/Virtual-Machines/actions/runs/%5C?exclude_pull_requests=true)
+Try authenticating with:  gh auth login -h github.com
