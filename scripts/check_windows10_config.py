@@ -157,7 +157,7 @@ def main() -> None:
         fail("Windows 10 launcher must retain the VirtIO performance adapter and E1000 compatibility adapter")
     if 'Using the Intel e1000e Gigabit fallback' not in workflow:
         fail("Windows 10 launcher must clearly report when the 10GbE model is unavailable")
-    expected_iso = "https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=48a67232-28f1-44e0-b611-bd46ae64d3db&P1=1796494665&P2=602&P3=2&P4=JIYTnQ0wMu1n8cNPwkB6yNFro83XZQGgkdS5KbCRQC1ekkbeyFFOnW9uuyHOcZH6q%2bHSCYsdmcDPIwJElBbdZGLgLL%2bKD4WF6AMDeE9V32nKCYSXnXNm6qq0yzLpbD60Xcdz3LZKNTL1zFigBSV53sXA%2b%2fChMv5C2E2%2fv%2bsb3kS27DMfWXzDzDpi0r4bvgrvG0BrvzvJJGihdL06pXk%2bCr28TIpsXt4%2bkYb5%2bdKPyyC5ACAarHq78DO8Cd%2fa53jaF%2bpnTrK%2b5R1C4obw00qgusanaIdxBTtWxa%2bglhJyHm8fnSz7SPE6Hn0fHHUY92G9M%2bE9KlSv8z89qQog4kegxA%3d%3d"
+    expected_iso = "https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=71e0289d-b732-4558-beb0-f6530b878686&P1=1796547797&P2=602&P3=2&P4=xKwHY7BuCvC5yEGdCzjtmiIL7p9cXTkQjgXiBiqnUImOLzZfT81%2bOiST6KPQDA%2b4zYNqEbKTVSLY8mk88nNT3iY5Co%2b5Y9zTjacOv%2b6oPxhvUdnfc0FTH%2fcqorn15SvFdJzWLAhXi0sLdi0K2qWLC%2bqryTMyIbZq4EZmzO2n1lA%2bFH6RqsN51Zd1XCqNCj3tIwIwbPUEVGzJ62AMitkoe2bPh%2f1iU19Qo6%2f4cnz4t4RVV0uw5PRTtzB7XHBtBTKlqZM6XCX0zrzfR8%2bvGmUiOt0vuUhRt8b7ZjaafaPf7xswmtodsdGQwh0Am8sxBD6w2JQPyH%2fKzOrSvy%2flhz7W2g%3d%3d"
     if f"default: '{expected_iso}'" not in workflow:
         fail("workflow_dispatch must keep the requested Microsoft Windows 10 ISO URL as its default")
     if "REPOSITORY_PRIVATE:" not in workflow or "Snapshot upload skipped because this GitHub repository is public" not in workflow:
