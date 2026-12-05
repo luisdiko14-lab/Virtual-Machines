@@ -1,6 +1,12 @@
 name: Windows 10 CI Checker
 
 on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Windows 10 workflow run ID to inspect (leave blank to inspect the latest completed run on main)"
+        required: false
+        type: string
   workflow_run:
     workflows: ["Launch Windows 10 Browser VM"]
     types: [completed]
@@ -40,6 +46,26 @@ jobs:
           set -euo pipefail
           RAW_LOG="$RUNNER_TEMP/windows10-full-run.log"
           REPORT="$GITHUB_WORKSPACE/errors.txt"
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ -n "$INPUT_RUN_ID" ]]; then
+              RUN_ID="$INPUT_RUN_ID"
+            else
+              RUN_ID="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow windows10-browser-vm.yml --branch main --status completed --limit 1 --json databaseId --jq '.[0].databaseId')"
+            fi
+            [[ -n "$RUN_ID" && "$RUN_ID" != "null" ]] || { echo "::error::No completed Windows 10 run was found on main. Run the Windows 10 VM workflow first or provide run_id."; exit 1; }
+            RUN_META="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion,url,headSha,displayTitle)"
+            RUN_URL="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["url"])' <<<"$RUN_META")"
+            RUN_SHA="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["headSha"])' <<<"$RUN_META")"
+            RUN_CONCLUSION="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["conclusion"] or "unknown")' <<<"$RUN_META")"
+            RUN_TITLE="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["displayTitle"])' <<<"$RUN_META")"
+          else
+            RUN_ID="$WORKFLOW_RUN_ID"
+            RUN_URL="$WORKFLOW_RUN_URL"
+            RUN_SHA="$WORKFLOW_RUN_SHA"
+            RUN_CONCLUSION="$WORKFLOW_RUN_CONCLUSION"
+            RUN_TITLE="$WORKFLOW_RUN_TITLE"
+          fi
 
           echo "Inspecting Windows 10 workflow run $RUN_ID ($RUN_CONCLUSION)."
           echo "Fetching every available job log from $RUN_URL..."
