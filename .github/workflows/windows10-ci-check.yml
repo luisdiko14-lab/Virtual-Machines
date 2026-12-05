@@ -23,7 +23,7 @@ concurrency:
 jobs:
   inspect-windows10:
     name: Inspect full Windows 10 VM result
-    if: \${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' }}
+    if: \${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -37,11 +37,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: \${{ github.token }}
-          RUN_ID: \${{ github.event.workflow_run.id }}
-          RUN_URL: \${{ github.event.workflow_run.html_url }}
-          RUN_SHA: \${{ github.event.workflow_run.head_sha }}
-          RUN_CONCLUSION: \${{ github.event.workflow_run.conclusion }}
-          RUN_TITLE: \${{ github.event.workflow_run.display_title }}
+          EVENT_NAME: \${{ github.event_name }}
+          INPUT_RUN_ID: \${{ github.event.inputs.run_id }}
+          WORKFLOW_RUN_ID: \${{ github.event.workflow_run.id }}
+          WORKFLOW_RUN_URL: \${{ github.event.workflow_run.html_url }}
+          WORKFLOW_RUN_SHA: \${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_CONCLUSION: \${{ github.event.workflow_run.conclusion }}
+          WORKFLOW_RUN_TITLE: \${{ github.event.workflow_run.display_title }}
         run: |
           set -euo pipefail
           RAW_LOG="$RUNNER_TEMP/windows10-full-run.log"
