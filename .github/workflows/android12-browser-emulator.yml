@@ -385,7 +385,8 @@ jobs:
           sudo ln -sfn /etc/nginx/sites-available/android-browser /etc/nginx/sites-enabled/android-browser
           sudo nginx -t
           sudo systemctl restart nginx
-          sudo cat /run/nginx.pid > /tmp/nginx.pid
+          # nginx is monitored through HTTP below; its master PID is root-owned.
+          sudo cat /run/nginx.pid > /tmp/nginx.pid || true
           for attempt in $(seq 1 20); do
             if curl --fail --silent --max-time 2 http://127.0.0.1:8080/console/ >/dev/null && curl --fail --silent --max-time 2 http://127.0.0.1:8080/vnc.html >/dev/null; then
               echo "Unified gateway is serving /console and the noVNC desktop on port 8080."
@@ -476,9 +477,23 @@ jobs:
           echo "Browser: $ANDROID_BROWSER_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
             for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/adb-console.pid; do
-              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
+              PID="$(cat "$pidfile" 2>/dev/null || true)"
+              [[ "$PID" =~ ^[0-9]+$ ]] || { echo "Invalid or missing service PID: $pidfile"; exit 1; }
+              kill -0 "$PID" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
             done
-            test -d "/proc/$(cat /tmp/nginx.pid)" || { echo "Required service stopped: /tmp/nginx.pid"; exit 1; }
+
+            # Do not use nginx's root-owned PID file as a liveness signal. Verify
+            # the actual public-facing routes through nginx instead; this avoids
+            # false failures from stale or unreadable PID files.
+            for route in http://127.0.0.1:8080/vnc.html http://127.0.0.1:8080/console/; do
+              if ! curl --fail --location --silent --max-time 8 "$route" -o /dev/null; then
+                echo "Required browser gateway route is unhealthy: $route"
+                sudo systemctl status nginx --no-pager || true
+                sudo tail -100 /var/log/nginx/error.log || true
+                exit 1
+              fi
+            done
+
             sleep 60
             if (( minute % 5 == 0 )); then
               [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] || { echo "Android stopped responding or left the booted state"; exit 1; }
