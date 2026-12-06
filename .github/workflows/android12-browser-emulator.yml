@@ -475,9 +475,10 @@ jobs:
           echo "Android 14 browser session is live for up to $SESSION_MINUTES minutes."
           echo "Browser: $ANDROID_BROWSER_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/adb-console.pid /tmp/nginx.pid; do
+            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/adb-console.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
             done
+            test -d "/proc/$(cat /tmp/nginx.pid)" || { echo "Required service stopped: /tmp/nginx.pid"; exit 1; }
             sleep 60
             if (( minute % 5 == 0 )); then
               [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] || { echo "Android stopped responding or left the booted state"; exit 1; }
