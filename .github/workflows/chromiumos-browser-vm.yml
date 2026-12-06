@@ -180,7 +180,7 @@ jobs:
 
       - name: Upload ChromiumOS diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: chromiumos-vm-diagnostics
           path: /tmp/chromiumos-*.log
