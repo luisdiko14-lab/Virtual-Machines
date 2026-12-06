@@ -296,6 +296,16 @@ jobs:
           CONSOLE_PIN: ${{ inputs.console_pin }}
         run: |
           set -euo pipefail
+          if [[ -z "$CONSOLE_PIN" ]]; then
+            CONSOLE_PIN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')"
+            {
+              echo "### ADB console PIN"
+              echo ""
+              echo "A temporary PIN was generated for this automatic push-triggered session:"
+              echo ""
+              echo "$CONSOLE_PIN"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           PIN_LENGTH=$(printf '%s' "$CONSOLE_PIN" | wc -c | tr -d ' ')
           if [[ "$PIN_LENGTH" -lt 8 ]]; then
             echo "::error::The ADB console PIN must be at least 8 characters."
