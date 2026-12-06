@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d18">
+  <title>ADB Console · Android VM</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d18;
+      --panel: rgba(18, 27, 45, .88);
+      --panel-2: #111b2c;
+      --line: rgba(161, 184, 220, .14);
+      --text: #edf4ff;
+      --muted: #8b9bb4;
+      --accent: #73a7ff;
+      --green: #56d6a1;
+      --red: #ff7889;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; color: var(--text);
+      background:
+        radial-gradient(900px 560px at 8% -15%, rgba(63, 117, 210, .22), transparent 62%),
+        radial-gradient(700px 520px at 100% 8%, rgba(35, 178, 146, .09), transparent 64%),
+        var(--bg);
+    }
+    button, input { font: inherit; }
+    .shell { width: min(1160px, calc(100% - 34px)); margin: 0 auto; padding: 28px 0 42px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 24px; }
+    .brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
+    .logo {
+      width: 44px; height: 44px; display: grid; place-items: center; border-radius: 14px;
+      color: #dceaff; background: linear-gradient(145deg, rgba(93, 151, 255, .3), rgba(67, 211, 173, .12));
+      border: 1px solid rgba(139, 181, 255, .24); box-shadow: 0 8px 30px rgba(25, 76, 150, .16);
+    }
+    .logo svg { width: 23px; height: 23px; }
+    h1 { font-size: clamp(21px, 3vw, 27px); letter-spacing: -.7px; margin: 0; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .top-actions { display: flex; align-items: center; gap: 10px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line);
+      padding: 8px 11px; border-radius: 999px; color: var(--muted); font-size: 12px; background: rgba(15, 24, 40, .65);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #75849c; box-shadow: 0 0 0 3px rgba(117,132,156,.12); }
+    .pill.online .dot { background: var(--green); box-shadow: 0 0 0 3px rgba(86,214,161,.12); }
+    .pill.error .dot { background: var(--red); }
+    .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 18px; align-items: start; }
+    .card {
+      background: linear-gradient(160deg, rgba(22, 34, 55, .95), rgba(13, 21, 36, .95));
+      border: 1px solid var(--line); border-radius: 19px; box-shadow: 0 20px 60px rgba(0, 0, 0, .2);
+    }
+    .sidebar { padding: 19px; }
+    .section-label { color: #7f91ad; text-transform: uppercase; letter-spacing: 1.2px; font-size: 10px; font-weight: 750; margin: 3px 0 12px; }
+    .device {
+      padding: 14px; border-radius: 14px; background: rgba(7, 13, 24, .46); border: 1px solid var(--line);
+      margin-bottom: 22px;
+    }
+    .device-name { display: flex; align-items: center; gap: 9px; font-weight: 650; font-size: 14px; }
+    .phone-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 10px; color: #a9c9ff; background: rgba(87, 142, 237, .14); }
+    .device-meta { padding-left: 39px; margin-top: 5px; color: var(--muted); font: 11px var(--mono); line-height: 1.7; overflow-wrap: anywhere; }
+    .quick-list { display: grid; gap: 8px; }
+    .quick {
+      text-align: left; width: 100%; border: 1px solid var(--line); border-radius: 11px; padding: 10px 11px;
+      background: rgba(8, 15, 27, .44); color: #c8d7ed; cursor: pointer; font-size: 12px; transition: .15s ease;
+    }
+    .quick:hover { border-color: rgba(115, 167, 255, .5); background: rgba(72, 116, 186, .12); transform: translateY(-1px); }
+    .quick small { display: block; color: var(--muted); font-size: 10px; margin-top: 3px; }
+    .side-note { color: #788aa5; font-size: 11px; line-height: 1.6; margin: 22px 2px 2px; }
+    .terminal-card { min-width: 0; overflow: hidden; }
+    .terminal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 15px 17px; border-bottom: 1px solid var(--line); }
+    .terminal-title { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 650; }
+    .terminal-title svg { color: #8fb8ff; width: 17px; height: 17px; }
+    .head-buttons { display: flex; align-items: center; gap: 8px; }
+    .small-btn {
+      border: 1px solid var(--line); border-radius: 9px; background: rgba(7, 13, 24, .5); color: #aebed5;
+      padding: 7px 10px; font-size: 11px; cursor: pointer;
+    }
+    .small-btn:hover { color: white; border-color: rgba(115, 167, 255, .45); }
+    .terminal {
+      height: min(58vh, 510px); min-height: 300px; overflow: auto; padding: 17px 18px;
+      background:
+        linear-gradient(rgba(6, 11, 20, .89), rgba(6, 11, 20, .89)),
+        repeating-linear-gradient(0deg, transparent, transparent 27px, rgba(128, 159, 202, .05) 28px);
+      font: 12px/1.72 var(--mono); overflow-wrap: anywhere;
+    }
+    .welcome { color: #8092ae; line-height: 1.8; }
+    .welcome strong { color: #b8d1ff; font-weight: 600; }
+    .entry { margin: 0 0 17px; }
+    .command-line { color: #9cc0ff; white-space: pre-wrap; }
+    .command-line::before { content: "› "; color: var(--green); }
+    .output { color: #c2ccdb; white-space: pre-wrap; margin-top: 4px; }
+    .output.error { color: #ff9aa7; }
+    .meta-line { color: #6f829f; font-size: 10px; margin-top: 4px; }
+    .composer { padding: 14px 16px 16px; border-top: 1px solid var(--line); background: rgba(13, 21, 36, .9); }
+    .input-row { display: flex; align-items: center; gap: 9px; }
+    .prompt { color: var(--green); font: 15px var(--mono); }
+    #command {
+      min-width: 0; flex: 1; border: 1px solid rgba(130, 161, 205, .2); border-radius: 11px;
+      padding: 12px 13px; color: #f0f5ff; background: rgba(5, 11, 20, .72); outline: none; font: 12px var(--mono);
+    }
+    #command:focus { border-color: rgba(115, 167, 255, .65); box-shadow: 0 0 0 3px rgba(115, 167, 255, .09); }
+    #send {
+      border: 1px solid rgba(117, 165, 255, .38); border-radius: 11px; padding: 11px 16px;
+      color: #f4f8ff; background: linear-gradient(135deg, #356dc1, #31589b); cursor: pointer; font-size: 12px; font-weight: 650;
+    }
+    #send:disabled { opacity: .55; cursor: wait; }
+    .hint { color: #7789a4; font-size: 10px; margin: 9px 0 0 23px; }
+    .footer { color: #62738d; font-size: 10px; text-align: center; margin-top: 17px; }
+    .login-wrap {
+      position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px;
+      background: rgba(4, 8, 15, .82); backdrop-filter: blur(14px);
+    }
+    .login { width: min(420px, 100%); padding: 25px; }
+    .login h2 { margin: 0 0 8px; font-size: 20px; }
+    .login p { color: var(--muted); font-size: 12px; line-height: 1.65; margin: 0 0 18px; }
+    .login label { display: block; color: #a9bad2; font-size: 11px; margin-bottom: 7px; }
+    #pin { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #080f1d; color: white; outline: none; }
+    #pin:focus { border-color: var(--accent); }
+    #login-btn { margin-top: 12px; width: 100%; }
+    #login-error { min-height: 17px; color: var(--red); font-size: 11px; margin-top: 9px; }
+    .hidden { display: none !important; }
+    @media (max-width: 760px) {
+      .shell { width: min(100% - 22px, 600px); padding-top: 18px; }
+      header { align-items: flex-start; flex-wrap: wrap; }
+      .top-actions { width: 100%; justify-content: space-between; }
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { order: 2; }
+      .terminal { height: 48vh; min-height: 270px; }
+      .input-row { flex-wrap: wrap; }
+      .prompt { display: none; }
+      #command { flex-basis: 100%; }
+      #send { width: 100%; }
+      .hint { margin-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <rect x="5" y="2.5" width="14" height="19" rx="3"></rect><path d="M9 5.5h6M10 18.5h4"></path><path d="m9 10 2 2-2 2m4 0h2"></path>
+          </svg>
+        </div>
+        <div><h1>ADB Console</h1><div class="subtitle">Android browser emulator · remote command terminal</div></div>
+      </div>
+      <div class="top-actions">
+        <div class="pill" id="connection-pill"><span class="dot"></span><span id="connection-text">Checking device</span></div>
+        <button class="small-btn" id="logout-btn" type="button">Lock console</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="card sidebar">
+        <div class="section-label">Connected device</div>
+        <div class="device">
+          <div class="device-name"><span class="phone-icon">▯</span><span>Android Emulator</span></div>
+          <div class="device-meta" id="device-meta">Waiting for ADB connection…</div>
+        </div>
+
+        <div class="section-label">Quick commands</div>
+        <div class="quick-list">
+          <button class="quick" data-command="adb devices -l">List devices<small>Show attached ADB devices</small></button>
+          <button class="quick" data-command="adb shell getprop ro.build.version.release">Android version<small>Read the guest OS version</small></button>
+          <button class="quick" data-command="adb shell pm list packages -3">Installed apps<small>List user-installed packages</small></button>
+          <button class="quick" data-command="adb shell dumpsys battery">Battery status<small>Read the emulator battery service</small></button>
+          <button class="quick" data-command="adb logcat -d -t 150">Recent logcat<small>Last 150 Android log entries</small></button>
+        </div>
+        <p class="side-note">Commands are sent to the Android emulator only. The bridge does not provide a shell on the GitHub runner.</p>
+      </aside>
+
+      <main class="card terminal-card">
+        <div class="terminal-head">
+          <div class="terminal-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 6 5 5-5 5M12 16h8"></path></svg>
+            Terminal output
+          </div>
+          <div class="head-buttons">
+            <button class="small-btn" id="refresh-btn" type="button">Refresh device</button>
+            <button class="small-btn" id="clear-btn" type="button">Clear</button>
+          </div>
+        </div>
+        <div class="terminal" id="terminal" role="log" aria-live="polite">
+          <div class="welcome"><strong>ADB Console ready.</strong><br>Enter an ADB command below.<br><br>Example: <strong>adb shell getprop ro.build.version.release</strong></div>
+        </div>
+        <form class="composer" id="command-form">
+          <div class="input-row">
+            <span class="prompt">›</span>
+            <input id="command" autocomplete="off" spellcheck="false" placeholder="adb shell getprop ro.build.version.release" aria-label="ADB command">
+            <button id="send" type="submit">Run command</button>
+          </div>
+          <div class="hint">Press Enter to run · ↑ / ↓ for command history · ADB output is returned here</div>
+        </form>
+      </main>
+    </div>
+    <div class="footer">Temporary session · Commands run on the active emulator · Keep your tunnel URL and PIN private</div>
+  </div>
+
+  <div class="login-wrap" id="login-wrap">
+    <form class="card login" id="login-form">
+      <h2>Unlock ADB Console</h2>
+      <p>Enter the console PIN you supplied when starting the Android emulator workflow. The PIN is held only in this browser tab's session.</p>
+      <label for="pin">Console PIN</label>
+      <input id="pin" type="password" autocomplete="current-password" required minlength="8" placeholder="Enter your workflow PIN">
+      <button class="small-btn" id="login-btn" type="submit">Connect to emulator</button>
+      <div id="login-error" role="alert"></div>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+      const terminal = document.getElementById("terminal");
+      const commandInput = document.getElementById("command");
+      const sendButton = document.getElementById("send");
+      const loginWrap = document.getElementById("login-wrap");
+      const loginForm = document.getElementById("login-form");
+      const pinInput = document.getElementById("pin");
+      const loginError = document.getElementById("login-error");
+      const connectionPill = document.getElementById("connection-pill");
+      const connectionText = document.getElementById("connection-text");
+      const deviceMeta = document.getElementById("device-meta");
+      let token = sessionStorage.getItem("adb_console_token") || "";
+      let history = [];
+      let historyIndex = 0;
+
+      function setConnection(online, text) {
+        connectionPill.classList.toggle("online", !!online);
+        connectionPill.classList.toggle("error", !online && text !== "Checking device");
+        connectionText.textContent = text;
+      }
+
+      function addEntry(command, output, error, meta) {
+        const entry = document.createElement("div");
+        entry.className = "entry";
+        const cmd = document.createElement("div");
+        cmd.className = "command-line";
+        cmd.textContent = command;
+        const result = document.createElement("div");
+        result.className = "output" + (error ? " error" : "");
+        result.textContent = output || "[No output]";
+        entry.appendChild(cmd);
+        entry.appendChild(result);
+        if (meta) {
+          const info = document.createElement("div");
+          info.className = "meta-line";
+          info.textContent = meta;
+          entry.appendChild(info);
+        }
+        terminal.appendChild(entry);
+        terminal.scrollTop = terminal.scrollHeight;
+      }
+
+      async function api(path, options) {
+        const headers = Object.assign({}, (options && options.headers) || {}, {
+          "Authorization": "Bearer " + token
+        });
+        if (options && options.body) headers["Content-Type"] = "application/json";
+        const response = await fetch(path, Object.assign({}, options || {}, { headers: headers, cache: "no-store" }));
+        const payload = await response.json().catch(function () { return { ok: false, error: "The server returned an unreadable response." }; });
+        if (response.status === 401) throw new Error(payload.error || "PIN rejected");
+        if (!response.ok && !payload.error) throw new Error("HTTP " + response.status);
+        return payload;
+      }
+
+      async function refreshStatus() {
+        if (!token) return;
+        setConnection(false, "Checking device");
+        try {
+          const status = await api("/api/status");
+          if (status.connected) {
+            setConnection(true, "Emulator online");
+            deviceMeta.textContent = status.serial + "\nAndroid " + status.android + " · API " + status.api;
+          } else {
+            setConnection(false, "Device offline");
+            deviceMeta.textContent = status.message || "Waiting for emulator…";
+          }
+        } catch (error) {
+          setConnection(false, "Connection error");
+          deviceMeta.textContent = error.message;
+          if (/PIN|Invalid console/i.test(error.message)) lockConsole();
+        }
+      }
+
+      function unlockConsole() {
+        loginWrap.classList.add("hidden");
+        document.getElementById("logout-btn").classList.remove("hidden");
+        refreshStatus();
+        commandInput.focus();
+      }
+
+      function lockConsole() {
+        token = "";
+        sessionStorage.removeItem("adb_console_token");
+        loginWrap.classList.remove("hidden");
+        pinInput.value = "";
+        pinInput.focus();
+        setConnection(false, "Console locked");
+        deviceMeta.textContent = "Unlock to check the emulator.";
+      }
+
+      async function login(value) {
+        token = value.trim();
+        try {
+          const status = await api("/api/status");
+          sessionStorage.setItem("adb_console_token", token);
+          loginError.textContent = "";
+          unlockConsole();
+          if (!status.connected) {
+            setConnection(false, "Device offline");
+            deviceMeta.textContent = status.message;
+          }
+          return true;
+        } catch (error) {
+          token = "";
+          loginError.textContent = error.message || "Could not authenticate.";
+          return false;
+        }
+      }
+
+      function normalizedCommand(raw) {
+        const value = raw.trim();
+        if (/^adb(?:\s|$)/i.test(value)) return value;
+        const adbCommands = ["shell", "logcat", "devices", "get-state", "get-serialno", "reboot", "root", "unroot", "remount", "bugreport", "exec-out", "version", "help"];
+        const first = value.split(/\s+/, 1)[0];
+        if (adbCommands.indexOf(first) !== -1) return "adb " + value;
+        return "adb shell " + value;
+      }
+
+      async function runCommand(raw) {
+        if (!token || !raw.trim()) return;
+        const command = normalizedCommand(raw);
+        history.push(raw);
+        if (history.length > 100) history.shift();
+        historyIndex = history.length;
+        commandInput.value = "";
+        sendButton.disabled = true;
+        addEntry(command, "Running…", false, "");
+        const placeholder = terminal.lastElementChild.querySelector(".output");
+        try {
+          const result = await api("/api/adb", {
+            method: "POST",
+            body: JSON.stringify({ command: command, timeout: 60 })
+          });
+          placeholder.textContent = result.output || "[No output]";
+          placeholder.classList.toggle("error", !result.ok);
+          const details = [];
+          if (result.serial) details.push(result.serial);
+          details.push("exit " + result.exit_code);
+          if (result.timed_out) details.push("time limit reached; partial output shown");
+          if (result.truncated) details.push("output truncated");
+          terminal.lastElementChild.querySelector(".meta-line")?.remove();
+          const meta = document.createElement("div");
+          meta.className = "meta-line";
+          meta.textContent = details.join(" · ");
+          terminal.lastElementChild.appendChild(meta);
+          if (!result.ok) setConnection(false, "Command failed");
+        } catch (error) {
+          placeholder.textContent = error.message;
+          placeholder.classList.add("error");
+          if (/PIN|Invalid console/i.test(error.message)) lockConsole();
+        } finally {
+          sendButton.disabled = false;
+          terminal.scrollTop = terminal.scrollHeight;
+          commandInput.focus();
+        }
+      }
+
+      loginForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        login(pinInput.value);
+      });
+      document.getElementById("command-form").addEventListener("submit", function (event) {
+        event.preventDefault();
+        runCommand(commandInput.value);
+      });
+      document.querySelectorAll("[data-command]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          runCommand(button.getAttribute("data-command"));
+        });
+      });
+      document.getElementById("clear-btn").addEventListener("click", function () {
+        terminal.replaceChildren();
+      });
+      document.getElementById("refresh-btn").addEventListener("click", refreshStatus);
+      document.getElementById("logout-btn").addEventListener("click", lockConsole);
+      commandInput.addEventListener("keydown", function (event) {
+        if (event.key === "ArrowUp" && history.length) {
+          event.preventDefault();
+          historyIndex = Math.max(0, historyIndex - 1);
+          commandInput.value = history[historyIndex] || "";
+        } else if (event.key === "ArrowDown" && history.length) {
+          event.preventDefault();
+          historyIndex = Math.min(history.length, historyIndex + 1);
+          commandInput.value = history[historyIndex] || "";
+        }
+      });
+
+      if (token) {
+        api("/api/status").then(function () {
+          unlockConsole();
+        }).catch(function () {
+          lockConsole();
+        });
+      } else {
+        setConnection(false, "Console locked");
+        document.getElementById("logout-btn").classList.add("hidden");
+        pinInput.focus();
+      }
+    })();
+  </script>
+</body>
+</html>
