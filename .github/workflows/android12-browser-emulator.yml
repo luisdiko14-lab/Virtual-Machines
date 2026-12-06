@@ -395,7 +395,7 @@ jobs:
           for tunnel_attempt in 1 2 3 4; do
             LOG="/tmp/cloudflared-attempt-${tunnel_attempt}.log"
             echo "Requesting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/4)..."
-            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >"$LOG" 2>&1 &
             CANDIDATE_PID=$!
             for attempt in $(seq 1 30); do
               URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
@@ -423,14 +423,16 @@ jobs:
           fi
           echo "$TUNNEL_PID" >/tmp/cloudflared.pid
           PUBLIC_BROWSER_URL="${URL}/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          PUBLIC_CONSOLE_URL="${URL}/console/"
           echo "ANDROID_BROWSER_URL=$PUBLIC_BROWSER_URL" >> "$GITHUB_ENV"
-          echo "Checking public browser URL responds through Cloudflare..."
+          echo "ANDROID_CONSOLE_URL=$PUBLIC_CONSOLE_URL" >> "$GITHUB_ENV"
+          echo "Checking public browser URL and ADB console respond through Cloudflare..."
           # Quick Tunnel DNS can take longer to propagate than the tunnel process
           # takes to print its URL. Retry DNS and transient edge errors for up to
           # three minutes before declaring the session unavailable.
           PUBLIC_READY=0
           for attempt in $(seq 1 60); do
-            if curl --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --max-time 20 "$URL/vnc.html" -o /dev/null; then
+            if curl --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --max-time 20 "$URL/vnc.html" -o /dev/null && curl --fail --location --silent --show-error --retry 1 --retry-all-errors --retry-delay 1 --max-time 15 "$URL/console/" -o /dev/null; then
               PUBLIC_READY=1
               break
             fi
@@ -447,7 +449,9 @@ jobs:
           fi
           echo "::notice title=Android 14 public browser emulator::Open $PUBLIC_BROWSER_URL"
           echo "PUBLIC_BROWSER_URL: $PUBLIC_BROWSER_URL"
-          echo "Android 14 is booted. Anyone with this public URL can access the emulator; no email verification is configured."
+          echo "ADB_CONSOLE_URL: $PUBLIC_CONSOLE_URL"
+          echo "Enter the console_pin supplied to Run workflow when /console asks for its PIN."
+          echo "Android 14 is booted. The Quick Tunnel is public; keep its URL and your console PIN private."
       - name: Keep emulator session alive
         shell: bash
         env:
@@ -457,13 +461,14 @@ jobs:
           echo "Android 14 browser session is live for up to $SESSION_MINUTES minutes."
           echo "Browser: $ANDROID_BROWSER_URL"
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid; do
+            for pidfile in /tmp/emulator.pid /tmp/cloudflared.pid /tmp/x11vnc.pid /tmp/websockify.pid /tmp/adb-console.pid /run/nginx.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "Required service stopped: $pidfile"; exit 1; }
             done
             sleep 60
             if (( minute % 5 == 0 )); then
               [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]] || { echo "Android stopped responding or left the booted state"; exit 1; }
               curl --fail --silent --max-time 5 http://127.0.0.1:6080/vnc.html >/dev/null || { echo "noVNC HTTP gateway stopped responding"; cat /tmp/websockify.log; exit 1; }
+              curl --fail --silent --max-time 5 http://127.0.0.1:8080/console/ >/dev/null || { echo "ADB console gateway stopped responding"; cat /tmp/adb-console.log; sudo tail -100 /var/log/nginx/error.log || true; exit 1; }
               echo "Session healthy: $minute / $SESSION_MINUTES minutes"
             fi
           done
@@ -480,6 +485,8 @@ jobs:
             /tmp/fluxbox.log
             /tmp/x11vnc.log
             /tmp/websockify.log
+            /tmp/adb-console.log
             /tmp/cloudflared.log
+            /var/log/nginx/error.log
           if-no-files-found: ignore
           retention-days: 2
