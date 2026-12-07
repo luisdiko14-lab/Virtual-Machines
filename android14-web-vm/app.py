@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 HOST = "127.0.0.1"
@@ -174,6 +175,29 @@ def run_streamed(cmd: str, env: dict | None = None, on_line=None) -> int:
             if on_line:
                 on_line(line)
     return proc.wait()
+
+
+def spawn_daemon(args: list[str], log_path: str, pid_path: str, env: dict) -> subprocess.Popen:
+    log(f"Starting daemon: {' '.join(args)}")
+    lf = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=lf,
+        stderr=subprocess.STDOUT,
+        env=env,
+        start_new_session=True,
+    )
+    with open(pid_path, "w", encoding="utf-8") as pf:
+        pf.write(str(proc.pid))
+    return proc
+
+
+def find_novnc_dir() -> str | None:
+    for root, _dirs, files in os.walk("/usr/share"):
+        if "vnc.html" in files:
+            return root
+    return None
 
 
 def task_install_deps() -> None:
@@ -361,36 +385,56 @@ grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.gpu.mode)=' "$A
         set_progress(50, "Starting Xvfb display, Fluxbox, x11vnc, and noVNC gateway...")
         xvfb_w = int(width) + 320
         xvfb_h = int(height) + 240
-        display_cmd = f"""
-set -euo pipefail
-export DISPLAY=:99
-Xvfb :99 -screen 0 "{xvfb_w}x{xvfb_h}x24" -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
-echo $! >/tmp/xvfb.pid
-sleep 2
-fluxbox >/tmp/fluxbox.log 2>&1 &
-echo $! >/tmp/fluxbox.pid
-x11vnc -display :99 -forever -shared -nopw -rfbport 5900 -quiet >/tmp/x11vnc.log 2>&1 &
-echo $! >/tmp/x11vnc.pid
-NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit 2>/dev/null || true)"
-[[ -n "$NOVNC_HTML" ]] || {{ echo "noVNC vnc.html not found"; exit 1; }}
-NOVNC_WEB_DIR="$(dirname "$NOVNC_HTML")"
-websockify --web="$NOVNC_WEB_DIR" 6080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
-echo $! >/tmp/websockify.pid
-for attempt in $(seq 1 20); do
-  if curl --fail --silent --max-time 2 http://127.0.0.1:6080/vnc.html >/dev/null; then
-    echo "noVNC ready on port 6080"
-    exit 0
-  fi
-  sleep 1
-done
-echo "noVNC failed to start"
-cat /tmp/websockify.log
-exit 1
-"""
-        rc = run_streamed(display_cmd, env=env)
-        if rc != 0:
-            raise RuntimeError(f"Display/noVNC startup failed with exit code {rc}")
+        disp_env = env.copy()
+        disp_env["DISPLAY"] = ":99"
 
+        xvfb_proc = spawn_daemon(
+            ["Xvfb", ":99", "-screen", "0", f"{xvfb_w}x{xvfb_h}x24", "-ac", "+extension", "GLX", "+render", "-noreset"],
+            "/tmp/xvfb.log",
+            "/tmp/xvfb.pid",
+            disp_env,
+        )
+        time.sleep(2)
+        if xvfb_proc.poll() is not None:
+            run_streamed("cat /tmp/xvfb.log || true")
+            raise RuntimeError(f"Xvfb exited with code {xvfb_proc.returncode}")
+
+        spawn_daemon(["fluxbox"], "/tmp/fluxbox.log", "/tmp/fluxbox.pid", disp_env)
+        spawn_daemon(
+            ["x11vnc", "-display", ":99", "-forever", "-shared", "-nopw", "-rfbport", "5900", "-quiet"],
+            "/tmp/x11vnc.log",
+            "/tmp/x11vnc.pid",
+            disp_env,
+        )
+
+        novnc_dir = find_novnc_dir()
+        if not novnc_dir:
+            raise RuntimeError("noVNC vnc.html not found under /usr/share")
+        ws_proc = spawn_daemon(
+            ["websockify", f"--web={novnc_dir}", "6080", "127.0.0.1:5900"],
+            "/tmp/websockify.log",
+            "/tmp/websockify.pid",
+            disp_env,
+        )
+
+        novnc_ok = False
+        for _ in range(20):
+            if ws_proc.poll() is not None:
+                run_streamed("cat /tmp/websockify.log || true")
+                raise RuntimeError(f"websockify exited with code {ws_proc.returncode}")
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:6080/vnc.html", timeout=2) as resp:
+                    if resp.status == 200:
+                        novnc_ok = True
+                        break
+            except Exception:
+                time.sleep(1)
+
+        if not novnc_ok:
+            run_streamed("cat /tmp/websockify.log || true")
+            raise RuntimeError("noVNC did not respond on port 6080 within 20s")
+
+        log("noVNC ready on port 6080")
         with STATE_LOCK:
             STATE["vnc_ready"] = True
 
