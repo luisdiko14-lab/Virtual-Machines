@@ -1,0 +1,230 @@
+name: Windows 10 Web VM
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows10-web-vm.yml'
+      - 'windows10-web-vm/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows10-web-vm
+  cancel-in-progress: false
+
+jobs:
+  web-vm:
+    name: Windows 10 · Web VM Host
+    runs-on: ubuntu-latest
+    timeout-minutes: 280
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space for Windows 10 ISO and QCOW2
+        shell: bash
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          df -h
+
+      - name: Prepare APT package cache directory
+        shell: bash
+        run: |
+          sudo mkdir -p /var/cache/apt/archives
+          sudo chown -R "$USER:$USER" /var/cache/apt/archives
+
+      - name: Restore QEMU and VNC packages cache
+        id: cache-apt
+        uses: actions/cache/restore@v4
+        with:
+          path: /var/cache/apt/archives
+          key: win10-qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/windows10-web-vm.yml') }}
+          restore-keys: |
+            win10-qemu-vnc-apt-${{ runner.os }}-
+
+      - name: Install web gateway dependencies (nginx)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o APT::Keep-Downloaded-Packages=true nginx curl
+          sudo rm -rf /var/cache/apt/archives/partial /var/cache/apt/archives/lock
+
+      - name: Start Windows 10 Web VM server and nginx gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > /tmp/windows10-web-vm.log
+          python3 "$GITHUB_WORKSPACE/windows10-web-vm/app.py" >/tmp/windows10-web-vm-stdout.log 2>&1 &
+          echo $! >/tmp/win-web-vm.pid
+
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:8090/healthz >/dev/null; then
+              echo "Windows 10 Web VM server is ready on port 8090."
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/win-web-vm.pid)" 2>/dev/null; then
+              cat /tmp/windows10-web-vm-stdout.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo tee /etc/nginx/sites-available/windows10-web-vm >/dev/null <<'NGINX'
+          server {
+              listen 8080 default_server;
+              server_name _;
+              client_max_body_size 1m;
+
+              location = /novnc/websockify {
+                  proxy_pass http://127.0.0.1:6080/websockify;
+                  proxy_http_version 1.1;
+                  proxy_set_header Upgrade $http_upgrade;
+                  proxy_set_header Connection "upgrade";
+                  proxy_set_header Host $host;
+                  proxy_read_timeout 3600s;
+              }
+
+              location /novnc/ {
+                  proxy_pass http://127.0.0.1:6080/;
+                  proxy_http_version 1.1;
+                  proxy_set_header Connection "";
+                  proxy_set_header Host $host;
+              }
+
+              location /websockify {
+                  proxy_pass http://127.0.0.1:6080/websockify;
+                  proxy_http_version 1.1;
+                  proxy_set_header Upgrade $http_upgrade;
+                  proxy_set_header Connection "upgrade";
+                  proxy_set_header Host $host;
+                  proxy_read_timeout 3600s;
+              }
+
+              location / {
+                  proxy_pass http://127.0.0.1:8090;
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-Proto $scheme;
+                  proxy_buffering off;
+              }
+          }
+          NGINX
+          sudo ln -sfn /etc/nginx/sites-available/windows10-web-vm /etc/nginx/sites-enabled/windows10-web-vm
+          sudo nginx -t
+          sudo systemctl restart nginx
+          curl --fail --silent --max-time 3 http://127.0.0.1:8080/healthz >/dev/null
+          echo "Unified nginx gateway is live on port 8080."
+
+      - name: Start Cloudflare Quick Tunnel (10 attempts)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+
+          URL=""
+          TUNNEL_PID=""
+          for tunnel_attempt in $(seq 1 10); do
+            LOG="/tmp/cloudflared-attempt-${tunnel_attempt}.log"
+            echo "Requesting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/10)..."
+            cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >"$LOG" 2>&1 &
+            CANDIDATE_PID=$!
+            for attempt in $(seq 1 30); do
+              URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
+              if [[ -n "$URL" ]]; then
+                TUNNEL_PID="$CANDIDATE_PID"
+                cp "$LOG" /tmp/cloudflared.log
+                break
+              fi
+              if ! kill -0 "$CANDIDATE_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ -n "$URL" ]]; then break; fi
+            wait "$CANDIDATE_PID" 2>/dev/null || true
+            cat "$LOG"
+            if [[ "$tunnel_attempt" -lt 10 ]]; then
+              DELAY=$((tunnel_attempt * 10))
+              echo "Quick Tunnel not provisioned yet; waiting ${DELAY}s before retry..."
+              sleep "$DELAY"
+            fi
+          done
+
+          if [[ -z "$URL" ]]; then
+            echo "::error::Cloudflare Quick Tunnel failed after 10 attempts."
+            cat /tmp/cloudflared-attempt-*.log || true
+            exit 1
+          fi
+
+          echo "$TUNNEL_PID" >/tmp/cloudflared.pid
+          echo "WEB_VM_URL=$URL" >> "$GITHUB_ENV"
+
+          PUBLIC_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --location --silent --show-error --retry 2 --retry-all-errors --retry-delay 2 --max-time 20 "$URL/healthz" -o /dev/null; then
+              PUBLIC_READY=1
+              break
+            fi
+            echo "Waiting for Cloudflare DNS/edge propagation (attempt $attempt/60)..."
+            sleep 3
+          done
+
+          if [[ "$PUBLIC_READY" != "1" ]]; then
+            echo "::error::Tunnel URL was issued ($URL) but did not become reachable."
+            cat /tmp/cloudflared.log || true
+            exit 1
+          fi
+
+          echo "::notice title=Windows 10 Web VM::Open $URL"
+          echo "PUBLIC_WEB_VM_URL: $URL"
+
+      - name: Keep Web VM alive for 240 minutes & stream debug logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          SESSION_MINUTES=240
+          echo "Windows 10 Web VM is live at: $WEB_VM_URL"
+          echo "Streaming live debug logs from web actions for ${SESSION_MINUTES} minutes..."
+
+          tail -n +1 -F /tmp/windows10-web-vm.log &
+          TAIL_PID=$!
+          trap 'kill "$TAIL_PID" 2>/dev/null || true' EXIT
+
+          for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
+            kill -0 "$(cat /tmp/win-web-vm.pid)" 2>/dev/null || { echo "Web VM server stopped"; cat /tmp/windows10-web-vm-stdout.log; exit 1; }
+            kill -0 "$(cat /tmp/cloudflared.pid)" 2>/dev/null || { echo "Cloudflare tunnel stopped"; cat /tmp/cloudflared.log; exit 1; }
+            curl --fail --silent --max-time 5 http://127.0.0.1:8080/healthz >/dev/null || { echo "nginx gateway stopped responding"; sudo tail -50 /var/log/nginx/error.log || true; exit 1; }
+            sleep 60
+            if (( minute % 10 == 0 )); then
+              echo "[heartbeat] Windows 10 Web VM alive: ${minute} / ${SESSION_MINUTES} minutes ($WEB_VM_URL)"
+            fi
+          done
+          echo "240-minute Windows 10 Web VM session completed."
+
+      - name: Clean apt lock and partial directory before caching
+        if: always() && steps.cache-apt.outputs.cache-hit != 'true'
+        run: sudo rm -rf /var/cache/apt/archives/partial /var/cache/apt/archives/lock || true
+
+      - name: Save QEMU and VNC packages cache
+        if: always() && steps.cache-apt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /var/cache/apt/archives
+          key: win10-qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/windows10-web-vm.yml') }}
+
+      - name: Upload Web VM debug logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-web-vm-logs
+          path: |
+            /tmp/windows10-web-vm.log
+            /tmp/windows10-web-vm-stdout.log
+            /tmp/win-qemu.log
+            /tmp/websockify.log
+            /tmp/cloudflared.log
+          if-no-files-found: ignore
+          retention-days: 2
