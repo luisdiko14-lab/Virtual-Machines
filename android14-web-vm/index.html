@@ -337,7 +337,7 @@
           <h2 style="margin:0;">Android 14 Live Screen (noVNC)</h2>
           <div class="viewer-actions">
             <button onclick="reloadVnc()">Reload Screen</button>
-            <a href="/novnc/vnc.html?autoconnect=true&resize=scale&path=websockify" target="_blank" rel="noopener">Open Fullscreen Tab</a>
+            <a href="/novnc/vnc.html?autoconnect=true&resize=scale&path=/websockify" target="_blank" rel="noopener">Open Fullscreen Tab</a>
           </div>
         </div>
         <div id="vncBox" class="vnc-box">
@@ -400,7 +400,7 @@
 
     function reloadVnc() {
       const box = document.getElementById("vncBox");
-      box.innerHTML = `<iframe src="/novnc/vnc.html?autoconnect=true&resize=scale&path=websockify&t=${Date.now()}" allow="clipboard-read; clipboard-write"></iframe>`;
+      box.innerHTML = `<iframe src="/novnc/vnc.html?autoconnect=true&resize=scale&path=/websockify&t=${Date.now()}" allow="clipboard-read; clipboard-write"></iframe>`;
       vncLoaded = true;
     }
 

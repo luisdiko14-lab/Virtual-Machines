@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -191,6 +192,17 @@ def spawn_daemon(args: list[str], log_path: str, pid_path: str, env: dict) -> su
     with open(pid_path, "w", encoding="utf-8") as pf:
         pf.write(str(proc.pid))
     return proc
+
+
+def wait_for_tcp(host: str, port: int, timeout_s: int = 15) -> bool:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=1):
+                return True
+        except OSError:
+            time.sleep(0.5)
+    return False
 
 
 def find_novnc_dir() -> str | None:
@@ -400,12 +412,17 @@ grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.gpu.mode)=' "$A
             raise RuntimeError(f"Xvfb exited with code {xvfb_proc.returncode}")
 
         spawn_daemon(["fluxbox"], "/tmp/fluxbox.log", "/tmp/fluxbox.pid", disp_env)
-        spawn_daemon(
-            ["x11vnc", "-display", ":99", "-forever", "-shared", "-nopw", "-rfbport", "5900", "-quiet"],
+        vnc_proc = spawn_daemon(
+            ["x11vnc", "-display", ":99", "-forever", "-shared", "-nopw", "-rfbport", "5900", "-localhost"],
             "/tmp/x11vnc.log",
             "/tmp/x11vnc.pid",
             disp_env,
         )
+
+        if not wait_for_tcp("127.0.0.1", 5900, timeout_s=15):
+            run_streamed("cat /tmp/x11vnc.log || true")
+            raise RuntimeError(f"x11vnc did not listen on port 5900 (rc={vnc_proc.poll()})")
+        log("x11vnc listening on 127.0.0.1:5900")
 
         novnc_dir = find_novnc_dir()
         if not novnc_dir:
@@ -434,7 +451,7 @@ grep -E '^(hw.ramSize|hw.cpu.ncore|hw.lcd.width|hw.lcd.height|hw.gpu.mode)=' "$A
             run_streamed("cat /tmp/websockify.log || true")
             raise RuntimeError("noVNC did not respond on port 6080 within 20s")
 
-        log("noVNC ready on port 6080")
+        log("noVNC + websockify ready on 127.0.0.1:6080 -> 127.0.0.1:5900")
         with STATE_LOCK:
             STATE["vnc_ready"] = True
 
