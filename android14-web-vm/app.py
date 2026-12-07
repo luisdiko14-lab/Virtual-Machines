@@ -22,7 +22,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 INDEX_PATH = os.path.join(BASE_DIR, "index.html")
 LOG_FILE = "/tmp/android14-web-vm.log"
 
-VALID_RAM = {"2048", "3072", "4096", "6144", "8192", "13312"}
+VALID_RAM = {"2048", "3072", "4096", "6144", "8192", "12288", "14336"}
 VALID_CPU = {"1", "2", "4"}
 VALID_RES = {"480x800x240", "720x1280x320", "1080x1920x420", "1344x2992x480"}
 VALID_GFX = {"swiftshader_indirect", "auto"}
@@ -453,7 +453,6 @@ echo "Emulator started with PID $(cat /tmp/emulator.pid)"
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
-        # Suppress noisy per-poll HTTP access logs
         pass
 
     def _send_json(self, code: int, payload: dict) -> None:

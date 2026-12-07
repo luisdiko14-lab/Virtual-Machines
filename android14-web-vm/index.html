@@ -290,17 +290,18 @@
 
     <aside class="card">
       <h2>VM Configuration</h2>
-      <label for="ramSelect">Emulator RAM</label>
+      <label for="ramSelect">Emulator RAM (Max 14 GB)</label>
       <select id="ramSelect">
         <option value="2048">2048 MB (2 GB)</option>
         <option value="3072">3072 MB (3 GB)</option>
         <option value="4096">4096 MB (4 GB)</option>
         <option value="6144" selected>6144 MB (6 GB)</option>
         <option value="8192">8192 MB (8 GB)</option>
-        <option value="13312">13312 MB (13 GB)</option>
+        <option value="12288">12288 MB (12 GB)</option>
+        <option value="14336">14336 MB (14 GB)</option>
       </select>
 
-      <label for="cpuSelect">CPU Cores</label>
+      <label for="cpuSelect">CPU Cores (Max 4)</label>
       <select id="cpuSelect">
         <option value="1">1 vCPU</option>
         <option value="2" selected>2 vCPUs</option>

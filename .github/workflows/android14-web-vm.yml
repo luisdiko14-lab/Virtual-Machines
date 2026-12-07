@@ -18,7 +18,7 @@ concurrency:
 jobs:
   web-vm:
     name: Android 14 · Web VM Host
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 280
     steps:
       - name: Checkout repository
