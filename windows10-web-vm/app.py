@@ -312,12 +312,13 @@ sudo mkdir -p "{mnt_dir}"
 sudo umount "{mnt_dir}" 2>/dev/null || true
 sudo mount -o loop,ro "{iso_path}" "{mnt_dir}"
 trap 'sudo umount "{mnt_dir}" 2>/dev/null || true' EXIT
-WIM="$(find "{mnt_dir}/sources" -maxdepth 1 -type f \\( -iname 'install.wim' -o -iname 'install.esd' \\) | head -1)"
-[[ -n "$WIM" ]] || {{ echo "install.wim/esd not found"; exit 1; }}
-IDX="$(wiminfo "$WIM" | awk '
+WIM="$(find "{mnt_dir}/sources" -maxdepth 1 -type f \\( -iname 'install.wim' -o -iname 'install.esd' \\) | head -n 1 || true)"
+[[ -n "$WIM" ]] || {{ echo "install.wim/esd not found in {mnt_dir}/sources"; ls -la "{mnt_dir}/sources" || true; exit 1; }}
+wiminfo "$WIM" > /tmp/wiminfo.txt
+IDX="$(awk '
   /^Index:/ {{ idx=$2 }}
   /^Name:/ && tolower($0) ~ /windows 10 pro$/ {{ print idx; exit }}
-')"
+' /tmp/wiminfo.txt || true)"
 echo "${{IDX:-6}}" > "{WORK_DIR}/wim_index.txt"
 echo "Selected WIM index: $(cat "{WORK_DIR}/wim_index.txt")"
 """
