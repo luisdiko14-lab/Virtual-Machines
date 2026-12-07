@@ -210,9 +210,11 @@ def spawn_daemon(args: list[str], log_path: str, pid_path: str, env: dict) -> su
     return proc
 
 
-def wait_for_tcp(host: str, port: int, timeout_s: int = 20) -> bool:
+def wait_for_tcp(host: str, port: int, timeout_s: int = 20, proc: subprocess.Popen | None = None) -> bool:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            return False
         try:
             with socket.create_connection((host, port), timeout=1):
                 return True
@@ -505,15 +507,15 @@ def task_start_vm() -> None:
             "-device", "e1000,netdev=net0",
         ]
         if os.path.isfile(iso_path):
-            qemu_args.extend(["-cdrom", iso_path])
+            qemu_args.extend(["-drive", f"file={iso_path},if=ide,media=cdrom,index=1"])
         if os.path.isfile(answer_iso):
-            qemu_args.extend(["-drive", f"file={answer_iso},media=cdrom,index=2"])
+            qemu_args.extend(["-drive", f"file={answer_iso},if=ide,media=cdrom,index=2"])
         if os.path.isfile(virtio_path):
-            qemu_args.extend(["-drive", f"file={virtio_path},media=cdrom,index=3"])
+            qemu_args.extend(["-drive", f"file={virtio_path},if=ide,media=cdrom,index=3"])
 
         qemu_proc = spawn_daemon(qemu_args, "/tmp/win-qemu.log", "/tmp/win-qemu.pid", os.environ.copy())
 
-        if not wait_for_tcp("127.0.0.1", 5900, timeout_s=20):
+        if not wait_for_tcp("127.0.0.1", 5900, timeout_s=20, proc=qemu_proc):
             run_streamed("cat /tmp/win-qemu.log || true")
             raise RuntimeError(f"QEMU VNC did not listen on port 5900 (rc={qemu_proc.poll()})")
         log("QEMU VNC listening on 127.0.0.1:5900")
