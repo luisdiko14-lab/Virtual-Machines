@@ -94,6 +94,8 @@ jobs:
       - name: Cache QEMU and VNC packages
         id: cache-apt
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           path: /var/cache/apt/archives
           key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/android12-browser-emulator.yml') }}
@@ -109,6 +111,8 @@ jobs:
       - name: Save QEMU and VNC packages cache
         if: steps.cache-apt.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           path: /var/cache/apt/archives
           key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/android12-browser-emulator.yml') }}
