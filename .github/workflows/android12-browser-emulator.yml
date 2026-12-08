@@ -49,7 +49,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android14-browser-emulator
+  group: android14-browser-emulator-v2
   cancel-in-progress: false
 
 jobs:
