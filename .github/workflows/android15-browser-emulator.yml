@@ -383,12 +383,24 @@ jobs:
             exit 1
           }
 
-          # Force raw ext4 userdata so the sparse host file can be enlarged with
-          # truncate + resize2fs without allocating its full 1 TiB virtual size.
+          # The Android emulator creates userdata-qemu.img as QCOW2 on this runner,
+          # even when userdata.useQcow2=no is present in config.ini. Convert the
+          # initialized image to a sparse raw ext4 file before resizing it.
           FILE_TYPE="$(file -b "$BASE")"
           echo "Emulator-created userdata image: $FILE_TYPE"
-          if ! sudo blkid -p -s TYPE -o value "$BASE" 2>/dev/null | grep -qx ext4; then
-            echo "::error::The emulator-created userdata image is not a raw ext4 filesystem; refusing unsafe conversion."
+          RAW_BASE="$AVD_DIR/userdata-qemu.raw"
+          if [[ "$FILE_TYPE" == *"QCOW"* || "$FILE_TYPE" == *"QEMU QCOW"* ]]; then
+            echo "Converting emulator-created QCOW2 userdata to sparse raw format..."
+            qemu-img convert -p -f qcow2 -O raw -S 4k "$BASE" "$RAW_BASE"
+            sudo blkid -p -s TYPE -o value "$RAW_BASE" 2>/dev/null | grep -qx ext4 || {
+              echo "::error::Converted userdata image does not contain an ext4 filesystem."
+              qemu-img info "$BASE" || true
+              file "$RAW_BASE" || true
+              exit 1
+            }
+            mv "$RAW_BASE" "$BASE"
+          elif ! sudo blkid -p -s TYPE -o value "$BASE" 2>/dev/null | grep -qx ext4; then
+            echo "::error::The emulator-created userdata image is neither supported QCOW2 nor raw ext4."
             qemu-img info "$BASE" || true
             exit 1
           fi
