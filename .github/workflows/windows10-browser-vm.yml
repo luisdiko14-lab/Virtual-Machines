@@ -7,7 +7,7 @@ on:
         description: Default Microsoft Windows 10 22H2 English x64 ISO URL (signed URL may expire; replace when needed)
         type: string
         required: true
-        default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=71e0289d-b732-4558-beb0-f6530b878686&P1=1796547797&P2=602&P3=2&P4=xKwHY7BuCvC5yEGdCzjtmiIL7p9cXTkQjgXiBiqnUImOLzZfT81%2bOiST6KPQDA%2b4zYNqEbKTVSLY8mk88nNT3iY5Co%2b5Y9zTjacOv%2b6oPxhvUdnfc0FTH%2fcqorn15SvFdJzWLAhXi0sLdi0K2qWLC%2bqryTMyIbZq4EZmzO2n1lA%2bFH6RqsN51Zd1XCqNCj3tIwIwbPUEVGzJ62AMitkoe2bPh%2f1iU19Qo6%2f4cnz4t4RVV0uw5PRTtzB7XHBtBTKlqZM6XCX0zrzfR8%2bvGmUiOt0vuUhRt8b7ZjaafaPf7xswmtodsdGQwh0Am8sxBD6w2JQPyH%2fKzOrSvy%2flhz7W2g%3d%3d'
+        default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=84467a15-a2b7-430b-bfa8-38ab47d75162&P1=1797092415&P2=602&P3=2&P4=EUiJmotiQuqSQRBwrYsIfbUGiiVjletOTSKIVKU6XlDmDFpdvG12vg70xdjE0B6qJfsaYf5NSehYkjb4PWu26GMT7HpoyGawvoRlYDcQt%2bGPnLlTiKH6EERUHMLux9JyTLXuobu9R7tkkoLcuY%2baGVOU1svUZcKe3bonv%2fSYSEsrT%2b5ALviKTzJvYiHEtGqOwkXKWee7gurjl0LQ98aNDnJ4K7F6BnF7QOGJH%2b10Y1D7V9IRgp9L9Wqzyuruk9xw2y0%2fjKd40VQKT0Pw7Q7VmHO7RjKlcKCXDeQz6Yv%2bqwlIT9sNVjHc%2bbNbqxwxrPn2mT44kxOlLCOHyretSsQ4lw%3d%3d'
       edition:
         description: Windows edition
         type: choice
