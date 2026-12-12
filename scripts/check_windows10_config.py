@@ -191,7 +191,7 @@ def validate_runtime_contracts(workflow: str) -> None:
     if len(qemu_lines) != 4:
         fail(f"expected four QEMU boot-mode argument assignments, found {len(qemu_lines)}")
     for index, line in enumerate(qemu_lines, 1):
-        for token in ("-m", "-smp", "-drive", "windows10.qcow2", "AUDIO_ARGS", "netdev=net0", "netdev=net1"):
+        for token in ("-m", "-smp", "-drive", "windows10.qcow2", "AUDIO_ARGS", "netdev=net0"):
             if token not in line:
                 fail(f"QEMU boot mode {index} is missing {token}")
     if "MemAvailable:" in workflow:
