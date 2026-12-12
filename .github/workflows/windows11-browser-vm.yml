@@ -135,15 +135,15 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "Git commit identity configured as github-actions[bot]."
 
-      - name: Free runner disk space for Windows image (timed cleanup)
+      - name: Free runner disk space for Windows image (parallel sudo cleanup)
         shell: bash
         run: |
           set -euo pipefail
           echo "Disk space before cleanup:"
           df -h /
           START_ALL=$(date +%s)
-          # Each target is logged separately so the Actions log shows exactly
-          # which preinstalled toolchain is being removed and how long it took.
+          LOG_DIR="$RUNNER_TEMP/disk-cleanup-logs"
+          mkdir -p "$LOG_DIR"
           TARGETS=(
             /usr/local/lib/android/sdk
             /usr/share/dotnet
@@ -152,21 +152,38 @@ jobs:
             /usr/local/lib/node_modules
             /opt/hostedtoolcache/CodeQL
           )
+          PIDS=()
           for target in "${TARGETS[@]}"; do
+            safe_name=$(printf '%s' "$target" | tr '/ ' '__')
+            log="$LOG_DIR/$safe_name.log"
             if [[ -e "$target" ]]; then
-              START=$(date +%s)
-              echo "::group::Removing $target"
-              echo "START $(date -u '+%Y-%m-%dT%H:%M:%SZ') — $target"
-              sudo rm -rf --one-file-system -- "$target"
-              ELAPSED=$(( $(date +%s) - START ))
-              echo "DONE $(date -u '+%Y-%m-%dT%H:%M:%SZ') — $target — ${ELAPSED}s"
-              echo "::endgroup::"
+              (
+                set -e
+                echo "START $(date -u '+%Y-%m-%dT%H:%M:%SZ') — $target"
+                T0=$(date +%s)
+                # These runner tool directories are not needed by this VM job.
+                # Remove them directly; apt package uninstall would add overhead
+                # and does not manage most of these preinstalled toolcache files.
+                sudo rm -rf --one-file-system -- "$target"
+                echo "DONE $(date -u '+%Y-%m-%dT%H:%M:%SZ') — $target — $(( $(date +%s) - T0 ))s"
+              ) >"$log" 2>&1 &
+              PIDS+=("$!")
             else
-              echo "SKIP — $target does not exist"
+              printf 'SKIP — %s does not exist\n' "$target" >"$log"
             fi
           done
-          TOTAL_ELAPSED=$(( $(date +%s) - START_ALL ))
-          echo "Cleanup completed in ${TOTAL_ELAPSED}s."
+          FAILED=0
+          for pid in "${PIDS[@]}"; do
+            wait "$pid" || FAILED=1
+          done
+          for target in "${TARGETS[@]}"; do
+            safe_name=$(printf '%s' "$target" | tr '/ ' '__')
+            echo "::group::Cleanup log: $target"
+            cat "$LOG_DIR/$safe_name.log"
+            echo "::endgroup::"
+          done
+          [[ "$FAILED" == "0" ]] || { echo "::error::At least one disk cleanup command failed."; exit 1; }
+          echo "Parallel cleanup completed in $(( $(date +%s) - START_ALL ))s."
           echo "Disk space after cleanup:"
           df -h /
           FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
