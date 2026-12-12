@@ -286,24 +286,26 @@ jobs:
               if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/windows10-previous-artifact.zip" && unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"; then
                 mkdir -p "$RUNNER_TEMP/win10-restore"
                 unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"
-                if [[ -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" ]] && qemu-img check "$RUNNER_TEMP/win10-restore/windows10.qcow2"; then
+                if [[ -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" && -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]] && qemu-img check "$RUNNER_TEMP/win10-restore/windows10.qcow2" && qemu-img check "$RUNNER_TEMP/win10-restore/windows10-data.qcow2"; then
                   SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
+                  USB_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" | jq -r '."virtual-size"')"
                   REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
-                  if [[ "$SYSTEM_BYTES" == "$REQUESTED_BYTES" ]]; then
+                  REQUESTED_USB_BYTES=1000000000000000
+                  if [[ "$SYSTEM_BYTES" == "$REQUESTED_BYTES" && "$USB_BYTES" == "$REQUESTED_USB_BYTES" ]]; then
                     touch "$RUNNER_TEMP/windows10-snapshot-restored"
                     echo "restored=true" >> "$GITHUB_OUTPUT"
-                    echo "Restored the matching Windows 10 C: disk from the previous workflow artifact."
+                    echo "Restored matching Windows C: and persistent 1 PB USB E: disks from the previous workflow artifact."
                     if gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"; then
-                      echo "Deleted consumed Windows VM artifact $ARTIFACT_ID."
+                      echo "Deleted consumed VM state artifact $ARTIFACT_ID."
                     else
-                      echo "::warning::VM disk was restored but GitHub did not allow deleting the consumed artifact."
+                      echo "::warning::VM disks were restored but GitHub did not allow deleting the consumed artifact."
                     fi
                     exit 0
                   fi
-                  echo "::warning::Saved C: disk is $SYSTEM_BYTES bytes; this run requests $REQUESTED_BYTES bytes. Ignoring the old image."
+                  echo "::warning::Previous artifact disk layout does not match this run (C: $SYSTEM_BYTES bytes; E: $USB_BYTES bytes). It will not be reused."
                   rm -rf "$RUNNER_TEMP/win10-restore"
                 else
-                  echo "::warning::Previous artifact did not contain a valid Windows system disk; keeping it and trying the snapshot branch."
+                  echo "::warning::Previous artifact did not contain valid C: and 1 PB E: disks; trying the Git snapshot branch."
                   rm -rf "$RUNNER_TEMP/win10-restore"
                 fi
               else
@@ -328,9 +330,11 @@ jobs:
               unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
               test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
               SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
+              USB_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" | jq -r '."virtual-size"')"
               REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
-              if [[ "$SYSTEM_BYTES" != "$REQUESTED_BYTES" ]]; then
-                echo "Saved C: disk is $SYSTEM_BYTES bytes; requested capacity is $REQUESTED_BYTES bytes. Starting clean."
+              REQUESTED_USB_BYTES=1000000000000000
+              if [[ "$SYSTEM_BYTES" != "$REQUESTED_BYTES" || "$USB_BYTES" != "$REQUESTED_USB_BYTES" ]]; then
+                echo "Saved disk layout does not match: C: $SYSTEM_BYTES bytes (wanted $REQUESTED_BYTES); E: $USB_BYTES bytes (wanted $REQUESTED_USB_BYTES). Starting clean."
                 rm -rf "$RUNNER_TEMP/win10-restore"
                 echo "restored=false" >> "$GITHUB_OUTPUT"
                 exit 0
@@ -355,12 +359,25 @@ jobs:
           mkdir -p "$WORK"
           USB_DISK="$WORK/windows10-data.qcow2"
           USB_BYTES=1000000000000000
-          qemu-img create -f qcow2 -o preallocation=off "$USB_DISK" "$USB_BYTES"
+          RESTORED_USB="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
+          if [[ -s "$RESTORED_USB" ]] && qemu-img check "$RESTORED_USB"; then
+            RESTORED_USB_BYTES="$(qemu-img info --output=json "$RESTORED_USB" | jq -r '."virtual-size"')"
+            if [[ "$RESTORED_USB_BYTES" == "$USB_BYTES" ]]; then
+              cp "$RESTORED_USB" "$USB_DISK"
+              qemu-img check "$USB_DISK"
+              echo "Restored persistent 1 PB USB E: disk and its written data."
+            else
+              echo "::warning::Previous USB image capacity was $RESTORED_USB_BYTES bytes, not 1 PB; creating a new disk."
+            fi
+          fi
+          if [[ ! -s "$USB_DISK" ]]; then
+            qemu-img create -f qcow2 -o preallocation=off "$USB_DISK" "$USB_BYTES"
+            echo "Created a new sparse 1 PB (1,000,000,000,000,000-byte) QCOW2 USB disk."
+          fi
           qemu-img check "$USB_DISK"
           ACTUAL_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
           [[ "$ACTUAL_BYTES" == "$USB_BYTES" ]] || { echo "::error::The virtual USB disk is not exactly 1 PB."; exit 1; }
-          echo "Created and checked a sparse 1 PB (1,000,000,000,000,000-byte) QCOW2 USB disk."
-          echo "Only written blocks consume physical runner disk space; this is not 1 PB of real storage."
+          echo "QCOW2 stores only written blocks; physical usage is limited by the runner's real disk."
           ls -lh "$USB_DISK"
           du -h "$USB_DISK"
 
@@ -1083,11 +1100,19 @@ jobs:
           qemu-img convert -p -f qcow2 -O qcow2 -c "$DISK" "$SNAPSHOT_DIR/windows10.qcow2"
           qemu-img check "$SNAPSHOT_DIR/windows10.qcow2"
           SNAPSHOT_FILES=(windows10.qcow2)
+          if [[ -s "$RUNNER_TEMP/win10/windows10-data.qcow2" ]]; then
+            qemu-img check "$RUNNER_TEMP/win10/windows10-data.qcow2"
+            cp "$RUNNER_TEMP/win10/windows10-data.qcow2" "$SNAPSHOT_DIR/windows10-data.qcow2"
+            SNAPSHOT_FILES+=(windows10-data.qcow2)
+          else
+            echo "::error::Persistent 1 PB USB image is missing; refusing to save an incomplete VM state."
+            exit 1
+          fi
           if [[ -s "$RUNNER_TEMP/win10/OVMF_VARS.fd" ]]; then
             cp "$RUNNER_TEMP/win10/OVMF_VARS.fd" "$SNAPSHOT_DIR/OVMF_VARS.fd"
             SNAPSHOT_FILES+=(OVMF_VARS.fd)
           fi
-          echo "The 1 PB USB disk is sparse and disposable, so it is recreated each run instead of being archived."
+          echo "The 1 PB USB remains sparse inside QCOW2; only blocks actually written are stored in the snapshot."
           (cd "$SNAPSHOT_DIR" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
