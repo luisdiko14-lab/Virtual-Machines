@@ -12,7 +12,21 @@ function Write-Status([string]$Message) {
 try {
     Write-Status 'Windows VM bootstrap started.'
 
-    # The data disk is virtual 1 PB, sparse, and recreated for each workflow run.
+    # Wait for the guest NIC and DNS before attempting application downloads.
+    $curlExe = "$env:SystemRoot\System32\curl.exe"
+    $networkReady = $false
+    for ($attempt = 0; $attempt -lt 60 -and -not $networkReady; $attempt++) {
+        & $curlExe -fsSL --connect-timeout 8 --max-time 15 'https://ninite.com/' -o NUL 2>$null
+        if ($LASTEXITCODE -eq 0) { $networkReady = $true; break }
+        Start-Sleep -Seconds 10
+    }
+    if ($networkReady) {
+        Write-Status 'Internet and DNS connectivity verified.'
+    } else {
+        Write-Status 'Network probe timed out; installer downloads will still retry.'
+    }
+
+    # The 1 PB disk is sparse and restored from the preceding VM snapshot.
     # Never initialize or format the Windows system disk (disk 0).
     $usbDisk = $null
     for ($attempt = 0; $attempt -lt 60 -and -not $usbDisk; $attempt++) {
