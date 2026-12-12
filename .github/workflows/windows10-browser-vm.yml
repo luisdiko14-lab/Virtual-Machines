@@ -62,6 +62,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: windows10-browser-vm
@@ -365,9 +366,45 @@ jobs:
           set -euo pipefail
           if [[ "$FRESH_INSTALL" == "true" ]]; then
             echo "restored=false" >> "$GITHUB_OUTPUT"
-            echo "Fresh install selected; skipping the saved Windows disk."
+            echo "Fresh install selected; skipping saved Windows disks and artifacts."
             exit 0
           fi
+
+          # Prefer the newest successful Windows 10 VM artifact from an earlier run.
+          # Download it with the workflow token, validate the archive, then delete the
+          # consumed artifact through the GitHub Actions API to avoid accumulating copies.
+          PREVIOUS_RUN="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows10-browser-vm.yml/runs?status=success&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" | head -n 1 || true)"
+          if [[ -n "$PREVIOUS_RUN" ]]; then
+            ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN/artifacts" --jq '.artifacts[] | select(.name == "windows10-vm-state" and .expired == false) | .id' | head -n 1 || true)"
+            if [[ -n "$ARTIFACT_ID" ]]; then
+              echo "Found previous Windows VM artifact $ARTIFACT_ID from run $PREVIOUS_RUN."
+              if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/windows10-previous-artifact.zip" && unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"; then
+                mkdir -p "$RUNNER_TEMP/win10-restore"
+                unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"
+                if [[ -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" ]] && qemu-img check "$RUNNER_TEMP/win10-restore/windows10.qcow2"; then
+                  touch "$RUNNER_TEMP/windows10-snapshot-restored"
+                  echo "restored=true" >> "$GITHUB_OUTPUT"
+                  echo "Restored Windows 10 VM disk from the previous workflow artifact."
+                  if gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"; then
+                    echo "Deleted consumed Windows VM artifact $ARTIFACT_ID."
+                  else
+                    echo "::warning::VM artifact was restored but GitHub did not allow deleting the consumed artifact."
+                  fi
+                  exit 0
+                else
+                  echo "::warning::Previous artifact did not contain a valid Windows system disk; keeping it and trying the snapshot branch."
+                  rm -rf "$RUNNER_TEMP/win10-restore"
+                fi
+              else
+                echo "::warning::Previous Windows artifact ZIP failed validation; trying the snapshot branch."
+              fi
+            else
+              echo "No unexpired Windows VM state artifact found in the latest successful run."
+            fi
+          else
+            echo "No earlier successful Windows 10 workflow run was found."
+          fi
+
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
@@ -1285,6 +1322,16 @@ jobs:
           if-no-files-found: warn
           compression-level: 0
           retention-days: 30
+
+      - name: Upload Windows 10 VM state for the next workflow run
+        if: success() && hashFiles(format('{0}/windows10-disk.zip', runner.temp)) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-vm-state
+          path: ${{ runner.temp }}/windows10-disk.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
       - name: Upload Windows VM diagnostics
         if: always()
