@@ -344,7 +344,14 @@ jobs:
               mkdir -p "$RUNNER_TEMP/win10-restore"
               cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
               unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
-              test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
+              if [[ ! -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" || ! -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]]; then
+                echo "Saved Git snapshot is missing the system disk or 1 PB USB disk; starting clean."
+                rm -rf "$RUNNER_TEMP/win10-restore"
+                echo "restored=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              qemu-img check "$RUNNER_TEMP/win10-restore/windows10.qcow2"
+              qemu-img check "$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
               SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
               USB_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" | jq -r '."virtual-size"')"
               REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
