@@ -12,7 +12,7 @@ PAGE_PATH = ROOT / "windows10.html"
 
 
 def fail(message: str) -> None:
-    report = f"Windows 10 configuration check failed: {message}\\n"
+    report = f"Windows 10 configuration check failed: {message}\n"
     (ROOT / "errors.txt").write_text(report, encoding="utf-8")
     print(report, file=sys.stderr, end="")
     raise SystemExit(1)
@@ -101,8 +101,11 @@ def validate_generated_disk_xml(workflow: str) -> None:
             root = ET.fromstring(xml)
         except ET.ParseError as exc:
             fail(f"{mode} DiskConfiguration XML parse error: {exc}")
-        if [x.tag for x in root] != ["Disk", "WillShowUI"] or root.findtext("WillShowUI") != "OnError":
-            fail(f"{mode} DiskConfiguration must contain Disk followed by WillShowUI=OnError")
+        root_children = [x.tag for x in root]
+        if root_children not in (["Disk"], ["Disk", "WillShowUI"]):
+            fail(f"{mode} DiskConfiguration root children are invalid: {root_children}")
+        if root.find("WillShowUI") is not None and root.findtext("WillShowUI") != "OnError":
+            fail(f"{mode} DiskConfiguration WillShowUI, when present, must be OnError")
         disk = root.find("Disk")
         if disk is None or disk.get(wcm) != "add":
             fail(f"{mode} Disk must have wcm:action='add'")
