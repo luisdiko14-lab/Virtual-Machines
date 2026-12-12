@@ -167,11 +167,11 @@ def main() -> None:
     if "REPOSITORY_PRIVATE:" not in workflow or "will be published as downloadable Actions artifacts" not in workflow:
         fail("public repositories must announce downloadable Windows VM snapshot artifacts")
     artifact_steps = re.findall(
-        r"(?ms)^      - name: (?:Publish compact Windows 10 VM snapshot as a downloadable artifact|Upload Windows 10 VM state for the next workflow run)\\n(.*?)(?=^      - name: |\\Z)",
+        r"(?ms)^      - name: (?:Publish compact Windows 10 VM snapshot as a downloadable artifact|Upload Windows 10 VM state for the next workflow run)\n(.*?)(?=^      - name: |\Z)",
         workflow,
     )
     if len(artifact_steps) != 2 or any(
-        not re.search(r"(?m)^        if: success\\(\\)\\s*$", step)
+        not re.search(r"(?m)^        if: success\(\)\s*$", step)
         for step in artifact_steps
     ):
         fail("both Windows VM snapshot artifacts must upload on successful public-repository runs")
