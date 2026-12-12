@@ -189,6 +189,7 @@ jobs:
           )"
           ISO_KEY="$(printf '%s' "$ISO_CACHE_SOURCE" | sha256sum | cut -d' ' -f1)"
           echo "ISO_CACHE_KEY=$ISO_KEY" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/win11"
 
       - name: Restore cached Windows 11 ISO
         id: windows11_iso_cache
