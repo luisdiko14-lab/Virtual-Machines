@@ -163,6 +163,7 @@ def validate_runtime_contracts(workflow: str) -> None:
         "desktop OCR": "tesseract /tmp/win-screen.ppm stdout",
         "always-upload diagnostics": "if: always()",
         "host RAM reserve": "reserve_mb = 1229",
+        "total runner RAM check": 'line.startswith("MemTotal:")',
     }
     for label, token in required.items():
         if token not in workflow:
@@ -193,6 +194,8 @@ def validate_runtime_contracts(workflow: str) -> None:
         for token in ("-m", "-smp", "-drive", "windows10.qcow2", "AUDIO_ARGS", "netdev=net0", "netdev=net1"):
             if token not in line:
                 fail(f"QEMU boot mode {index} is missing {token}")
+    if "MemAvailable:" in workflow:
+        fail("RAM allocation must use the runner hard memory limit, not transient MemAvailable")
     if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=kvm" not in workflow:
         fail("QEMU must attach the USB data disk and use KVM acceleration")
     if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
