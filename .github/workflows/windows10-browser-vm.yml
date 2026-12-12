@@ -19,7 +19,7 @@ on:
         type: choice
         required: true
         default: "14 GB"
-        options: ["4096", "6144", "8192", "13312", "14 GB", "14848"]
+        options: ["4096", "6144", "8192", "13312", "14 GB", "14848", "15155"]
       cpu_cores:
         description: VM CPU cores
         type: choice
@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336|14848)$ ]] || { echo "Invalid RAM setting"; exit 1; }
+          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336|14848|15155)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
           [[ "$DISK_GB" =~ ^(40|64|100|135|1024)$ ]] || { echo "Invalid disk size"; exit 1; }
@@ -163,7 +163,7 @@ jobs:
           effective_mb = min(ceilings) // mib
           reserve_mb = 1229  # 1.2 GiB reserved for Ubuntu, QEMU and VM services
           safe_budget_mb = effective_mb - reserve_mb
-          supported = [4096, 6144, 8192, 13312, 14336, 14848]
+          supported = [4096, 6144, 8192, 13312, 14336, 14848, 15155]
           safe_choices = [value for value in supported if value <= safe_budget_mb]
           if not safe_choices:
               raise SystemExit(
