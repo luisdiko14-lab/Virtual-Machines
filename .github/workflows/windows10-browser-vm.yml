@@ -15,7 +15,7 @@ on:
         default: "Pro"
         options: ["Pro"]
       ram_mb:
-        description: "VM memory; select 14 GB to assign 14336 MiB (14 GiB)"
+        description: "VM memory; 14848 assigns 14.5 GiB (subject only to the runner hard memory limit)"
         type: choice
         required: true
         default: "14 GB"
@@ -142,25 +142,26 @@ jobs:
               except (OSError, ValueError):
                   pass
 
-          available = None
+          total_memory = None
           try:
               for line in Path("/proc/meminfo").read_text().splitlines():
-                  if line.startswith("MemAvailable:"):
-                      available = int(line.split()[1]) * 1024
+                  if line.startswith("MemTotal:"):
+                      total_memory = int(line.split()[1]) * 1024
                       break
           except OSError:
               pass
 
-          ceilings = []
-          if limits:
-              ceilings.append(max(0, min(limits) - usage))
-          if available is not None:
-              ceilings.append(available)
+          # Use the hard runner/cgroup memory ceiling, not MemAvailable.
+          # MemAvailable changes with transient host activity and was causing
+          # a 14.5 GiB request to be silently reduced to the 13 GiB choice.
+          ceilings = list(limits)
+          if total_memory is not None:
+              ceilings.append(total_memory)
           if not ceilings:
-              raise SystemExit("Could not determine runner memory capacity safely.")
+              raise SystemExit("Could not determine the runner's total memory limit safely.")
 
           effective_mb = min(ceilings) // mib
-          reserve_mb = 1229  # 1.2 GiB reserved for the runner host and VM services
+          reserve_mb = 1229  # 1.2 GiB reserved for Ubuntu, QEMU and VM services
           safe_budget_mb = effective_mb - reserve_mb
           supported = [4096, 6144, 8192, 13312, 14336, 14848]
           safe_choices = [value for value in supported if value <= safe_budget_mb]
