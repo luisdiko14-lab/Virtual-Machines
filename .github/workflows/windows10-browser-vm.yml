@@ -336,11 +336,7 @@ jobs:
             echo "restored=true" >> "$GITHUB_OUTPUT"
             echo "Restored matching Windows C: and persistent 1 PB USB E: disks from run $PREVIOUS_RUN."
             FOUND_COMPATIBLE_ARTIFACT=true
-            if gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"; then
-              echo "Deleted consumed VM state artifact $ARTIFACT_ID."
-            else
-              echo "::warning::VM disks were restored but GitHub did not allow deleting consumed artifact $ARTIFACT_ID."
-            fi
+            echo "Retaining public VM state artifact $ARTIFACT_ID so it remains available for download."
             break
           done
 
@@ -1153,11 +1149,11 @@ jobs:
           (cd "$SNAPSHOT_DIR" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
-            echo "::notice::Snapshot upload skipped because this GitHub repository is public; raw Windows snapshots are never published."
+            echo "::notice::Public repository: the Windows VM snapshot will be published as downloadable Actions artifacts; the separate Git snapshot branch is skipped."
             {
-              echo "## Windows 10 VM artifact"
+              echo "## Public Windows 10 VM artifacts"
               echo
-              echo "The VM disk is being saved as a temporary workflow artifact for the next run to restore and consume."
+              echo "The Windows VM disk is published below as downloadable workflow artifacts. These files are public because this repository is public."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -1189,7 +1185,7 @@ jobs:
           echo "Windows 10 ZIP snapshot pushed to vm-snapshots-windows10."
 
       - name: Publish compact Windows 10 VM snapshot as a downloadable artifact
-        if: success() && github.event.repository.private == true
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: windows10-vm-image-${{ github.run_id }}
