@@ -275,49 +275,65 @@ jobs:
             exit 0
           fi
 
-          # Prefer the newest successful Windows 10 VM artifact from an earlier run.
-          # Download it with the workflow token, validate the archive, then delete the
-          # consumed artifact through the GitHub Actions API to avoid accumulating copies.
-          PREVIOUS_RUN="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows10-browser-vm.yml/runs?status=success&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" | head -n 1 || true)"
-          if [[ -n "$PREVIOUS_RUN" ]]; then
+          # Scan recent successful runs until a compatible C: + 1 PB E: snapshot is found.
+          # Download with the workflow token, validate both QCOW2 disks, then delete
+          # only the consumed artifact. Older layouts are skipped without deleting them.
+          PREVIOUS_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows10-browser-vm.yml/runs?status=success&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" || true)"
+          FOUND_COMPATIBLE_ARTIFACT=false
+          for PREVIOUS_RUN in $PREVIOUS_RUNS; do
+            [[ -n "$PREVIOUS_RUN" ]] || continue
             ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN/artifacts" --jq '.artifacts[] | select(.name == "windows10-vm-state" and .expired == false) | .id' | head -n 1 || true)"
-            if [[ -n "$ARTIFACT_ID" ]]; then
-              echo "Found previous Windows VM artifact $ARTIFACT_ID from run $PREVIOUS_RUN."
-              if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/windows10-previous-artifact.zip" && unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"; then
-                mkdir -p "$RUNNER_TEMP/win10-restore"
-                unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"
-                if [[ -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" && -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]] && qemu-img check "$RUNNER_TEMP/win10-restore/windows10.qcow2" && qemu-img check "$RUNNER_TEMP/win10-restore/windows10-data.qcow2"; then
-                  SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
-                  USB_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" | jq -r '."virtual-size"')"
-                  REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
-                  REQUESTED_USB_BYTES=1000000000000000
-                  if [[ "$SYSTEM_BYTES" == "$REQUESTED_BYTES" && "$USB_BYTES" == "$REQUESTED_USB_BYTES" ]]; then
-                    touch "$RUNNER_TEMP/windows10-snapshot-restored"
-                    echo "restored=true" >> "$GITHUB_OUTPUT"
-                    echo "Restored matching Windows C: and persistent 1 PB USB E: disks from the previous workflow artifact."
-                    if gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"; then
-                      echo "Deleted consumed VM state artifact $ARTIFACT_ID."
-                    else
-                      echo "::warning::VM disks were restored but GitHub did not allow deleting the consumed artifact."
-                    fi
-                    exit 0
-                  fi
-                  echo "::warning::Previous artifact disk layout does not match this run (C: $SYSTEM_BYTES bytes; E: $USB_BYTES bytes). It will not be reused."
-                  rm -rf "$RUNNER_TEMP/win10-restore"
-                else
-                  echo "::warning::Previous artifact did not contain valid C: and 1 PB E: disks; trying the Git snapshot branch."
-                  rm -rf "$RUNNER_TEMP/win10-restore"
-                fi
-              else
-                echo "::warning::Previous Windows artifact ZIP failed validation; trying the snapshot branch."
-              fi
-            else
-              echo "No unexpired Windows VM state artifact found in the latest successful run."
-            fi
-          else
-            echo "No earlier successful Windows 10 workflow run was found."
-          fi
+            [[ -n "$ARTIFACT_ID" ]] || continue
 
+            echo "Checking VM state artifact $ARTIFACT_ID from successful run $PREVIOUS_RUN."
+            rm -f "$RUNNER_TEMP/windows10-previous-artifact.zip"
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/windows10-previous-artifact.zip" || ! unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"; then
+              echo "::warning::Artifact $ARTIFACT_ID could not be downloaded or failed ZIP validation; checking an older run."
+              continue
+            fi
+
+            rm -rf "$RUNNER_TEMP/win10-restore"
+            mkdir -p "$RUNNER_TEMP/win10-restore"
+            if ! unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"; then
+              echo "::warning::Could not extract artifact $ARTIFACT_ID; checking an older run."
+              rm -rf "$RUNNER_TEMP/win10-restore"
+              continue
+            fi
+
+            SYSTEM_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
+            USB_DISK="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
+            if [[ ! -s "$SYSTEM_DISK" || ! -s "$USB_DISK" ]] || ! qemu-img check "$SYSTEM_DISK" || ! qemu-img check "$USB_DISK"; then
+              echo "::warning::Artifact $ARTIFACT_ID does not contain two valid QCOW2 disks; checking an older run."
+              rm -rf "$RUNNER_TEMP/win10-restore"
+              continue
+            fi
+
+            SYSTEM_BYTES="$(qemu-img info --output=json "$SYSTEM_DISK" | jq -r '."virtual-size"')"
+            USB_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
+            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+            REQUESTED_USB_BYTES=1000000000000000
+            if [[ "$SYSTEM_BYTES" != "$REQUESTED_BYTES" || "$USB_BYTES" != "$REQUESTED_USB_BYTES" ]]; then
+              echo "Skipping incompatible artifact $ARTIFACT_ID: C:=$SYSTEM_BYTES bytes (wanted $REQUESTED_BYTES), E:=$USB_BYTES bytes (wanted $REQUESTED_USB_BYTES)."
+              rm -rf "$RUNNER_TEMP/win10-restore"
+              continue
+            fi
+
+            touch "$RUNNER_TEMP/windows10-snapshot-restored"
+            echo "restored=true" >> "$GITHUB_OUTPUT"
+            echo "Restored matching Windows C: and persistent 1 PB USB E: disks from run $PREVIOUS_RUN."
+            FOUND_COMPATIBLE_ARTIFACT=true
+            if gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"; then
+              echo "Deleted consumed VM state artifact $ARTIFACT_ID."
+            else
+              echo "::warning::VM disks were restored but GitHub did not allow deleting consumed artifact $ARTIFACT_ID."
+            fi
+            break
+          done
+
+          if [[ "$FOUND_COMPATIBLE_ARTIFACT" == "true" ]]; then
+            exit 0
+          fi
+          echo "No compatible recent Actions artifact found; checking the persistent Git snapshot branch."
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
           mkdir -p "$STORE"
           git -C "$STORE" init -q
