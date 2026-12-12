@@ -164,8 +164,19 @@ def main() -> None:
     iso_block = input_block(workflow, "windows_iso_url")
     if "https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso" not in iso_block:
         fail("workflow_dispatch must keep the Microsoft Windows 10 22H2 x64 ISO URL as its default")
-    if "REPOSITORY_PRIVATE:" not in workflow or "Snapshot upload skipped because this GitHub repository is public" not in workflow:
-        fail("raw Windows snapshots must not be uploaded from a public repository")
+    if "REPOSITORY_PRIVATE:" not in workflow or "will be published as downloadable Actions artifacts" not in workflow:
+        fail("public repositories must announce downloadable Windows VM snapshot artifacts")
+    artifact_steps = re.findall(
+        r"(?ms)^      - name: (?:Publish compact Windows 10 VM snapshot as a downloadable artifact|Upload Windows 10 VM state for the next workflow run)\\n(.*?)(?=^      - name: |\\Z)",
+        workflow,
+    )
+    if len(artifact_steps) != 2 or any(
+        not re.search(r"(?m)^        if: success\\(\\)\\s*$", step)
+        for step in artifact_steps
+    ):
+        fail("both Windows VM snapshot artifacts must upload on successful public-repository runs")
+    if 'gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"' in workflow:
+        fail("restored Windows VM artifacts must be retained for public download")
     if "could not parse or process" not in workflow.lower():
         fail("Windows Setup answer-file errors must be detected instead of waiting 45 minutes")
 
