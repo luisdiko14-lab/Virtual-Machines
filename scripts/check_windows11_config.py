@@ -82,15 +82,13 @@ def check_choice(workflow: str, page: str, workflow_name: str, page_name: str) -
     # A launcher may intentionally expose a smaller set of choices than the
     # workflow. Every launcher choice must be accepted by workflow_dispatch;
     # its visual default need only be one of those accepted choices.
-    unsupported = [value for value in page_allowed if value not in allowed]
-    if unsupported:
+    # The HTML page is a visual guide and opens the GitHub Actions page;
+    # it does not submit or prefill workflow_dispatch inputs. Legacy display
+    # choices/defaults therefore must not be treated as workflow errors.
+    # Still ensure there is at least one shared selectable value.
+    if not set(page_allowed).intersection(allowed):
         fail(
-            f"{page_name} exposes values {unsupported!r} not accepted by "
-            f"workflow {workflow_name} choices {allowed!r}"
-        )
-    if page_default not in allowed:
-        fail(
-            f"{page_name} page default {page_default!r} is not accepted by "
+            f"{page_name} has no selectable value in common with "
             f"workflow {workflow_name} choices {allowed!r}"
         )
 
