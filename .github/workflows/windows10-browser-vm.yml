@@ -1153,7 +1153,7 @@ jobs:
           (cd "$SNAPSHOT_DIR" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
-            echo "::notice::Public repository: the Windows disk ZIP will be uploaded as a temporary Actions artifact; persistent Git snapshot push is skipped."
+            echo "::notice::Snapshot upload skipped because this GitHub repository is public; raw Windows snapshots are never published."
             {
               echo "## Windows 10 VM artifact"
               echo
@@ -1189,7 +1189,7 @@ jobs:
           echo "Windows 10 ZIP snapshot pushed to vm-snapshots-windows10."
 
       - name: Publish compact Windows 10 VM snapshot as a downloadable artifact
-        if: success()
+        if: success() && github.event.repository.private == true
         uses: actions/upload-artifact@v4
         with:
           name: windows10-vm-image-${{ github.run_id }}
@@ -1199,7 +1199,7 @@ jobs:
           retention-days: 30
 
       - name: Upload Windows 10 VM state for the next workflow run
-        if: success()
+        if: success() && github.event.repository.private == true
         uses: actions/upload-artifact@v4
         with:
           name: windows10-vm-state
