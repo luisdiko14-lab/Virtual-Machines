@@ -200,12 +200,16 @@ def validate_runtime_contracts(workflow: str) -> None:
         if token not in uefi_base:
             fail(f"shared UEFI QEMU arguments are missing {token}")
     for index, line in enumerate(qemu_lines, 1):
-        for token in ("-drive", "windows10.qcow2", "AUDIO_ARGS", "netdev=net0"):
+        # UEFI assignments inherit the OS disk, CPU and RAM from UEFI_ARGS.
+        # BIOS assignments contain those arguments inline.
+        inherited_uefi = "UEFI_ARGS" in line
+        for token in ("AUDIO_ARGS", "netdev=net0"):
             if token not in line:
                 fail(f"QEMU boot mode {index} is missing {token}")
-        for token in ("-m", "-smp"):
-            if token not in line and "UEFI_ARGS" not in line:
-                fail(f"QEMU boot mode {index} is missing {token} directly or through UEFI_ARGS")
+        if not inherited_uefi:
+            for token in ("-drive", "windows10.qcow2", "-m", "-smp"):
+                if token not in line:
+                    fail(f"QEMU boot mode {index} is missing {token} (not inherited from UEFI_ARGS)")
     if "MemAvailable:" in workflow:
         fail("RAM allocation must use the runner hard memory limit, not transient MemAvailable")
     if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=kvm" not in workflow:
@@ -215,9 +219,21 @@ def validate_runtime_contracts(workflow: str) -> None:
 
 def main() -> None:
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-    validate_generated_disk_xml(workflow)
-    validate_runtime_contracts(workflow)
-    page = PAGE_PATH.read_text(encoding="utf-8")
+    # Isolate major validation groups so one malformed section cannot suppress
+    # diagnostics from the remaining independent checks.
+    for label, validator in (
+        ("generated disk XML", validate_generated_disk_xml),
+        ("runtime contracts", validate_runtime_contracts),
+    ):
+        try:
+            validator(workflow)
+        except Exception as exc:
+            fail(f"{label} validator could not complete: {type(exc).__name__}: {exc}")
+    try:
+        page = PAGE_PATH.read_text(encoding="utf-8")
+    except Exception as exc:
+        fail(f"could not read launcher page: {type(exc).__name__}: {exc}")
+        page = ""
 
     for workflow_name, page_name in (
         ("edition", "edition"),
@@ -311,6 +327,13 @@ def main() -> None:
         fail("restored Windows VM artifacts must be retained for public download")
     if "could not parse or process" not in workflow.lower():
         fail("Windows Setup answer-file errors must be detected instead of waiting 45 minutes")
+
+    if ERRORS:
+        report = "Windows 10 configuration check found " + str(len(ERRORS)) + " error(s):\\n"
+        report += "".join(f"  {number}. {message}\\n" for number, message in enumerate(ERRORS, 1))
+        (ROOT / "errors.txt").write_text(report, encoding="utf-8")
+        print(report, file=sys.stderr, end="")
+        raise SystemExit(1)  # One final exit after every validation has run.
 
     (ROOT / "errors.txt").unlink(missing_ok=True)
     print("DEEP CHECK PASSED: launcher parity, generated UEFI/BIOS XML, partition topology and order, answer-file limits, runner capacity, QEMU boot modes, storage restore/snapshots, public artifacts, ISO validation, audio routes, NIC fallback, and service health contracts.")
