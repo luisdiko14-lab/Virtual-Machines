@@ -135,6 +135,44 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "Git commit identity configured as github-actions[bot]."
 
+      - name: Free runner disk space for Windows image (timed cleanup)
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Disk space before cleanup:"
+          df -h /
+          START_ALL=$(date +%s)
+          # Each target is logged separately so the Actions log shows exactly
+          # which preinstalled toolchain is being removed and how long it took.
+          TARGETS=(
+            /usr/local/lib/android/sdk
+            /usr/share/dotnet
+            /opt/ghc
+            /usr/local/share/boost
+            /usr/local/lib/node_modules
+            /opt/hostedtoolcache/CodeQL
+          )
+          for target in "${TARGETS[@]}"; do
+            if [[ -e "$target" ]]; then
+              START=$(date +%s)
+              echo "::group::Removing $target"
+              echo "START $(date -u '+%Y-%m-%dT%H:%M:%SZ') — $target"
+              sudo rm -rf --one-file-system -- "$target"
+              ELAPSED=$(( $(date +%s) - START ))
+              echo "DONE $(date -u '+%Y-%m-%dT%H:%M:%SZ') — $target — ${ELAPSED}s"
+              echo "::endgroup::"
+            else
+              echo "SKIP — $target does not exist"
+            fi
+          done
+          TOTAL_ELAPSED=$(( $(date +%s) - START_ALL ))
+          echo "Cleanup completed in ${TOTAL_ELAPSED}s."
+          echo "Disk space after cleanup:"
+          df -h /
+          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
+          echo "Available disk: $((FREE_KB / 1024 / 1024)) GiB"
+          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
+
       - name: Prepare APT package cache directory
         shell: bash
         run: |
@@ -163,14 +201,6 @@ jobs:
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
 
-      - name: Free runner disk space for Windows image
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
-          df -h /
-          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
-          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
       - name: Identify Windows 11 ISO cache key
         if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
