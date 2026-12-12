@@ -1269,21 +1269,21 @@ jobs:
               sleep 5
             fi
           fi
-          if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
-            echo "::warning::Snapshot upload skipped because this GitHub repository is public. A Windows disk image can contain personal files. Make the repository private to enable encrypted-access-controlled persistence."
-            {
-              echo "## Windows snapshot not saved"
-              echo
-              echo "The repository is public, so the raw Windows disk was not pushed. Make the repository private to enable snapshot persistence."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           echo "Creating snapshot archive (fast compression)..."
           SNAPSHOT_FILES=(windows10.qcow2)
           [[ -s "$RUNNER_TEMP/win10/windows10-data.qcow2" ]] && SNAPSHOT_FILES+=(windows10-data.qcow2)
           [[ -s "$RUNNER_TEMP/win10/OVMF_VARS.fd" ]] && SNAPSHOT_FILES+=(OVMF_VARS.fd)
           (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
+          if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
+            echo "::notice::Public repository: the Windows disk ZIP will be uploaded as a temporary Actions artifact; persistent Git snapshot push is skipped."
+            {
+              echo "## Windows 10 VM artifact"
+              echo
+              echo "The VM disk is being saved as a temporary workflow artifact for the next run to restore and consume."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           STORE="$RUNNER_TEMP/windows10-snapshot-store"
           # The restore step may have already initialized this directory and added origin.
           # Recreate the temporary snapshot repository so this save always starts cleanly.
