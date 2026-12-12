@@ -20,7 +20,7 @@ main{max-width:1100px;margin:auto;padding:25px 16px 55px}.hero{display:flex;just
 </div><div class="foot">Windows 10 VM Control Center · Commands are sent to the guest through QEMU's virtual keyboard.</div></main>
 <script>
 const TOKEN='__PANEL_TOKEN__';
-async function send(data){const r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}
+async function send(data){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),35000);try{const r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},body:JSON.stringify(data),signal:controller.signal});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}catch(e){if(e.name==='AbortError')throw Error('The VM did not respond within 35 seconds. Check the VM connection and try again.');throw e}finally{clearTimeout(timer)}}
 function say(s){document.getElementById('result').textContent=s}
 async function runCommand(){const command=document.getElementById('command').value.trim();if(!command)return say('Enter a PowerShell command first.');say('Sending command to Windows…');try{const r=await send({command});say('✓ '+r.message)}catch(e){say('⚠ '+e.message)}}
 async function action(name,confirmText){if(confirmText&&!confirm(confirmText))return;say('Sending '+name+' to Windows…');try{const r=await send({action:name});say('✓ '+r.message)}catch(e){say('⚠ '+e.message)}}
