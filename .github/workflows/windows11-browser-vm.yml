@@ -44,21 +44,11 @@ on:
         required: true
         default: "315"
         options: ["30", "60", "120", "144", "240", "315"]
-      leg_number:
-        description: Internal automatic session leg counter
-        type: string
-        required: true
-        default: "1"
-      clean_snapshot_ready:
-        description: Internal flag indicating the clean post-install snapshot exists
+      fresh_install:
+        description: Force a clean Windows 11 installation instead of restoring the latest saved VM
         type: boolean
         required: true
         default: false
-      fresh_install:
-        description: Start a clean Windows 11 installation (keeps the selected edition snapshot)
-        type: boolean
-        required: true
-        default: true
       restore_iso_cache:
         description: Restore the Windows ISO from Actions cache instead of downloading it again
         type: boolean
@@ -99,8 +89,6 @@ jobs:
       RESOLUTION: ${{ inputs.resolution }}
       DISK_GB: ${{ inputs.disk_gb }}
       SESSION_MINUTES: ${{ inputs.session_minutes }}
-      LEG_NUMBER: ${{ inputs.leg_number }}
-      CLEAN_SNAPSHOT_READY: ${{ inputs.clean_snapshot_ready }}
       ISO_URL: ${{ inputs.windows_iso_url }}
       EDITION: ${{ inputs.edition }}
       FRESH_INSTALL: ${{ inputs.fresh_install }}
@@ -117,8 +105,6 @@ jobs:
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
           [[ "$DISK_GB" =~ ^(64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|144|240|315)$ ]] || { echo "Invalid session duration"; exit 1; }
-          [[ "$LEG_NUMBER" =~ ^([1-9]|1[0-9]|2[0-5])$ ]] || { echo "Invalid leg number"; exit 1; }
-          [[ "$CLEAN_SNAPSHOT_READY" == "true" || "$CLEAN_SNAPSHOT_READY" == "false" ]] || { echo "Invalid snapshot state"; exit 1; }
           [[ "$EDITION" == "Home" || "$EDITION" == "Pro" || "$EDITION" == "Enterprise Evaluation" ]] || { echo "::error::Unsupported Windows 11 edition: $EDITION"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide a direct HTTPS Windows 11 ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
@@ -202,7 +188,7 @@ jobs:
 
 
       - name: Identify Windows 11 ISO cache key
-        if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
+        if: ${{ true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -222,14 +208,14 @@ jobs:
 
       - name: Restore cached Windows 11 ISO
         id: windows11_iso_cache
-        if: ${{ (inputs.clean_snapshot_ready != true || inputs.fresh_install == true) && inputs.restore_iso_cache == true }}
+        if: ${{ inputs.restore_iso_cache == true }}
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/win11/windows11.iso
           key: windows11-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
 
       - name: Download and inspect Windows 11 24H2 ISO
-        if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
+        if: ${{ true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -278,54 +264,70 @@ jobs:
           echo "Selected $TARGET_IMAGE image index: $IMAGE_INDEX"
 
       - name: Save verified Windows 11 ISO cache
-        if: ${{ (inputs.clean_snapshot_ready != true || inputs.fresh_install == true) && steps.windows11_iso_cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.windows11_iso_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/win11/windows11.iso
           key: windows11-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
 
-      - name: Restore Windows 11 edition ZIP snapshot from Git
+      - name: Restore previous Windows 11 VM state
+        id: restore
         if: ${{ inputs.fresh_install != true }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          STORE="$RUNNER_TEMP/windows11-snapshot-store"
-          mkdir -p "$STORE"
-          git -C "$STORE" init -q
-          git -C "$STORE" remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" 2>/dev/null || git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if [[ "$CLEAN_SNAPSHOT_READY" == "true" ]]; then
-            echo "Using the saved clean post-install Windows 11 snapshot; ISO download is skipped."
-            echo "IMAGE_INDEX=1" >> "$GITHUB_ENV"
-          fi
-          if git -C "$STORE" fetch --depth=1 origin "$SNAPSHOT_BRANCH"; then
-            git -C "$STORE" checkout -q -B "$SNAPSHOT_BRANCH" FETCH_HEAD
-            if compgen -G "$STORE/windows11-disk.zip.part-*" >/dev/null; then
-              mkdir -p "$RUNNER_TEMP/win11-restore"
-              cat "$STORE"/windows11-disk.zip.part-* > "$RUNNER_TEMP/windows11-disk.zip"
-              unzip -q "$RUNNER_TEMP/windows11-disk.zip" -d "$RUNNER_TEMP/win11-restore"
-              test -s "$RUNNER_TEMP/win11-restore/windows11.qcow2"
-              if [[ -s "$RUNNER_TEMP/win11-restore/windows11-uninitialized-recovery.qcow2" ]]; then
+          EDITION_SLUG="$(printf '%s' "$EDITION" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')"
+          ARTIFACT_NAME="windows11-vm-state-$EDITION_SLUG"
+          PREVIOUS_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows11-browser-vm.yml/runs?status=completed&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" || true)"
+          RESTORED=false
+          for PREVIOUS_RUN in $PREVIOUS_RUNS; do
+            ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN/artifacts" --jq --arg name "$ARTIFACT_NAME" '.artifacts[] | select(.name == $name and .expired == false) | .id' | head -n 1 || true)"
+            [[ -n "$ARTIFACT_ID" ]] || continue
+            echo "Checking VM state artifact $ARTIFACT_ID from run $PREVIOUS_RUN."
+            OUTER="$RUNNER_TEMP/windows11-state-artifact.zip"
+            rm -rf "$RUNNER_TEMP/win11-restore"
+            mkdir -p "$RUNNER_TEMP/win11-restore"
+            if curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" -o "$OUTER" && unzip -tq "$OUTER" && unzip -oq "$OUTER" -d "$RUNNER_TEMP/win11-restore"; then
+              INNER="$RUNNER_TEMP/win11-restore/windows11-disk.zip"
+              if [[ -s "$INNER" ]] && unzip -tq "$INNER" && unzip -oq "$INNER" -d "$RUNNER_TEMP/win11-restore" && [[ -s "$RUNNER_TEMP/win11-restore/windows11.qcow2" ]] && qemu-img check "$RUNNER_TEMP/win11-restore/windows11.qcow2"; then
                 mkdir -p "$RUNNER_TEMP/win11"
-                cp "$RUNNER_TEMP/win11-restore/windows11-uninitialized-recovery.qcow2" "$RUNNER_TEMP/win11/windows11-uninitialized-recovery.qcow2"
-              fi
-              touch "$RUNNER_TEMP/windows11-snapshot-restored"
-              echo "Restored previous Windows 11 $EDITION virtual disk from Git."
-            else
-              echo "Snapshot branch has no Windows disk archive."
-              if [[ "$CLEAN_SNAPSHOT_READY" == "true" ]]; then
-                echo "::error::A clean post-install snapshot was requested, but the $SNAPSHOT_BRANCH branch contains no Windows disk archive. Run a fresh installation instead."
-                exit 1
+                cp "$RUNNER_TEMP/win11-restore/windows11.qcow2" "$RUNNER_TEMP/win11/windows11.qcow2"
+                if [[ -s "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" ]]; then cp "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" "$RUNNER_TEMP/win11/OVMF_VARS.fd"; fi
+                touch "$RUNNER_TEMP/windows11-snapshot-restored"
+                RESTORED=true
+                echo "Restored Windows 11 $EDITION state from successful run $PREVIOUS_RUN."
+                break
               fi
             fi
-          else
-            if [[ "$CLEAN_SNAPSHOT_READY" == "true" ]]; then
-              echo "::error::A clean post-install snapshot was requested, but the $SNAPSHOT_BRANCH branch was not found. Run a fresh installation instead."
-              exit 1
+            echo "::warning::State artifact from run $PREVIOUS_RUN was invalid; checking an older run."
+          done
+          if [[ "$RESTORED" != "true" ]]; then
+            echo "No compatible Actions artifact found; checking the persistent edition snapshot branch."
+            STORE="$RUNNER_TEMP/windows11-snapshot-store"
+            mkdir -p "$STORE"
+            git -C "$STORE" init -q
+            git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            if git -C "$STORE" fetch --depth=1 origin "$SNAPSHOT_BRANCH"; then
+              git -C "$STORE" checkout -q -B "$SNAPSHOT_BRANCH" FETCH_HEAD
+              if compgen -G "$STORE/windows11-disk.zip.part-*" >/dev/null; then
+                cat "$STORE"/windows11-disk.zip.part-* > "$RUNNER_TEMP/windows11-disk.zip"
+                unzip -oq "$RUNNER_TEMP/windows11-disk.zip" -d "$RUNNER_TEMP/win11-restore"
+                if [[ -s "$RUNNER_TEMP/win11-restore/windows11.qcow2" ]]; then
+                  qemu-img check "$RUNNER_TEMP/win11-restore/windows11.qcow2"
+                  mkdir -p "$RUNNER_TEMP/win11"
+                  cp "$RUNNER_TEMP/win11-restore/windows11.qcow2" "$RUNNER_TEMP/win11/windows11.qcow2"
+                  [[ ! -s "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" ]] || cp "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" "$RUNNER_TEMP/win11/OVMF_VARS.fd"
+                  touch "$RUNNER_TEMP/windows11-snapshot-restored"
+                  RESTORED=true
+                  echo "Restored Windows 11 $EDITION state from Git snapshot branch."
+                fi
+              fi
             fi
-            echo "No previous Windows 11 $EDITION snapshot yet; first run will create one."
           fi
+          echo "restored=$RESTORED" >> "$GITHUB_OUTPUT"
+          if [[ "$RESTORED" != "true" ]]; then echo "No saved VM state found; starting a new installation."; fi
 
       - name: Create VM disk and unattended Windows setup media
         shell: bash
@@ -680,51 +682,6 @@ jobs:
             tail -100 /tmp/win-qemu.log || true
           fi
 
-      - name: Capture the clean Windows 11 snapshot immediately after installation
-        if: ${{ steps.detect.outputs.ready == 'true' && inputs.clean_snapshot_ready != true }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          WORK="$RUNNER_TEMP/win11"
-          DISK="$WORK/windows11.qcow2"
-          test -s "$DISK"
-          # Freeze the guest briefly so the copied QCOW2 is a consistent,
-          # post-install baseline. Resume it immediately after the copy.
-          printf 'stop\\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1
-          RESUME_NEEDED=1
-          resume_guest() {
-            if [[ "$RESUME_NEEDED" == "1" ]]; then
-              printf 'cont\\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
-            fi
-          }
-          trap resume_guest EXIT
-          sleep 2
-          STORE="$RUNNER_TEMP/windows11-clean-snapshot"
-          rm -rf "$STORE"
-          mkdir -p "$STORE"
-          cp --reflink=auto "$DISK" "$STORE/windows11.qcow2"
-          cp "$WORK/OVMF_VARS.fd" "$STORE/OVMF_VARS.fd"
-          printf 'cont\\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1
-          RESUME_NEEDED=0
-          trap - EXIT
-          (cd "$STORE" && zip -9 -q "$RUNNER_TEMP/windows11-clean-disk.zip" windows11.qcow2 OVMF_VARS.fd)
-          PUSH="$RUNNER_TEMP/windows11-clean-snapshot-push"
-          rm -rf "$PUSH"
-          mkdir -p "$PUSH"
-          git -C "$PUSH" init -q
-          git -C "$PUSH" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git -C "$PUSH" checkout -q --orphan "$SNAPSHOT_BRANCH"
-          split -b 90m -d -a 3 "$RUNNER_TEMP/windows11-clean-disk.zip" "$PUSH/windows11-disk.zip.part-"
-          git -C "$PUSH" config user.name "github-actions[bot]"
-          git -C "$PUSH" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$PUSH" add -A
-          git -C "$PUSH" commit -m "Save clean Windows 11 post-install baseline"
-          git -C "$PUSH" push origin "HEAD:$SNAPSHOT_BRANCH" --force
-          echo "Clean Windows 11 snapshot saved immediately after reaching the desktop."
-          echo "Later legs will always restore this baseline and will not overwrite it."
-
       - name: Execute optional Windows 11 rescue command through VNC
         if: ${{ inputs.rescue_command != '' }}
         shell: bash
@@ -785,37 +742,65 @@ jobs:
             fi
           done
           echo "Requested Windows session duration completed."
-
-      - name: Automatically launch the next session leg
-        if: ${{ success() && inputs.leg_number != '25' && (inputs.clean_snapshot_ready == true || steps.detect.outputs.ready == 'true') }}
+ 
+      - name: Save Windows 11 VM state for the next run
+        if: success()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
-          NEXT_LEG=$((LEG_NUMBER + 1))
-          echo "Completed leg $LEG_NUMBER; dispatching leg $NEXT_LEG of 25 from the clean Windows baseline."
-          PAYLOAD="$(jq -n \
-            --arg ref "$GITHUB_REF_NAME" \
-            --arg iso "$ISO_URL" \
-            --arg edition "$EDITION" \
-            --arg ram "$RAM_MB" \
-            --arg cpu "$CPU_CORES" \
-            --arg resolution "$RESOLUTION" \
-            --arg disk "$DISK_GB" \
-            --arg minutes "$SESSION_MINUTES" \
-            --arg leg "$NEXT_LEG" \
-            --argjson touch "$TOUCH_CONTROLS" \
-            --argjson fullscreen "$FULLSCREEN" \
-            '{ref:$ref, inputs:{windows_iso_url:$iso, edition:$edition, ram_mb:$ram, cpu_cores:$cpu, resolution:$resolution, disk_gb:$disk, session_minutes:$minutes, fresh_install:"false", touch_controls:($touch|tostring), fullscreen:($fullscreen|tostring), rescue_command:"", leg_number:$leg, clean_snapshot_ready:"true"}}')"
-          curl --fail-with-body --silent --show-error \
-            -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/"$GITHUB_REPOSITORY"/actions/workflows/windows11-browser-vm.yml/dispatches \
-            -d "$PAYLOAD"
-          echo "Next leg $NEXT_LEG was queued. It will restore the clean post-install snapshot."
+          WORK="$RUNNER_TEMP/win11"
+          DISK="$WORK/windows11.qcow2"
+          if [[ ! -s "$DISK" ]]; then echo "No Windows disk exists; state save skipped."; exit 0; fi
+          if [[ -S /tmp/win-monitor.sock ]] && [[ -s /tmp/win-qemu.pid ]] && kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null; then
+            printf 'quit\n' | socat -T 15 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            for attempt in $(seq 1 60); do
+              PID="$(cat /tmp/win-qemu.pid 2>/dev/null || true)"
+              [[ -z "$PID" ]] || ! kill -0 "$PID" 2>/dev/null && break
+              sleep 1
+            done
+            PID="$(cat /tmp/win-qemu.pid 2>/dev/null || true)"
+            if [[ -n "$PID" ]] && kill -0 "$PID" 2>/dev/null; then kill -TERM "$PID" || true; sleep 5; fi
+          fi
+          SNAPSHOT="$RUNNER_TEMP/windows11-snapshot"
+          mkdir -p "$SNAPSHOT"
+          echo "Compacting Windows 11 QCOW2 disk..."
+          qemu-img convert -p -f qcow2 -O qcow2 -c "$DISK" "$SNAPSHOT/windows11.qcow2"
+          qemu-img check "$SNAPSHOT/windows11.qcow2"
+          FILES=(windows11.qcow2)
+          if [[ -s "$WORK/OVMF_VARS.fd" ]]; then cp "$WORK/OVMF_VARS.fd" "$SNAPSHOT/OVMF_VARS.fd"; FILES+=(OVMF_VARS.fd); fi
+          (cd "$SNAPSHOT" && zip -1 -q "$RUNNER_TEMP/windows11-disk.zip" "${FILES[@]}")
+          ls -lh "$RUNNER_TEMP/windows11-disk.zip"
+          if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
+            echo "Public repository: publishing state as Actions artifact; skipping Git snapshot branch."
+            exit 0
+          fi
+          STORE="$RUNNER_TEMP/windows11-snapshot-store"
+          rm -rf "$STORE"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git -C "$STORE" checkout -q --orphan "$SNAPSHOT_BRANCH"
+          split -b 90m -d -a 3 "$RUNNER_TEMP/windows11-disk.zip" "$STORE/windows11-disk.zip.part-"
+          git -C "$STORE" config user.name "github-actions[bot]"
+          git -C "$STORE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$STORE" config core.compression 0
+          git -C "$STORE" add -A
+          git -C "$STORE" -c core.compression=0 commit -m "Save Windows 11 VM state"
+          timeout --foreground 30m git -C "$STORE" -c core.compression=0 push --progress origin "HEAD:$SNAPSHOT_BRANCH" --force
+          echo "Windows 11 VM state saved to $SNAPSHOT_BRANCH."
+
+      - name: Publish Windows 11 VM state artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows11-vm-state-${{ inputs.edition == 'Enterprise Evaluation' && 'enterprise-evaluation' || inputs.edition == 'Pro' && 'pro' || 'home' }}
+          path: ${{ runner.temp }}/windows11-disk.zip
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 7
 
       - name: Extract Windows Setup failure logs from saved VM disk
         if: always()
