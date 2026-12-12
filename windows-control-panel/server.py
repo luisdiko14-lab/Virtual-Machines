@@ -61,6 +61,29 @@ def _monitor_command(sock, command):
     return _read_monitor_prompt(sock)
 
 
+def _send_key_sequence(sock, keys):
+    """Queue key presses in one monitor write instead of round-tripping per key."""
+    if not keys:
+        return
+    commands = "".join("sendkey " + key + " 25\\n" for key in keys)
+    sock.sendall(commands.encode("ascii"))
+    sock.settimeout(25)
+    chunks = []
+    prompts = 0
+    deadline = time.monotonic() + 25
+    while prompts < len(keys) and time.monotonic() < deadline:
+        try:
+            chunk = sock.recv(65536)
+        except socket.timeout:
+            break
+        if not chunk:
+            raise RuntimeError("QEMU monitor closed during keyboard input.")
+        chunks.append(chunk)
+        prompts = b"".join(chunks).count(b"(qemu)")
+    if prompts < len(keys):
+        raise RuntimeError("QEMU monitor timed out while processing keyboard input.")
+
+
 def type_text(value):
     if not isinstance(value, str) or len(value) > 360:
         raise ValueError("Command is too long (maximum 360 characters).")
@@ -82,21 +105,20 @@ def type_text(value):
     if not os.path.exists(MONITOR):
         raise RuntimeError("QEMU monitor socket is not available.")
 
-    # Keep one HMP session for the complete shortcut and typing sequence.
-    # QEMU sendkey chord syntax uses a hyphen: meta-r (Windows key + R).
+    # Use Start-menu search instead of the unreliable Windows-key + R shortcut.
+    # Pipeline all key events in one socket write to avoid hundreds of
+    # request/reply waits that left the browser spinner running indefinitely.
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(8)
         sock.connect(MONITOR)
         _read_monitor_prompt(sock)
-        _monitor_command(sock, "sendkey meta-r")
-        time.sleep(0.6)
-        for key in keys:
-            _monitor_command(sock, "sendkey " + key)
-            time.sleep(0.025)
+        _monitor_command(sock, "sendkey ctrl-esc 50")
+        time.sleep(0.5)
+        _send_key_sequence(sock, keys)
         time.sleep(0.15)
-        _monitor_command(sock, "sendkey ret")
+        _monitor_command(sock, "sendkey ret 50")
 
-    return "QEMU processed the keyboard sequence. Check the Windows desktop for the PowerShell window."
+    return "Keyboard input was sent to Windows. Check the desktop for PowerShell."
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
