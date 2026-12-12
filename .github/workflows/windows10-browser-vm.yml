@@ -33,11 +33,11 @@ on:
         default: "1280x720"
         options: ["1280x720", "1920x1080"]
       disk_gb:
-        description: "Windows C: size (GB); a separate 1 TB E: data disk is attempted automatically. Choose 10000 for legacy 10 TB E:."
+        description: "Windows C: size in GiB (1024 GiB = 1 TiB). A separate sparse 1 PB virtual USB disk is attached as E:."
         type: choice
         required: true
-        default: "100"
-        options: ["40", "64", "100", "135", "10000"]
+        default: "1024"
+        options: ["40", "64", "100", "135", "1024"]
       session_minutes:
         description: Session duration
         type: choice
@@ -45,7 +45,7 @@ on:
         default: "240"
         options: ["30", "60", "120", "240"]
       fresh_install:
-        description: Fresh GPT/UEFI install; select once when moving from an older BIOS/MBR disk to 10 TB
+        description: Force a clean Windows installation instead of restoring a saved system disk
         type: boolean
         required: true
         default: false
@@ -69,84 +69,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare-data-disk:
-    name: Optional 1 TB data disk (E:)
-    if: inputs.disk_gb != '10000'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    outputs:
-      disk_ready: ${{ steps.report.outputs.disk_ready }}
-    steps:
-      - name: Create sparse 1 TB QCOW2 data disk
-        id: create
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-utils parted ntfs-3g
-          DATA_DISK="$GITHUB_WORKSPACE/windows10-data-1tb.qcow2"
-          qemu-img create -f qcow2 -o preallocation=off "$DATA_DISK" 1T
-          # Pre-format the separate disk so existing Windows snapshots can mount it too.
-          sudo modprobe nbd max_part=16
-          sudo qemu-nbd --connect=/dev/nbd0 "$DATA_DISK"
-          cleanup_data_nbd() { sudo qemu-nbd --disconnect /dev/nbd0 >/dev/null 2>&1 || true; }
-          trap cleanup_data_nbd EXIT
-          sudo parted -s /dev/nbd0 mklabel gpt mkpart primary ntfs 1MiB 100%
-          sudo partprobe /dev/nbd0
-          sudo udevadm settle
-          for attempt in $(seq 1 20); do
-            [[ -b /dev/nbd0p1 ]] && break
-            sleep 1
-            sudo partprobe /dev/nbd0 || true
-            sudo udevadm settle
-          done
-          [[ -b /dev/nbd0p1 ]] || { echo "The optional data disk partition did not appear."; exit 1; }
-          sudo mkfs.ntfs -Q -F -L Data /dev/nbd0p1
-          cleanup_data_nbd
-          trap - EXIT
-          qemu-img check "$DATA_DISK"
-          qemu-img info --output=json "$DATA_DISK" > "$RUNNER_TEMP/data-disk-info.json"
-          python3 - "$RUNNER_TEMP/data-disk-info.json" <<'PY'
-          import json, sys
-          info = json.load(open(sys.argv[1], encoding="utf-8"))
-          expected = 1024 ** 4
-          if info.get("format") != "qcow2" or info.get("virtual-size") != expected:
-              raise SystemExit("Optional data disk failed QCOW2/1 TiB validation.")
-          print("Validated separate 1 TiB QCOW2 data disk; allocation is sparse.")
-          PY
-          ls -lh "$GITHUB_WORKSPACE/windows10-data-1tb.qcow2"
-
-      - name: Upload optional 1 TB data disk
-        id: upload
-        if: steps.create.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows10-optional-1tb-data-disk
-          path: windows10-data-1tb.qcow2
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-
-      - name: Report optional disk result
-        id: report
-        if: always()
-        shell: bash
-        env:
-          CREATE_RESULT: ${{ steps.create.outcome }}
-          UPLOAD_RESULT: ${{ steps.upload.outcome }}
-        run: |
-          if [[ "$CREATE_RESULT" == "success" && "$UPLOAD_RESULT" == "success" ]]; then
-            echo "disk_ready=true" >> "$GITHUB_OUTPUT"
-            echo "The optional 1 TB data disk is ready for Windows 10."
-          else
-            echo "disk_ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Didn't work: the optional 1 TB E: data disk could not be prepared or uploaded. Windows 10 will continue without it."
-          fi
   windows10:
     name: Windows 10 Pro · Cloud desktop
-    needs: [prepare-data-disk]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -154,7 +78,7 @@ jobs:
       RAM_MB: ${{ inputs.ram_mb == '14 GB' && '14336' || inputs.ram_mb || '14336' }}
       CPU_CORES: ${{ inputs.cpu_cores || '4' }}
       RESOLUTION: ${{ inputs.resolution || '1280x720' }}
-      DISK_GB: ${{ inputs.disk_gb || '100' }}
+      DISK_GB: ${{ inputs.disk_gb || '1024' }}
       FRESH_INSTALL: ${{ inputs.fresh_install || 'false' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '240' }}
       ISO_URL: ${{ inputs.windows_iso_url }}
@@ -163,25 +87,6 @@ jobs:
     steps:
       - name: Checkout VM control panel
         uses: actions/checkout@v4
-
-      - name: Download optional 1 TB data disk
-        id: download-data-disk
-        if: needs.prepare-data-disk.result == 'success' && needs.prepare-data-disk.outputs.disk_ready == 'true'
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: windows10-optional-1tb-data-disk
-          path: ${{ runner.temp }}/win10-optional-data
-
-      - name: Report optional data disk availability
-        if: always()
-        shell: bash
-        run: |
-          if [[ -s "$RUNNER_TEMP/win10-optional-data/windows10-data-1tb.qcow2" ]]; then
-            echo "Optional 1 TB data disk artifact downloaded successfully."
-          else
-            echo "::warning::Didn't work: no optional 1 TB data disk artifact is available. The Windows 10 VM will continue without E:."
-          fi
 
       - name: Configure GitHub Actions bot identity
         shell: bash
@@ -197,7 +102,7 @@ jobs:
           [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336|14848)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
-          [[ "$DISK_GB" =~ ^(40|64|100|135|10000)$ ]] || { echo "Invalid disk size"; exit 1; }
+          [[ "$DISK_GB" =~ ^(40|64|100|135|1024)$ ]] || { echo "Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Use an HTTPS Microsoft ISO download URL."; exit 1; }
           ISO_HOST="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.urlparse(sys.argv[1]).hostname or "")' "$ISO_URL")"
@@ -382,15 +287,21 @@ jobs:
                 mkdir -p "$RUNNER_TEMP/win10-restore"
                 unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"
                 if [[ -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" ]] && qemu-img check "$RUNNER_TEMP/win10-restore/windows10.qcow2"; then
-                  touch "$RUNNER_TEMP/windows10-snapshot-restored"
-                  echo "restored=true" >> "$GITHUB_OUTPUT"
-                  echo "Restored Windows 10 VM disk from the previous workflow artifact."
-                  if gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"; then
-                    echo "Deleted consumed Windows VM artifact $ARTIFACT_ID."
-                  else
-                    echo "::warning::VM artifact was restored but GitHub did not allow deleting the consumed artifact."
+                  SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
+                  REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+                  if [[ "$SYSTEM_BYTES" == "$REQUESTED_BYTES" ]]; then
+                    touch "$RUNNER_TEMP/windows10-snapshot-restored"
+                    echo "restored=true" >> "$GITHUB_OUTPUT"
+                    echo "Restored the matching Windows 10 C: disk from the previous workflow artifact."
+                    if gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"; then
+                      echo "Deleted consumed Windows VM artifact $ARTIFACT_ID."
+                    else
+                      echo "::warning::VM disk was restored but GitHub did not allow deleting the consumed artifact."
+                    fi
+                    exit 0
                   fi
-                  exit 0
+                  echo "::warning::Saved C: disk is $SYSTEM_BYTES bytes; this run requests $REQUESTED_BYTES bytes. Ignoring the old image."
+                  rm -rf "$RUNNER_TEMP/win10-restore"
                 else
                   echo "::warning::Previous artifact did not contain a valid Windows system disk; keeping it and trying the snapshot branch."
                   rm -rf "$RUNNER_TEMP/win10-restore"
@@ -416,21 +327,13 @@ jobs:
               cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
               unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
               test -s "$RUNNER_TEMP/win10-restore/windows10.qcow2"
-              if [[ "$DISK_GB" == "10000" ]]; then
-                # Reuse only snapshots matching the new 100 GB C: + 10 TiB USB E: layout.
-                if [[ -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]]; then
-                  SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
-                  USB_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" | jq -r '."virtual-size"')"
-                else
-                  SYSTEM_BYTES=0
-                  USB_BYTES=0
-                fi
-                if [[ "$SYSTEM_BYTES" != "$((100 * 1024 * 1024 * 1024))" || "$USB_BYTES" != "$((10 * 1024 * 1024 * 1024 * 1024))" ]]; then
-                  echo "Old snapshot has an incompatible disk layout; starting fresh with 100 GB C: and 10 TB USB E:."
-                  rm -rf "$RUNNER_TEMP/win10-restore"
-                  echo "restored=false" >> "$GITHUB_OUTPUT"
-                  exit 0
-                fi
+              SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
+              REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+              if [[ "$SYSTEM_BYTES" != "$REQUESTED_BYTES" ]]; then
+                echo "Saved C: disk is $SYSTEM_BYTES bytes; requested capacity is $REQUESTED_BYTES bytes. Starting clean."
+                rm -rf "$RUNNER_TEMP/win10-restore"
+                echo "restored=false" >> "$GITHUB_OUTPUT"
+                exit 0
               fi
               touch "$RUNNER_TEMP/windows10-snapshot-restored"
               echo "restored=true" >> "$GITHUB_OUTPUT"
@@ -444,40 +347,23 @@ jobs:
             echo "No previous Windows snapshot yet; first run will create one."
           fi
 
-      - name: Select optional separate data disk
+      - name: Create sparse 1 PB virtual USB disk
         shell: bash
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
           mkdir -p "$WORK"
-          if [[ "$DISK_GB" == "10000" ]]; then
-            echo "The legacy 10 TB E: layout was selected; the separate 1 TB disk is not attached."
-            exit 0
-          fi
-          RESTORED_DATA="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
-          if [[ -s "$RESTORED_DATA" ]]; then
-            if RESTORED_BYTES="$(qemu-img info --output=json "$RESTORED_DATA" | jq -r '."virtual-size"' 2>/dev/null)" && [[ "$RESTORED_BYTES" == "$((1024 * 1024 * 1024 * 1024))" ]]; then
-              if cp "$RESTORED_DATA" "$WORK/windows10-data.qcow2" && qemu-img check "$WORK/windows10-data.qcow2"; then
-                echo "Restored the existing 1 TB E: data disk and its contents."
-                exit 0
-              fi
-              rm -f "$WORK/windows10-data.qcow2"
-              echo "::warning::Saved 1 TB data disk could not be copied or validated; trying the new optional disk artifact."
-            else
-              echo "::warning::Saved data disk is not 1 TB; it will not be reused for the standard 1 TB E: layout."
-            fi
-          fi
-          NEW_DATA="$RUNNER_TEMP/win10-optional-data/windows10-data-1tb.qcow2"
-          if [[ -s "$NEW_DATA" ]]; then
-            if cp "$NEW_DATA" "$WORK/windows10-data.qcow2" && qemu-img check "$WORK/windows10-data.qcow2"; then
-              echo "Attached the separately prepared sparse 1 TB data disk."
-            else
-              rm -f "$WORK/windows10-data.qcow2"
-              echo "::warning::Didn't work: optional 1 TB disk artifact failed copying or validation. Continuing with C: only."
-            fi
-          else
-            echo "::warning::Didn't work: optional 1 TB disk preparation was unavailable. Continuing with the Windows C: disk only."
-          fi
+          USB_DISK="$WORK/windows10-data.qcow2"
+          USB_BYTES=1000000000000000
+          qemu-img create -f qcow2 -o preallocation=off "$USB_DISK" "$USB_BYTES"
+          qemu-img check "$USB_DISK"
+          ACTUAL_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
+          [[ "$ACTUAL_BYTES" == "$USB_BYTES" ]] || { echo "::error::The virtual USB disk is not exactly 1 PB."; exit 1; }
+          echo "Created and checked a sparse 1 PB (1,000,000,000,000,000-byte) QCOW2 USB disk."
+          echo "Only written blocks consume physical runner disk space; this is not 1 PB of real storage."
+          ls -lh "$USB_DISK"
+          du -h "$USB_DISK"
+
       - name: Download and inspect official Windows 10 ISO
         if: steps.restore.outputs.restored != 'true'
         shell: bash
@@ -508,7 +394,7 @@ jobs:
             if [[ -f "$candidate" ]]; then IMAGE_FILE="$candidate"; break; fi
           done
           [[ -n "$IMAGE_FILE" ]] || { echo "::error::The ISO does not contain sources/install.wim or install.esd."; exit 1; }
-          if [[ "$DISK_GB" == "10000" ]]; then
+          if [[ "$DISK_GB" == "1024" ]]; then
             EFI_BOOT_FILE="$(find /mnt/win10iso -type f -ipath '*/efi/boot/bootx64.efi' -print -quit)"
             [[ -n "$EFI_BOOT_FILE" ]] || { echo "::error::The selected Windows ISO has no x64 UEFI bootloader (EFI/BOOT/BOOTX64.EFI). Choose a UEFI-capable Windows 10 x64 ISO."; exit 1; }
             echo "Verified Windows UEFI bootloader: $EFI_BOOT_FILE"
@@ -584,9 +470,9 @@ jobs:
             esac
             cleanup_nbd
             trap - EXIT
-          elif [[ "$DISK_GB" == "10000" ]]; then
+          elif [[ "$DISK_GB" == "1024" ]]; then
             WINDOWS_UEFI_MODE=true
-            echo "Fresh 100 GB system disk + 10 TB USB configuration requires GPT/UEFI."
+            echo "Fresh 1 TiB Windows C: + 1 PB USB configuration requires GPT/UEFI."
           else
             echo "Fresh standard-size disk uses legacy BIOS/MBR installation."
           fi
@@ -608,12 +494,8 @@ jobs:
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 10 system disk..."
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
-            if [[ "$DISK_GB" == "10000" && -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]]; then
-              cp "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" "$WORK/windows10-data.qcow2"
-            fi
             CURRENT_BYTES="$(qemu-img info --output=json "$WORK/windows10.qcow2" | jq -r '."virtual-size"')"
             REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
-            if [[ "$DISK_GB" == "10000" ]]; then REQUESTED_BYTES=$((100 * 1024 * 1024 * 1024)); fi
             if (( REQUESTED_BYTES > CURRENT_BYTES )); then
               qemu-img resize "$WORK/windows10.qcow2" "${REQUESTED_BYTES}B"
               echo "Expanded the restored Windows system disk."
@@ -622,13 +504,8 @@ jobs:
             fi
             echo "Previous Windows installation and user files restored."
           else
-            if [[ "$DISK_GB" == "10000" ]]; then
-              qemu-img create -f qcow2 "$WORK/windows10.qcow2" 100G
-              qemu-img create -f qcow2 "$WORK/windows10-data.qcow2" 10T
-              echo "Created sparse 100 GB Windows C: disk and separate sparse 10 TiB USB data disk for E:."
-            else
-              qemu-img create -f qcow2 "$WORK/windows10.qcow2" "${DISK_GB}G"
-            fi
+            qemu-img create -f qcow2 -o preallocation=off "$WORK/windows10.qcow2" "${DISK_GB}G"
+            echo "Created sparse Windows C: disk with a virtual capacity of ${DISK_GB} GiB."
             echo "No compatible saved Windows disk found; creating a fresh installation."
           fi
           if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
@@ -842,10 +719,10 @@ jobs:
             [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::UEFI variable store missing."; exit 1; }
             UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide")
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
-              echo "Booting restored 10 TB GPT/UEFI Windows installation."
+              echo "Booting restored 1 TiB GPT/UEFI Windows installation."
               QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             else
-              echo "Booting Windows Setup in UEFI mode for the 10 TB GPT disk."
+              echo "Booting Windows Setup in UEFI mode for the 1 TiB C: disk."
               QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             fi
           elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
@@ -857,11 +734,7 @@ jobs:
           fi
           if [[ -s "$WORK/windows10-data.qcow2" ]]; then
             QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows10-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
-            if [[ "$DISK_GB" == "10000" ]]; then
-              echo "Attached the legacy separate 10 TiB virtual USB disk; Windows initializes it as E:."
-            else
-              echo "Attached the separate 1 TiB virtual USB data disk; Windows initializes it as E:."
-            fi
+            echo "Attached the separate sparse 1 PB virtual USB disk; Windows initializes it as E:."
           else
             echo "No optional data disk is attached; Windows continues with C: only."
           fi
