@@ -33,11 +33,11 @@ on:
         default: "1280x720"
         options: ["1280x720", "1920x1080"]
       disk_gb:
-        description: Virtual disk size (GB)
+        description: "Windows C: size in GiB (1024 GiB = 1 TiB). A separate sparse 1 PB virtual USB disk is attached as E:."
         type: choice
         required: true
-        default: "100"
-        options: ["64", "100"]
+        default: "1024"
+        options: ["64", "100", "1024"]
       session_minutes:
         description: Windows VM session duration
         type: choice
@@ -103,7 +103,7 @@ jobs:
           [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
-          [[ "$DISK_GB" =~ ^(64|100)$ ]] || { echo "Invalid disk size"; exit 1; }
+          [[ "$DISK_GB" =~ ^(64|100|1024)$ ]] || { echo "Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|144|240|315)$ ]] || { echo "Invalid session duration"; exit 1; }
           [[ "$EDITION" == "Home" || "$EDITION" == "Pro" || "$EDITION" == "Enterprise Evaluation" ]] || { echo "::error::Unsupported Windows 11 edition: $EDITION"; exit 1; }
           [[ "$ISO_URL" == https://* ]] || { echo "::error::Provide a direct HTTPS Windows 11 ISO download URL."; exit 1; }
@@ -292,6 +292,7 @@ jobs:
               if [[ -s "$INNER" ]] && unzip -tq "$INNER" && unzip -oq "$INNER" -d "$RUNNER_TEMP/win11-restore" && [[ -s "$RUNNER_TEMP/win11-restore/windows11.qcow2" ]] && qemu-img check "$RUNNER_TEMP/win11-restore/windows11.qcow2"; then
                 mkdir -p "$RUNNER_TEMP/win11"
                 cp "$RUNNER_TEMP/win11-restore/windows11.qcow2" "$RUNNER_TEMP/win11/windows11.qcow2"
+                if [[ -s "$RUNNER_TEMP/win11-restore/windows11-data.qcow2" ]]; then cp "$RUNNER_TEMP/win11-restore/windows11-data.qcow2" "$RUNNER_TEMP/win11/windows11-data.qcow2"; fi
                 if [[ -s "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" ]]; then cp "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" "$RUNNER_TEMP/win11/OVMF_VARS.fd"; fi
                 touch "$RUNNER_TEMP/windows11-snapshot-restored"
                 RESTORED=true
@@ -317,6 +318,7 @@ jobs:
                   qemu-img check "$RUNNER_TEMP/win11-restore/windows11.qcow2"
                   mkdir -p "$RUNNER_TEMP/win11"
                   cp "$RUNNER_TEMP/win11-restore/windows11.qcow2" "$RUNNER_TEMP/win11/windows11.qcow2"
+                  [[ ! -s "$RUNNER_TEMP/win11-restore/windows11-data.qcow2" ]] || cp "$RUNNER_TEMP/win11-restore/windows11-data.qcow2" "$RUNNER_TEMP/win11/windows11-data.qcow2"
                   [[ ! -s "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" ]] || cp "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" "$RUNNER_TEMP/win11/OVMF_VARS.fd"
                   touch "$RUNNER_TEMP/windows11-snapshot-restored"
                   RESTORED=true
@@ -411,6 +413,32 @@ jobs:
             qemu-img create -f qcow2 "$WORK/windows11.qcow2" "${DISK_GB}G"
             echo "No saved Windows disk found; creating a fresh installation."
           fi
+          # Separate removable USB data disk, matching the Windows 10 VM.
+          # QCOW2 is sparse: the 1 PB virtual capacity does not reserve 1 PB on the runner.
+          USB_DISK="$WORK/windows11-data.qcow2"
+          RESTORED_USB="$RUNNER_TEMP/win11-restore/windows11-data.qcow2"
+          USB_BYTES=1000000000000000
+          if [[ -s "$RESTORED_USB" ]]; then
+            RESTORED_USB_BYTES="$(qemu-img info --output=json "$RESTORED_USB" | jq -r '."virtual-size"')"
+            if [[ "$RESTORED_USB_BYTES" == "$USB_BYTES" ]]; then
+              cp "$RESTORED_USB" "$USB_DISK"
+              qemu-img check "$USB_DISK"
+              echo "Restored persistent 1 PB USB E: disk and its written data."
+            else
+              echo "::warning::Saved USB disk capacity differs from 1 PB; creating a new USB disk."
+            fi
+          fi
+          if [[ ! -s "$USB_DISK" ]]; then
+            qemu-img create -f qcow2 -o preallocation=off "$USB_DISK" "$USB_BYTES"
+            echo "Created a sparse 1 PB virtual USB disk for Windows E:."
+          fi
+          qemu-img check "$USB_DISK"
+          ACTUAL_USB_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
+          [[ "$ACTUAL_USB_BYTES" == "$USB_BYTES" ]] || { echo "::error::The virtual USB disk is not exactly 1 PB."; exit 1; }
+          echo "USB disk is sparse; physical usage grows only as data is written."
+          ls -lh "$USB_DISK"
+          du -h "$USB_DISK"
+
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
@@ -535,6 +563,9 @@ jobs:
             echo "Booting Windows Setup from the installation ISO."
             QEMU_ARGS=(-name Windows11Cloud -machine q35,smm=on,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd -drive "if=pflash,format=raw,unit=1,file=$WORK/OVMF_VARS.fd" -global driver=cfi.pflash01,property=secure,value=on -drive "file=$WORK/windows11.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows11.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
+          # Attach the separate removable USB storage device as Windows E:.
+          QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows11-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
+          echo "Attached the persistent sparse 1 PB USB data disk; Windows can initialize it as E:."
           # E1000 remains as a compatibility fallback; VirtIO-Net is the high-performance adapter.
           QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1)
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
@@ -769,6 +800,15 @@ jobs:
           qemu-img convert -p -f qcow2 -O qcow2 -c "$DISK" "$SNAPSHOT/windows11.qcow2"
           qemu-img check "$SNAPSHOT/windows11.qcow2"
           FILES=(windows11.qcow2)
+          if [[ -s "$WORK/windows11-data.qcow2" ]]; then
+            qemu-img check "$WORK/windows11-data.qcow2"
+            cp "$WORK/windows11-data.qcow2" "$SNAPSHOT/windows11-data.qcow2"
+            FILES+=(windows11-data.qcow2)
+            echo "Included the persistent removable USB disk in the Windows 11 snapshot."
+          else
+            echo "::error::Persistent 1 PB USB image is missing; refusing to save an incomplete VM state."
+            exit 1
+          fi
           if [[ -s "$WORK/OVMF_VARS.fd" ]]; then cp "$WORK/OVMF_VARS.fd" "$SNAPSHOT/OVMF_VARS.fd"; FILES+=(OVMF_VARS.fd); fi
           (cd "$SNAPSHOT" && zip -1 -q "$RUNNER_TEMP/windows11-disk.zip" "${FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows11-disk.zip"
