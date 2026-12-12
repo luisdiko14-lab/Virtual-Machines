@@ -518,17 +518,11 @@ jobs:
             DISK_CONFIGURATION='<DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>'
             echo "Generated legacy MBR layout: active NTFS system partition + Windows partition."
           fi
-          FIRST_LOGON_COMMANDS='<FirstLogonCommands><SynchronousCommand wcm:action="add"><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand bQBvAHUAbgB0AHYAbwBsACAARQA6ACAALwBkADsAIABHAGUAdAAtAEQAaQBzAGsAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABfAC4ATgB1AG0AYgBlAHIAIAAtAG4AZQAgADAAIAAtAGEAbgBkACAAJABfAC4AUwBpAHoAZQAgAC0AZwB0ACAAOQBUAEIAIAAtAGEAbgBkACAAJABfAC4AUABhAHIAdABpAHQAaQBvAG4AUwB0AHkAbABlACAALQBlAHEAIAAnAFIAQQBXACcAIAB9ACAAfAAgAEkAbgBpAHQAaQBhAGwAaQB6AGUALQBEAGkAcwBrACAALQBQAGEAcgB0AGkAdABpAG8AbgBTAHQAeQBsAGUAIABHAFAAVAAgAC0AUABhAHMAcwBUAGgAcgB1ACAAfAAgAE4AZQB3AC0AUABhAHIAdABpAHQAaQBvAG4AIAAtAFUAcwBlAE0AYQB4AGkAbQB1AG0AUwBpAHoAZQAgAC0ARAByAGkAdgBlAEwAZQB0AHQAZQByACAARQAgAHwAIABGAG8AcgBtAGEAdAAtAFYAbwBsAHUAbQBlACAALQBGAGkAbABlAFMAeQBzAHQAZQBtACAATgBUAEYAUwAgAC0ATgBlAHcARgBpAGwAZQBTAHkAcwB0AGUAbQBMAGEAYgBlAGwAIABVAFMAQgAgAC0AQwBvAG4AZgBpAHIAbQA6ACQAZgBhAGwAcwBlAA==</CommandLine><Description>Initialize the 10 TB USB disk as E:</Description><Order>1</Order></SynchronousCommand></FirstLogonCommands>'
-          if [[ "$DISK_GB" != "10000" ]]; then
-            DATA_DISK_PS='$ErrorActionPreference="Stop"; $disk=$null; for ($attempt=0; $attempt -lt 30 -and -not $disk; $attempt++) { $disk=Get-Disk | Where-Object { $_.Number -ne 0 -and $_.Size -ge 900GB -and $_.Size -lt 2TB } | Select-Object -First 1; if (-not $disk) { Start-Sleep -Seconds 2 } }; if ($disk -and $disk.PartitionStyle -eq "RAW") { $optical=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($optical -and $optical.DriveType -eq "CD-ROM") { mountvol E: /D 2>$null | Out-Null }; Initialize-Disk -Number $disk.Number -PartitionStyle GPT -PassThru | New-Partition -UseMaximumSize -DriveLetter E | Format-Volume -FileSystem NTFS -NewFileSystemLabel "Data" -Confirm:$false | Out-Null } elseif ($disk) { $partition=Get-Partition -DiskNumber $disk.Number | Select-Object -First 1; $e=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($partition -and $partition.DriveLetter -ne "E" -and (-not $e -or $e.DriveType -eq "CD-ROM")) { if ($e) { mountvol E: /D 2>$null | Out-Null }; Set-Partition -DiskNumber $disk.Number -PartitionNumber $partition.PartitionNumber -NewDriveLetter E } }; $volume=Get-Volume -DriveLetter E -ErrorAction SilentlyContinue; if ($volume -and $volume.FileSystem -eq "NTFS" -and $volume.FileSystemLabel -eq "Data") { Unregister-ScheduledTask -TaskName "InitializeOptionalDataDisk" -Confirm:$false -ErrorAction SilentlyContinue }'
-            FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command &quot;\$src=Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=5' | ForEach-Object { Join-Path \$_.DeviceID 'InitializeOptionalDataDisk.ps1' } | Where-Object { Test-Path \$_ } | Select-Object -First 1; if (\$src) { \$dest='C:\\ProgramData\\InitializeOptionalDataDisk.ps1'; Copy-Item -LiteralPath \$src -Destination \$dest -Force; \$action=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\\ProgramData\\InitializeOptionalDataDisk.ps1'; \$trigger=New-ScheduledTaskTrigger -AtStartup; Register-ScheduledTask -TaskName 'InitializeOptionalDataDisk' -Action \$action -Trigger \$trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null; Start-ScheduledTask -TaskName 'InitializeOptionalDataDisk' }&quot;</CommandLine><Description>Initialize optional 1 TB data disk as E:</Description><Order>1</Order></SynchronousCommand></FirstLogonCommands>"
-          fi
           mkdir -p "$WORK/answer"
-          if [[ -n "${DATA_DISK_PS:-}" ]]; then
-            printf '%s\n' "$DATA_DISK_PS" > "$WORK/answer/InitializeOptionalDataDisk.ps1"
-            chmod 0644 "$WORK/answer/InitializeOptionalDataDisk.ps1"
-            echo "Staged optional 1 TB disk initializer on answer media instead of embedding it in XML."
-          fi
+          cp "$GITHUB_WORKSPACE/windows-control-panel/WindowsVmBootstrap.ps1" "$WORK/answer/WindowsVmBootstrap.ps1"
+          chmod 0644 "$WORK/answer/WindowsVmBootstrap.ps1"
+          FIRST_LOGON_COMMANDS="<FirstLogonCommands><SynchronousCommand wcm:action='add'><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command &quot;\$src=Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=5'|%{Join-Path \$_.DeviceID 'WindowsVmBootstrap.ps1'}|?{Test-Path \$_}|Select-Object -First 1;if(\$src){Copy-Item \$src 'C:\\ProgramData\\WindowsVmBootstrap.ps1' -Force;\$a=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\\ProgramData\\WindowsVmBootstrap.ps1';\$t=New-ScheduledTaskTrigger -AtStartup;Register-ScheduledTask -TaskName 'WindowsVmBootstrap' -Action \$a -Trigger \$t -User SYSTEM -RunLevel Highest -Force|Out-Null;Start-ScheduledTask -TaskName 'WindowsVmBootstrap'}&quot;</CommandLine><Description>Initialize 1 PB USB and install Ninite and Python</Description><Order>1</Order></SynchronousCommand></FirstLogonCommands>"
+          echo "Staged startup bootstrap script for the 1 PB USB, Ninite and Python."
           cat > "$WORK/autounattend.xml" <<EOF
           <?xml version="1.0" encoding="utf-8"?>
           <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
@@ -601,8 +595,8 @@ jobs:
               windows_partition = disk.find("u:ModifyPartitions/u:ModifyPartition[u:PartitionID='3']", ns)
               if windows_partition is None or windows_partition.findtext("u:Letter", namespaces=ns) != "C":
                   raise SystemExit("The UEFI Windows partition must be assigned C:.")
-          elif disk_gb == 10000:
-              raise SystemExit("The 10 TB USB layout must use GPT/UEFI firmware.")
+          elif disk_gb == 1024 and not uefi_mode:
+              raise SystemExit("The 1 TiB Windows C: disk must use GPT/UEFI firmware.")
 
           # Validate the oobeSystem children against the documented Shell-Setup
           # sequence. ElementTree only checks XML well-formedness; Windows Setup
@@ -657,17 +651,16 @@ jobs:
                       f"FirstLogonCommands CommandLine is {len(command_line)} characters; Microsoft max is 1024."
                   )
 
-          if disk_gb != 10000:
-              script_path = Path(path).parent / "answer" / "InitializeOptionalDataDisk.ps1"
-              if not script_path.is_file() or script_path.stat().st_size == 0:
-                  raise SystemExit("The optional 1 TB disk initializer is missing from answer media.")
+          script_path = Path(path).parent / "answer" / "WindowsVmBootstrap.ps1"
+          if not script_path.is_file() or script_path.stat().st_size == 0:
+              raise SystemExit("The Windows startup bootstrap script is missing from answer media.")
 
           print("Unattended XML is well-formed; disk layout, oobeSystem schema order, FirstLogonCommands, and command-line limits validated.")
           PY
           mkdir -p "$WORK/answer"
           cp "$WORK/autounattend.xml" "$WORK/answer/autounattend.xml"
           genisoimage -quiet -o "$WORK/answer.iso" -V ANSWER -J -r "$WORK/answer"
-          echo "Created ${DISK_GB}GB sparse VM disk and Windows unattended setup answer media."
+          echo "Created the sparse ${DISK_GB} GiB Windows C: disk and validated unattended setup media."
           else
             echo "Saved Windows installation restored; skipping unattended setup media creation."
           fi
@@ -1018,81 +1011,23 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "The browser desktop URL was published before Windows Setup started."
 
-      - name: Install Python 3.15 with winget before Ninite
+      - name: Report automatic Ninite and Python setup
+        if: success()
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          import time
-          import urllib.request
-
-          try:
-              command = "winget install -e --id Python.Python.3.15"
-              token = os.environ.get("WINDOWS_PANEL_TOKEN", "")
-              if not token:
-                  raise RuntimeError("Windows Control Center token is missing.")
-              payload = json.dumps({"command": command}).encode("utf-8")
-              request = urllib.request.Request(
-                  "http://127.0.0.1:8765/api/command",
-                  data=payload,
-                  headers={
-                      "Authorization": "Bearer " + token,
-                      "Content-Type": "application/json",
-                  },
-                  method="POST",
-              )
-              with urllib.request.urlopen(request, timeout=180) as response:
-                  result = json.loads(response.read().decode("utf-8"))
-              if not result.get("ok"):
-                  raise RuntimeError("Windows Control Center did not accept the Python 3.15 winget command.")
-              print("Sent: winget install -e --id Python.Python.3.15")
-              print("Allowing winget time to install Python before Ninite starts.")
-              time.sleep(90)
-          except Exception as error:
-              print(f"::warning::Python 3.15 winget step failed; continuing to Ninite: {error}")
-          PY
-
-      - name: Download and launch Ninite inside Windows 10 after public DNS is configured
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          import urllib.error
-          import urllib.request
-
-          ninite_url = "https://ninite.com/.net4.8.1-.net8-.netx8-7zip-chrome-edgewebview2-git-malwarebytes-python-python3-pythonx3-vcredistarm15-vcredistx05-vcredistx08-vcredistx10-vcredistx12-vcredistx13-vcredistx15/ninite.exe"
-          command = rf"curl.exe -fL --progress-bar --retry 4 --retry-delay 3 --connect-timeout 30 {ninite_url} -o C:\n.exe; if ($LASTEXITCODE -eq 0) {{ Start-Process C:\n.exe -Wait }}"
-          launch = 'powershell.exe -NoLogo -NoProfile -NoExit -Command "' + command + '"'
-          if len(command) > 360 or len(launch) > 420:
-              raise SystemExit("Ninite launch command exceeds the Windows control-panel limits.")
-          token = os.environ.get("WINDOWS_PANEL_TOKEN", "")
-          if not token:
-              raise SystemExit("Windows Control Center token is missing.")
-          payload = json.dumps({"command": command}).encode("utf-8")
-          request = urllib.request.Request(
-              "http://127.0.0.1:8765/api/command",
-              data=payload,
-              headers={
-                  "Authorization": "Bearer " + token,
-                  "Content-Type": "application/json",
-              },
-              method="POST",
-          )
-          try:
-              with urllib.request.urlopen(request, timeout=600) as response:
-                  result = json.loads(response.read().decode("utf-8"))
-          except urllib.error.HTTPError as error:
-              detail = error.read().decode("utf-8", "replace")
-              raise SystemExit(f"Windows Control Center rejected the Ninite command (HTTP {error.code}): {detail}") from error
-          if not result.get("ok"):
-              raise SystemExit("Windows Control Center did not accept the Ninite command.")
-          print("Ninite download-and-launch command was sent to the Windows guest.")
-          print("Windows will download the installer with retries and open it only when curl reports success.")
-          PY
+          echo "The WindowsVmBootstrap startup task downloads and runs Ninite inside Windows as SYSTEM."
+          echo "It retries downloads, verifies the Ninite Authenticode signature, and falls back to the Ninite Python 3 package."
+          echo "If Python 3.15 is still missing, it downloads the official Python.org 3.15.3 installer, verifies SHA-256, installs silently and verifies the interpreter."
+          echo "Windows bootstrap log: C:\ProgramData\WindowsVmBootstrap.log"
+          {
+            echo
+            echo "## Windows software setup"
+            echo
+            echo "- Ninite downloads and signature checks run inside Windows during startup."
+            echo "- Python 3.15 uses Ninite first, then the verified official Python.org installer."
+            echo "- Log file: `C:\ProgramData\WindowsVmBootstrap.log`."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep Windows session alive
         shell: bash
@@ -1142,11 +1077,18 @@ jobs:
               sleep 5
             fi
           fi
-          echo "Creating snapshot archive (fast compression)..."
+          echo "Compacting the Windows C: QCOW2 disk for snapshot storage..."
+          SNAPSHOT_DIR="$RUNNER_TEMP/windows10-snapshot"
+          mkdir -p "$SNAPSHOT_DIR"
+          qemu-img convert -p -f qcow2 -O qcow2 -c "$DISK" "$SNAPSHOT_DIR/windows10.qcow2"
+          qemu-img check "$SNAPSHOT_DIR/windows10.qcow2"
           SNAPSHOT_FILES=(windows10.qcow2)
-          [[ -s "$RUNNER_TEMP/win10/windows10-data.qcow2" ]] && SNAPSHOT_FILES+=(windows10-data.qcow2)
-          [[ -s "$RUNNER_TEMP/win10/OVMF_VARS.fd" ]] && SNAPSHOT_FILES+=(OVMF_VARS.fd)
-          (cd "$RUNNER_TEMP/win10" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
+          if [[ -s "$RUNNER_TEMP/win10/OVMF_VARS.fd" ]]; then
+            cp "$RUNNER_TEMP/win10/OVMF_VARS.fd" "$SNAPSHOT_DIR/OVMF_VARS.fd"
+            SNAPSHOT_FILES+=(OVMF_VARS.fd)
+          fi
+          echo "The 1 PB USB disk is sparse and disposable, so it is recreated each run instead of being archived."
+          (cd "$SNAPSHOT_DIR" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
             echo "::notice::Public repository: the Windows disk ZIP will be uploaded as a temporary Actions artifact; persistent Git snapshot push is skipped."
@@ -1184,15 +1126,13 @@ jobs:
           timeout --foreground 30m git -C "$STORE" -c core.compression=0 push --progress origin HEAD:vm-snapshots-windows10 --force
           echo "Windows 10 ZIP snapshot pushed to vm-snapshots-windows10."
 
-      - name: Publish Windows 10 VM as a downloadable artifact
-        if: always()
+      - name: Publish compact Windows 10 VM snapshot as a downloadable artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: windows10-vm-image-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/win10/windows10.qcow2
-            ${{ runner.temp }}/win10/OVMF_VARS.fd
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/windows10-disk.zip
+          if-no-files-found: ignore
           compression-level: 0
           retention-days: 30
 
