@@ -31,8 +31,8 @@ on:
         description: Virtual internal storage capacity
         type: choice
         required: true
-        default: "1024"
-        options: ["4", "8", "16", "32", "64", "128", "256", "512", "1024"]
+        default: "64"
+        options: ["4", "8", "16", "32", "64"]
       graphics:
         description: Graphics renderer
         type: choice
@@ -73,7 +73,7 @@ jobs:
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
-          STORAGE_GB: ${{ inputs.storage_gb || '1024' }}
+          STORAGE_GB: ${{ inputs.storage_gb || '64' }}
           DEVICE_MODEL: ${{ inputs.device_model || 'samsung_s26_ultra' }}
         run: |
           set -euo pipefail
@@ -86,7 +86,7 @@ jobs:
           echo "Selected emulator RAM: $RAM_MB MB"
           echo "Selected emulator CPU cores: $CPU_CORES"
           echo "Selected resolution: $RESOLUTION"
-          [[ "$STORAGE_GB" =~ ^(4|8|16|32|64|128|256|512|1024)$ ]] || { echo "Unsupported storage selection"; exit 1; }
+          [[ "$STORAGE_GB" =~ ^(4|8|16|32|64)$ ]] || { echo "Unsupported storage selection"; exit 1; }
           echo "Selected session: $SESSION_MINUTES minutes"
           echo "Selected internal storage: ${STORAGE_GB} GB"
           echo "Runner: $(nproc) vCPU(s), $(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}' /proc/meminfo) RAM"
@@ -183,7 +183,7 @@ jobs:
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
-          STORAGE_GB: ${{ inputs.storage_gb || '1024' }}
+          STORAGE_GB: ${{ inputs.storage_gb || '64' }}
           GOOGLE_VARIANT: ${{ inputs.google_variant || 'play_store' }}
           DEVICE_MODEL: ${{ inputs.device_model || 'samsung_s26_ultra' }}
         run: |
@@ -264,7 +264,7 @@ jobs:
           CPU_CORES: ${{ inputs.cpu_cores || '2' }}
           RESOLUTION: ${{ inputs.resolution || '720x1280x320' }}
           GRAPHICS: ${{ inputs.graphics || 'swiftshader_indirect' }}
-          STORAGE_GB: ${{ inputs.storage_gb || '1024' }}
+          STORAGE_GB: ${{ inputs.storage_gb || '64' }}
           DEVICE_MODEL: ${{ inputs.device_model || 'samsung_s26_ultra' }}
         run: |
           set -euo pipefail
