@@ -193,10 +193,19 @@ def validate_runtime_contracts(workflow: str) -> None:
     qemu_lines = [line for line in workflow.splitlines() if "QEMU_ARGS=" in line]
     if len(qemu_lines) != 4:
         fail(f"expected four QEMU boot-mode argument assignments, found {len(qemu_lines)}")
+    # UEFI boot modes inherit CPU, RAM and the Windows disk from UEFI_ARGS;
+    # BIOS modes spell those options out directly in QEMU_ARGS.
+    uefi_base = next((line for line in workflow.splitlines() if "UEFI_ARGS=(" in line), "")
+    for token in ("-smp", "-m", "-drive", "windows10.qcow2"):
+        if token not in uefi_base:
+            fail(f"shared UEFI QEMU arguments are missing {token}")
     for index, line in enumerate(qemu_lines, 1):
-        for token in ("-m", "-smp", "-drive", "windows10.qcow2", "AUDIO_ARGS", "netdev=net0"):
+        for token in ("-drive", "windows10.qcow2", "AUDIO_ARGS", "netdev=net0"):
             if token not in line:
                 fail(f"QEMU boot mode {index} is missing {token}")
+        for token in ("-m", "-smp"):
+            if token not in line and "UEFI_ARGS" not in line:
+                fail(f"QEMU boot mode {index} is missing {token} directly or through UEFI_ARGS")
     if "MemAvailable:" in workflow:
         fail("RAM allocation must use the runner hard memory limit, not transient MemAvailable")
     if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=kvm" not in workflow:
