@@ -65,7 +65,7 @@ def _send_key_sequence(sock, keys):
     """Queue key presses in one monitor write instead of round-tripping per key."""
     if not keys:
         return
-    commands = "".join("sendkey " + key + " 25\\n" for key in keys)
+    commands = "".join("sendkey " + key + " 25\n" for key in keys)
     sock.sendall(commands.encode("ascii"))
     sock.settimeout(25)
     chunks = []
