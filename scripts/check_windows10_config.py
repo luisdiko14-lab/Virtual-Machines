@@ -12,7 +12,9 @@ PAGE_PATH = ROOT / "windows10.html"
 
 
 def fail(message: str) -> None:
-    print(f"Windows 10 configuration check failed: {message}", file=sys.stderr)
+    report = f"Windows 10 configuration check failed: {message}\\n"
+    (ROOT / "errors.txt").write_text(report, encoding="utf-8")
+    print(report, file=sys.stderr, end="")
     raise SystemExit(1)
 
 
@@ -83,8 +85,123 @@ def check_choice(workflow: str, page: str, workflow_name: str, page_name: str) -
         )
 
 
+
+def validate_generated_disk_xml(workflow: str) -> None:
+    """Parse both generated DiskConfiguration templates and validate partition topology."""
+    import xml.etree.ElementTree as ET
+    wcm = "{http://schemas.microsoft.com/WMIConfig/2002/State}action"
+    templates = re.findall(r"DISK_CONFIGURATION='(<DiskConfiguration>.*?</DiskConfiguration>)'", workflow)
+    if len(templates) != 2:
+        fail(f"expected UEFI and BIOS DiskConfiguration templates; found {len(templates)}")
+    expected = ((["EFI", "MSR", "Primary"], ["1", "3"], ["FAT32", "NTFS"], "3"),
+                (["Primary", "Primary"], ["1", "2"], ["NTFS", "NTFS"], "2"))
+    for index, xml in enumerate(templates):
+        mode = "UEFI" if index == 0 else "BIOS"
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError as exc:
+            fail(f"{mode} DiskConfiguration XML parse error: {exc}")
+        if [x.tag for x in root] != ["Disk", "WillShowUI"] or root.findtext("WillShowUI") != "OnError":
+            fail(f"{mode} DiskConfiguration must contain Disk followed by WillShowUI=OnError")
+        disk = root.find("Disk")
+        if disk is None or disk.get(wcm) != "add":
+            fail(f"{mode} Disk must have wcm:action='add'")
+        if [x.tag for x in disk] != ["DiskID", "WillWipeDisk", "CreatePartitions", "ModifyPartitions"]:
+            fail(f"{mode} Disk child order is invalid: {[x.tag for x in disk]}")
+        if disk.findtext("DiskID") != "0" or disk.findtext("WillWipeDisk") != "true":
+            fail(f"{mode} must target disk 0 and wipe the fresh installation disk")
+        create = disk.findall("CreatePartitions/CreatePartition")
+        types, ids, formats, install_id = expected[index]
+        if [p.findtext("Type") for p in create] != types:
+            fail(f"{mode} partition types do not match expected layout")
+        if [p.findtext("Order") for p in create] != [str(i) for i in range(1, len(create)+1)]:
+            fail(f"{mode} CreatePartition Order values must be sequential")
+        for p in create:
+            if p.get(wcm) != "add" or [x.tag for x in p][:2] != ["Order", "Type"]:
+                fail(f"{mode} CreatePartition action or child order is invalid")
+        if index == 0:
+            if create[0].findtext("Size") != "100" or create[1].findtext("Size") != "16" or create[2].findtext("Extend") != "true":
+                fail("UEFI layout must be 100 MB EFI + 16 MB MSR + extending Windows partition")
+        elif create[0].findtext("Size") != "500" or create[1].findtext("Extend") != "true":
+            fail("BIOS layout must be 500 MB active system partition + extending Windows partition")
+        modify = disk.findall("ModifyPartitions/ModifyPartition")
+        if [p.findtext("PartitionID") for p in modify] != ids:
+            fail(f"{mode} ModifyPartition IDs must be {ids}")
+        if [p.findtext("Order") for p in modify] != [str(i) for i in range(1, len(modify)+1)]:
+            fail(f"{mode} ModifyPartition Order values must be sequential")
+        for p in modify:
+            names = [x.tag for x in p]
+            if p.get(wcm) != "add" or names[:2] != ["Order", "PartitionID"] or len(names) != len(set(names)):
+                fail(f"{mode} ModifyPartition action/order/duplicate child check failed: {names}")
+        if [p.findtext("Format") for p in modify] != formats:
+            fail(f"{mode} partition filesystem formats must be {formats}")
+        windows = modify[-1]
+        if windows.findtext("Label") != "Windows" or windows.findtext("Letter") != "C":
+            fail(f"{mode} Windows partition must be labeled Windows and assigned C:")
+        if index == 0:
+            if modify[0].findtext("Label") != "System" or modify[0].findtext("Format") != "FAT32":
+                fail("UEFI partition 1 must be the FAT32 EFI System partition")
+            if modify[0].find("Letter") is not None or modify[0].find("Active") is not None:
+                fail("UEFI EFI partition must not receive a drive letter or MBR Active flag")
+        elif modify[0].findtext("Label") != "System" or modify[0].findtext("Active") != "true":
+            fail("BIOS system partition must be labeled System and marked Active")
+
+
+def validate_runtime_contracts(workflow: str) -> None:
+    """Catch cross-step wiring errors before spending runner time on a VM boot."""
+    required = {
+        "KVM check": "[[ -e /dev/kvm ]]",
+        "ISO redirect validation": "EFFECTIVE_ISO_HOST",
+        "Pro edition selection": 'image_name == "Windows 10 Pro"',
+        "WIM/ESD payload check": "sources/install.wim",
+        "1 PB USB disk": "USB_BYTES=1000000000000000",
+        "E: snapshot inclusion": "SNAPSHOT_FILES+=(windows10-data.qcow2)",
+        "QEMU monitor": "/tmp/win-monitor.sock",
+        "public browser URL": "PUBLIC_WINDOWS_URL",
+        "control health endpoint": "/health",
+        "nginx syntax validation": "sudo nginx -t",
+        "desktop OCR": "tesseract /tmp/win-screen.ppm stdout",
+        "always-upload diagnostics": "if: always()",
+        "host RAM reserve": "reserve_mb = 1229",
+    }
+    for label, token in required.items():
+        if token not in workflow:
+            fail(f"missing runtime contract: {label}")
+    if "timeout-minutes: 360" not in workflow:
+        fail("VM job timeout must be 360 minutes")
+    if "timeout --foreground 30m" not in workflow:
+        fail("Git snapshot push must have a 30-minute timeout")
+    if "curl --fail --location --proto '=https' --proto-redir --proto '=https'" in workflow:
+        fail("unexpected malformed curl protocol options")
+    if "curl --fail --location --proto '=https' --proto-redir '=https'" not in workflow:
+        fail("ISO download must reject HTTP redirects")
+    if "REPOSITORY_PRIVATE" not in workflow:
+        fail("snapshot storage must branch on repository visibility")
+    for name in ("windows10-vm-image-${{ github.run_id }}", "windows10-vm-state", "windows10-vm-diagnostics"):
+        if name not in workflow:
+            fail(f"missing required Actions artifact: {name}")
+    for step in ("Publish compact Windows 10 VM snapshot as a downloadable artifact", "Upload Windows 10 VM state for the next workflow run"):
+        match = re.search(r"(?ms)^      - name: " + re.escape(step) + r"\n(.*?)(?=^      - name: |\Z)", workflow)
+        if not match or not re.search(r"(?m)^        if: success\(\)\s*$", match.group(1)):
+            fail(f"{step} must publish on successful public-repository runs")
+    if re.search(r"echo .*WINDOWS_PANEL_TOKEN.*GITHUB_STEP_SUMMARY", workflow):
+        fail("Control Center bearer token must never be printed to the public job summary")
+    qemu_lines = [line for line in workflow.splitlines() if "QEMU_ARGS=" in line]
+    if len(qemu_lines) != 4:
+        fail(f"expected four QEMU boot-mode argument assignments, found {len(qemu_lines)}")
+    for index, line in enumerate(qemu_lines, 1):
+        for token in ("-m", "-smp", "-drive", "windows10.qcow2", "AUDIO_ARGS", "netdev=net0", "netdev=net1"):
+            if token not in line:
+                fail(f"QEMU boot mode {index} is missing {token}")
+    if "if=usb" not in workflow or "accel=kvm" not in workflow:
+        fail("QEMU must attach the USB data disk and use KVM acceleration")
+    if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
+        fail("UEFI boot must use OVMF code and persistent NVRAM variables")
+
 def main() -> None:
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+    validate_generated_disk_xml(workflow)
+    validate_runtime_contracts(workflow)
     page = PAGE_PATH.read_text(encoding="utf-8")
 
     for workflow_name, page_name in (
@@ -180,7 +297,8 @@ def main() -> None:
     if "could not parse or process" not in workflow.lower():
         fail("Windows Setup answer-file errors must be detected instead of waiting 45 minutes")
 
-    print("Windows 10 workflow, launcher choices, boolean defaults, answer-file limits, audio routes, and runtime NIC fallback checks passed.")
+    (ROOT / "errors.txt").unlink(missing_ok=True)
+    print("DEEP CHECK PASSED: launcher parity, generated UEFI/BIOS XML, partition topology and order, answer-file limits, runner capacity, QEMU boot modes, storage restore/snapshots, public artifacts, ISO validation, audio routes, NIC fallback, and service health contracts.")
 
 
 if __name__ == "__main__":
