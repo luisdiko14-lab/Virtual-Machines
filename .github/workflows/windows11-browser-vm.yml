@@ -281,7 +281,7 @@ jobs:
           PREVIOUS_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows11-browser-vm.yml/runs?status=completed&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" || true)"
           RESTORED=false
           for PREVIOUS_RUN in $PREVIOUS_RUNS; do
-            ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN/artifacts" --jq --arg name "$ARTIFACT_NAME" '.artifacts[] | select(.name == $name and .expired == false) | .id' | head -n 1 || true)"
+            ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN/artifacts" --jq ".artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false) | .id" | head -n 1 || true)"
             [[ -n "$ARTIFACT_ID" ]] || continue
             echo "Checking VM state artifact $ARTIFACT_ID from run $PREVIOUS_RUN."
             OUTER="$RUNNER_TEMP/windows11-state-artifact.zip"
