@@ -91,6 +91,9 @@ jobs:
       - name: Check Windows 10 workflow and launcher consistency
         shell: bash
         run: python3 scripts/check_windows10_config.py
+      - name: Check Windows 11 workflow and launcher consistency
+        shell: bash
+        run: python3 scripts/check_windows11_config.py
       - name: Check every HTML file
         shell: bash
         run: |
