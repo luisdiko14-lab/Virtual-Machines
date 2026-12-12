@@ -127,6 +127,14 @@ jobs:
           echo "Windows 11 $EDITION: $RAM_MB MB RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
+      - name: Configure GitHub Actions bot identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "Git commit identity configured as github-actions[bot]."
+
       - name: Prepare APT package cache directory
         shell: bash
         run: |
@@ -169,17 +177,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ISO_KEY="$(printf '%s' "$ISO_URL" | sha256sum | cut -d' ' -f1)"
+          # Microsoft download URLs often contain short-lived query tokens.
+          # Key by the stable host + path so refreshed signed links reuse the same ISO.
+          ISO_CACHE_SOURCE="$(python3 - "$ISO_URL" <<'PY'
+          import sys
+          from urllib.parse import urlsplit
+
+          parsed = urlsplit(sys.argv[1])
+          print(f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}")
+          PY
+          )"
+          ISO_KEY="$(printf '%s' "$ISO_CACHE_SOURCE" | sha256sum | cut -d' ' -f1)"
           echo "ISO_CACHE_KEY=$ISO_KEY" >> "$GITHUB_ENV"
 
-      - name: Cache Windows 11 ISO
+      - name: Restore cached Windows 11 ISO
+        id: windows11_iso_cache
         if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/win11/windows11.iso
-          key: windows11-iso-v1-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
-          restore-keys: |
-            windows11-iso-v1-${{ runner.os }}-
+          key: windows11-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
 
       - name: Download and inspect Windows 11 24H2 ISO
         if: ${{ inputs.clean_snapshot_ready != true || inputs.fresh_install == true }}
@@ -227,6 +244,13 @@ jobs:
           echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
           echo "Selected $TARGET_IMAGE image index: $IMAGE_INDEX"
+
+      - name: Save verified Windows 11 ISO cache
+        if: ${{ (inputs.clean_snapshot_ready != true || inputs.fresh_install == true) && steps.windows11_iso_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/win11/windows11.iso
+          key: windows11-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
 
       - name: Restore Windows 11 edition ZIP snapshot from Git
         if: ${{ inputs.fresh_install != true }}
