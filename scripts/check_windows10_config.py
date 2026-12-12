@@ -193,7 +193,7 @@ def validate_runtime_contracts(workflow: str) -> None:
         for token in ("-m", "-smp", "-drive", "windows10.qcow2", "AUDIO_ARGS", "netdev=net0", "netdev=net1"):
             if token not in line:
                 fail(f"QEMU boot mode {index} is missing {token}")
-    if "if=usb" not in workflow or "accel=kvm" not in workflow:
+    if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=kvm" not in workflow:
         fail("QEMU must attach the USB data disk and use KVM acceleration")
     if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
         fail("UEFI boot must use OVMF code and persistent NVRAM variables")
