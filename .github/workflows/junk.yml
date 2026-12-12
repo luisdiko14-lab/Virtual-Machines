@@ -23,7 +23,7 @@ jobs:
         run: |
           mkdir -p junk
           for i in {1..100}; do
-            awk 'BEGIN { for (j=0; j<1001; j++) print "console.log(\"hehe\")" }' > "junk/file_$i.js"
+            awk 'BEGIN { for (j=0; j<10001; j++) print "console.log(\"hehe\")" }' > "junk/file_$i.js"
             git add "junk/file_$i.js"
             git commit -m "Add file_$i.js" --no-verify
             git push --no-verify
