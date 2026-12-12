@@ -328,6 +328,10 @@ jobs:
                   cp "$RUNNER_TEMP/win11-restore/windows11.qcow2" "$RUNNER_TEMP/win11/windows11.qcow2"
                   [[ ! -s "$RUNNER_TEMP/win11-restore/windows11-data.qcow2" ]] || cp "$RUNNER_TEMP/win11-restore/windows11-data.qcow2" "$RUNNER_TEMP/win11/windows11-data.qcow2"
                   [[ ! -s "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" ]] || cp "$RUNNER_TEMP/win11-restore/OVMF_VARS.fd" "$RUNNER_TEMP/win11/OVMF_VARS.fd"
+                  if [[ -d "$RUNNER_TEMP/win11-restore/tpm-state" ]]; then
+                    cp -a "$RUNNER_TEMP/win11-restore/tpm-state" "$RUNNER_TEMP/win11/tpm-state"
+                    echo "Restored TPM 2.0 state from the persistent snapshot branch."
+                  fi
                   touch "$RUNNER_TEMP/windows11-snapshot-restored"
                   RESTORED=true
                   echo "Restored Windows 11 $EDITION state from Git snapshot branch."
