@@ -11,11 +11,13 @@ WORKFLOW_PATH = ROOT / ".github/workflows/windows10-browser-vm.yml"
 PAGE_PATH = ROOT / "windows10.html"
 
 
+ERRORS: list[str] = []
+
+
 def fail(message: str) -> None:
-    report = f"Windows 10 configuration check failed: {message}\n"
-    (ROOT / "errors.txt").write_text(report, encoding="utf-8")
-    print(report, file=sys.stderr, end="")
-    raise SystemExit(1)
+    """Record a validation error; main() performs the only final exit."""
+    if message not in ERRORS:
+        ERRORS.append(message)
 
 
 def input_block(workflow: str, name: str) -> str:
@@ -23,6 +25,7 @@ def input_block(workflow: str, name: str) -> str:
     start = workflow.find(marker)
     if start < 0:
         fail(f"workflow_dispatch input {name!r} is missing")
+        return ""
     start += len(marker)
     match = re.search(r"(?m)^      [A-Za-z_][A-Za-z0-9_]*:\s*$", workflow[start:])
     end = start + match.start() if match else len(workflow)
@@ -34,11 +37,13 @@ def workflow_options(workflow: str, name: str) -> tuple[list[str], str]:
     match = re.search(r"(?m)^\s+options:\s*\[([^\]]*)\]", block)
     if not match:
         fail(f"workflow input {name!r} has no inline options list")
+        return [], ""
     options = re.findall(r'"([^"]+)"|\'([^\']+)\'', match.group(1))
     values = [double or single for double, single in options]
     default_match = re.search(r"(?m)^\s+default:\s*(.+?)\s*$", block)
     if not default_match:
         fail(f"workflow input {name!r} has no default")
+        return values, ""
     default = default_match.group(1).strip().strip('"\'')
     return values, default
 
@@ -58,6 +63,7 @@ def page_radio_values(page: str, name: str) -> tuple[list[str], str]:
         fail(f"launcher page has no radio controls for {name!r}")
     if len(checked) != 1:
         fail(f"launcher page must have exactly one checked {name!r} value")
+        return values, checked[0] if checked else ""
     return values, checked[0]
 
 
@@ -243,7 +249,10 @@ def main() -> None:
         ("disk_gb", "disk"),
         ("session_minutes", "session"),
     ):
-        check_choice(workflow, page, workflow_name, page_name)
+        try:
+            check_choice(workflow, page, workflow_name, page_name)
+        except Exception as exc:
+            fail(f"{page_name} choice validation could not complete: {type(exc).__name__}: {exc}")
 
     for workflow_name, page_name in (
         ("touch_controls", "touch"),
@@ -254,6 +263,7 @@ def main() -> None:
         match = re.search(r"(?m)^\s+default:\s*(true|false)\s*$", block)
         if not match:
             fail(f"workflow boolean input {workflow_name!r} has no true/false default")
+            continue
         expected = match.group(1) == "true"
         actual = page_checkbox_checked(page, page_name)
         if actual != expected:
