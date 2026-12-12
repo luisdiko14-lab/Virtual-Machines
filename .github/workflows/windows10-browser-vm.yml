@@ -278,7 +278,7 @@ jobs:
           # Scan recent successful runs until a compatible C: + 1 PB E: snapshot is found.
           # Download with the workflow token, validate both QCOW2 disks, then delete
           # only the consumed artifact. Older layouts are skipped without deleting them.
-          PREVIOUS_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows10-browser-vm.yml/runs?status=success&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" || true)"
+          PREVIOUS_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows10-browser-vm.yml/runs?status=completed&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" || true)"
           FOUND_COMPATIBLE_ARTIFACT=false
           for PREVIOUS_RUN in $PREVIOUS_RUNS; do
             [[ -n "$PREVIOUS_RUN" ]] || continue
