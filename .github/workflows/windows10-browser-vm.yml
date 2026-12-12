@@ -287,18 +287,32 @@ jobs:
 
             echo "Checking VM state artifact $ARTIFACT_ID from successful run $PREVIOUS_RUN."
             rm -f "$RUNNER_TEMP/windows10-previous-artifact.zip"
-            if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/windows10-previous-artifact.zip" || ! unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"; then
-              echo "::warning::Artifact $ARTIFACT_ID could not be downloaded or failed ZIP validation; checking an older run."
+            if ! curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+              -o "$RUNNER_TEMP/windows10-previous-artifact.zip" || ! unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"; then
+              echo "::warning::Artifact $ARTIFACT_ID could not be downloaded or failed outer ZIP validation; checking an older run."
               continue
             fi
 
             rm -rf "$RUNNER_TEMP/win10-restore"
             mkdir -p "$RUNNER_TEMP/win10-restore"
             if ! unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"; then
-              echo "::warning::Could not extract artifact $ARTIFACT_ID; checking an older run."
+              echo "::warning::Could not extract outer artifact $ARTIFACT_ID; checking an older run."
               rm -rf "$RUNNER_TEMP/win10-restore"
               continue
             fi
+
+            # upload-artifact wraps the submitted windows10-disk.zip in another ZIP.
+            # Extract that inner archive to get the QCOW2 files.
+            INNER_ARCHIVE="$RUNNER_TEMP/win10-restore/windows10-disk.zip"
+            if [[ ! -s "$INNER_ARCHIVE" ]] || ! unzip -tq "$INNER_ARCHIVE" || ! unzip -oq "$INNER_ARCHIVE" -d "$RUNNER_TEMP/win10-restore"; then
+              echo "::warning::Artifact $ARTIFACT_ID did not contain a valid inner VM snapshot ZIP; checking an older run."
+              rm -rf "$RUNNER_TEMP/win10-restore"
+              continue
+            fi
+            rm -f "$INNER_ARCHIVE"
 
             SYSTEM_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
             USB_DISK="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
