@@ -122,15 +122,17 @@ def main() -> None:
         fail("large inline Base64 data-disk command returned to the answer file")
     if "<NetworkLocation>" in workflow:
         fail("deprecated Windows 10 OOBE NetworkLocation setting must stay removed")
-    if "InitializeOptionalDataDisk.ps1" not in workflow or '"$WORK/answer/InitializeOptionalDataDisk.ps1"' not in workflow:
-        fail("optional 1 TB data-disk script is not staged on the answer ISO")
+    if "WindowsVmBootstrap.ps1" not in workflow or 'cp "$GITHUB_WORKSPACE/windows-control-panel/WindowsVmBootstrap.ps1" "$WORK/answer/WindowsVmBootstrap.ps1"' not in workflow:
+        fail("Windows startup bootstrap script is not staged on the answer ISO")
+    if "USB_BYTES=1000000000000000" not in workflow or "SNAPSHOT_FILES+=(windows10-data.qcow2)" not in workflow:
+        fail("the sparse 1 PB USB disk must be created and included in persistent snapshots")
 
     first_logon_lines = [
         line for line in workflow.splitlines()
         if "FIRST_LOGON_COMMANDS=" in line and "<CommandLine>" in line
     ]
-    if len(first_logon_lines) != 2:
-        fail(f"expected two FirstLogonCommands templates, found {len(first_logon_lines)}")
+    if len(first_logon_lines) != 1:
+        fail(f"expected one FirstLogonCommands template, found {len(first_logon_lines)}")
     for line in first_logon_lines:
         command = re.search(r"<CommandLine>(.*?)</CommandLine>", line)
         if not command or len(command.group(1)) > 1024:
@@ -159,9 +161,9 @@ def main() -> None:
         fail("Windows 10 launcher must clearly report when the 10GbE model is unavailable")
     if 'sudo sed -i "s/__AUDIO_ENABLED__/$AUDIO_ENABLED/g; s/__PREFER_FULLSCREEN__/$FULLSCREEN/g" "$NOVNC_WEB_DIR/index.html"' not in workflow:
         fail("noVNC index.html is root-owned via sudo tee and must be updated with sudo sed")
-    expected_iso = "https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=71e0289d-b732-4558-beb0-f6530b878686&P1=1796547797&P2=602&P3=2&P4=xKwHY7BuCvC5yEGdCzjtmiIL7p9cXTkQjgXiBiqnUImOLzZfT81%2bOiST6KPQDA%2b4zYNqEbKTVSLY8mk88nNT3iY5Co%2b5Y9zTjacOv%2b6oPxhvUdnfc0FTH%2fcqorn15SvFdJzWLAhXi0sLdi0K2qWLC%2bqryTMyIbZq4EZmzO2n1lA%2bFH6RqsN51Zd1XCqNCj3tIwIwbPUEVGzJ62AMitkoe2bPh%2f1iU19Qo6%2f4cnz4t4RVV0uw5PRTtzB7XHBtBTKlqZM6XCX0zrzfR8%2bvGmUiOt0vuUhRt8b7ZjaafaPf7xswmtodsdGQwh0Am8sxBD6w2JQPyH%2fKzOrSvy%2flhz7W2g%3d%3d"
-    if f"default: '{expected_iso}'" not in workflow:
-        fail("workflow_dispatch must keep the requested Microsoft Windows 10 ISO URL as its default")
+    iso_block = input_block(workflow, "windows_iso_url")
+    if "https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso" not in iso_block:
+        fail("workflow_dispatch must keep the Microsoft Windows 10 22H2 x64 ISO URL as its default")
     if "REPOSITORY_PRIVATE:" not in workflow or "Snapshot upload skipped because this GitHub repository is public" not in workflow:
         fail("raw Windows snapshots must not be uploaded from a public repository")
     if "could not parse or process" not in workflow.lower():
