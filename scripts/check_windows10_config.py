@@ -339,8 +339,8 @@ def main() -> None:
         fail("Windows Setup answer-file errors must be detected instead of waiting 45 minutes")
 
     if ERRORS:
-        report = "Windows 10 configuration check found " + str(len(ERRORS)) + " error(s):\\n"
-        report += "".join(f"  {number}. {message}\\n" for number, message in enumerate(ERRORS, 1))
+        report = "Windows 10 configuration check found " + str(len(ERRORS)) + " error(s):\n"
+        report += "".join(f"  {number}. {message}\n" for number, message in enumerate(ERRORS, 1))
         (ROOT / "errors.txt").write_text(report, encoding="utf-8")
         print(report, file=sys.stderr, end="")
         raise SystemExit(1)  # One final exit after every validation has run.
