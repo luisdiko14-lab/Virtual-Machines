@@ -39,11 +39,11 @@ on:
         default: "100"
         options: ["64", "100"]
       session_minutes:
-        description: Minutes per leg (25 legs × 315 minutes = 131 hours 15 minutes)
+        description: Windows VM session duration
         type: choice
         required: true
-        default: "315"
-        options: ["30", "60", "120", "144", "240", "315"]
+        default: "240"
+        options: ["30", "60", "120", "240"]
       fresh_install:
         description: Force a clean Windows 11 installation instead of restoring the latest saved VM
         type: boolean
@@ -188,7 +188,6 @@ jobs:
 
 
       - name: Identify Windows 11 ISO cache key
-        if: ${{ true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -215,7 +214,6 @@ jobs:
           key: windows11-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
 
       - name: Download and inspect Windows 11 24H2 ISO
-        if: ${{ true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -305,6 +303,7 @@ jobs:
           done
           if [[ "$RESTORED" != "true" ]]; then
             echo "No compatible Actions artifact found; checking the persistent edition snapshot branch."
+            mkdir -p "$RUNNER_TEMP/win11-restore"
             STORE="$RUNNER_TEMP/windows11-snapshot-store"
             mkdir -p "$STORE"
             git -C "$STORE" init -q
