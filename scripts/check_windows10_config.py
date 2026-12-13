@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 import sys
+import subprocess
+import tempfile
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,6 +93,47 @@ def check_choice(workflow: str, page: str, workflow_name: str, page_name: str) -
             f"workflow default {default!r}"
         )
 
+
+
+
+def validate_bash_run_blocks(workflow: str) -> None:
+    """Syntax-check every YAML run: block with Bash before Actions starts the VM."""
+    lines = workflow.splitlines()
+    blocks: list[tuple[int, str]] = []
+    index = 0
+    while index < len(lines):
+        if re.match(r"^ {8}run:\s*\|\s*$", lines[index]):
+            start = index + 1
+            body: list[str] = []
+            cursor = start
+            while cursor < len(lines):
+                line = lines[cursor]
+                if line.strip() and len(line) - len(line.lstrip(" ")) < 10:
+                    break
+                body.append(line[10:] if line.startswith(" " * 10) else line)
+                cursor += 1
+            blocks.append((start + 1, textwrap.dedent("\\n".join(body)) + "\\n"))
+            index = cursor
+        else:
+            index += 1
+
+    if not blocks:
+        fail("no Bash run blocks were found for syntax validation")
+        return
+
+    for line_number, script in blocks:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".sh") as handle:
+            handle.write(script)
+            handle.flush()
+            result = subprocess.run(
+                ["bash", "-n", handle.name],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        if result.returncode:
+            detail = (result.stderr or result.stdout).strip().replace(handle.name, "<run-script>")
+            fail(f"Bash syntax error in workflow run block starting near line {line_number}: {detail}")
 
 
 def validate_generated_disk_xml(workflow: str) -> None:
@@ -244,6 +288,7 @@ def main() -> None:
     # Isolate major validation groups so one malformed section cannot suppress
     # diagnostics from the remaining independent checks.
     for label, validator in (
+        ("Bash run-block syntax", validate_bash_run_blocks),
         ("generated disk XML", validate_generated_disk_xml),
         ("runtime contracts", validate_runtime_contracts),
     ):
@@ -362,7 +407,7 @@ def main() -> None:
         raise SystemExit(1)  # One final exit after every validation has run.
 
     (ROOT / "errors.txt").unlink(missing_ok=True)
-    print("DEEP CHECK PASSED: launcher parity, generated UEFI/BIOS XML, partition topology and order, answer-file limits, runner capacity, QEMU boot modes, storage restore/snapshots, public artifacts, ISO validation, audio routes, NIC fallback, and service health contracts.")
+    print("DEEP CHECK PASSED: Bash syntax for every run block, launcher parity, generated UEFI/BIOS XML, partition topology and order, answer-file limits, runner capacity, QEMU boot modes, storage restore/snapshots, public artifacts, ISO validation, audio routes, NIC fallback, and service health contracts.")
 
 
 if __name__ == "__main__":
