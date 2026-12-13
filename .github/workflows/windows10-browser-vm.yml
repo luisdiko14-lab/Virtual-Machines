@@ -970,6 +970,20 @@ jobs:
             fi
             sudo chown -R "$(id -u):$(id -g)" "$TPM_STATE"
             chmod 700 "$TPM_STATE"
+
+            # swtpm_setup launches swtpm_localca as the Actions runner user.
+            # Ubuntu's default CA state directory is root-owned on hosted runners,
+            # which prevents EK/platform certificate authoring. Give only this
+            # small CA directory to the runner; TPM state remains separately scoped.
+            sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /var/lib/swtpm-localca
+            sudo chown -R "$(id -u):$(id -g)" /var/lib/swtpm-localca
+            chmod 700 /var/lib/swtpm-localca
+            [[ -d /var/lib/swtpm-localca && -x /var/lib/swtpm-localca && -w /var/lib/swtpm-localca ]] || {
+              echo "::error::swtpm_localca state directory is not writable by $(id -un)."
+              ls -ld /var/lib/swtpm-localca || true
+              exit 1
+            }
+
             [[ -d "$TPM_STATE" && -x "$TPM_STATE" && -w "$TPM_STATE" ]] || {
               echo "::error::TPM state directory is not accessible to $(id -un): $TPM_STATE"
               ls -ld "$WORK" "$TPM_STATE" || true
