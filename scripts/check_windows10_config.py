@@ -222,6 +222,20 @@ def validate_runtime_contracts(workflow: str) -> None:
         fail("QEMU must attach the USB data disk and use KVM acceleration")
     if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
         fail("UEFI boot must use OVMF code and persistent NVRAM variables")
+    # Verify distro-compatible Secure Boot firmware discovery, Microsoft keys,
+    # TPM persistence, and matching flash geometry before the VM is launched.
+    for token in (
+        "OVMF_CODE_4M.secboot.fd", "OVMF_CODE_4M.ms.fd",
+        "OVMF_VARS_4M.ms.fd", "OVMF_VARS.ms.fd",
+        "stat -c %s", "OVMF code/vars size mismatch",
+        "dpkg -L ovmf", "smm=on", "swtpm", "tpm-tis",
+    ):
+        if token not in workflow:
+            fail(f"Secure Boot/TPM firmware contract missing: {token}")
+    if 'find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.ms.fd"' in workflow:
+        fail("firmware lookup still assumes the unavailable OVMF_CODE_4M.ms.fd filename")
+    if "Fresh Windows installation will use GPT/UEFI with Secure Boot and TPM 2.0 for every selected disk size." not in workflow:
+        fail("fresh-install Secure Boot/TPM contract must apply to every selected disk size")
 
 def main() -> None:
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
