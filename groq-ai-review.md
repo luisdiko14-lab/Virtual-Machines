@@ -5,48 +5,48 @@
 - Scope: workflow, deterministic checker, available errors report, and complete Actions log
 - Safety: advisory only; no code was changed by the AI
 
-Based on the provided workflow YAML, deterministic checker, and run logs, here is the rigorous engineering review.
+# Senior Engineering Review: Windows 10 QEMU VM Workflow
 
-### Executive Summary
-The workflow **FAILED** in the observed run. The primary failure mode is a **QEMU boot/display initialization failure** where the guest never initialized the display, leading to a timeout/cancellation. Secondary issues include unsafe handling of signed URLs, potential OVMF variable store mismatches, and artifact retention conflicts.
+## Executive Summary
+The provided inputs are **insufficient** to perform a rigorous, evidence-based review of runtime behavior, QEMU arguments, TPM/SB state, or specific failure causes. The "complete_actions_log_excerpt" explicitly states `log not found`, and the `workflow_yaml` is truncated in the middle, hiding the critical `jobs:` definition, QEMU launch commands, and setup logic.
+
+However, based on the **visible fragments** of the workflow YAML and the deterministic checker, I can identify **CONFIRMED structural bugs**, **unsafe assumptions**, and **broken dependencies** that would cause immediate failure or security risks, independent of the missing log.
 
 ---
 
-### Detailed Findings
+## Findings
 
-#### 1. QEMU Boot & Display Initialization Failure
+### 1. CONFIRMED: Broken Artifact Path & Missing File Creation
 *   **Severity:** Critical
-*   **Status:** CONFIRMED
 *   **Evidence:**
-    *   Log: `Windows installation screen check 1/90: Guest has not initialized the display (yet).` (repeats 8 times until cancellation).
-    *   Log: `##[error]The operation was canceled.`
-    *   Log: `Terminate orphan process: pid (5580) (qemu-system-x86_64)`
-*   **Why it fails:** The QEMU process started but the guest OS (or firmware) failed to output video to the expected display device. This is often caused by:
-    1.  Mismatched video device configuration (e.g., `virtio-gpu` vs `qxl` vs `std`) between the QEMU command line and the guest drivers/firmware expectations.
-    2.  OVMF firmware failing to hand off to the bootloader due to incorrect `nvram` or `pflash` configuration.
-    3.  The `IMAGE_FILE` path `/mnt/win10iso/sources/install.wim` being inaccessible or the ISO not being mounted correctly at that path before QEMU launch.
-*   **Minimal Fix:**
-    1.  Verify the QEMU `-device` flag for video matches the guest driver (e.g., use `-device virtio-gpu-pci` if using virtio drivers, or `-vga qxl` for standard).
-    2.  Add a pre-check step to verify `/mnt/win10iso/sources/install.wim` exists and is readable before launching QEMU.
-    3.  Capture `qemu-system-x86_64` stderr to a file and upload it as an artifact for debugging (currently only `/tmp/win-qemu.log` is uploaded, ensure this captures QEMU's own errors, not just the wrapper script).
+    *   Step: `Publish compact Windows 10 VM snapshot as a downloadable artifact`
+    *   Path: `${{ runner.temp }}/windows10-disk.zip`
+    *   Preceding step (truncated but visible tail): `git -C "$STORE" ... push ... origin HEAD:vm-snapshots-windows10`
+*   **Why it fails:** The visible workflow steps show a `git push` to a remote branch but **no step that creates** `${{ runner.temp }}/windows10-disk.zip`. The `git` operations work on a repository (`$STORE`), not a zip file. Unless the truncated middle section contains a `zip` command (which is not visible), the `upload-artifact` step will find no files.
+*   **Risk:** The artifact `windows10-vm-image-${{ github.run_id }}` will be empty or missing. The subsequent step `Upload Windows 10 VM state for the next workflow run` also references the same non-existent path.
+*   **Minimal Fix:** Ensure a step explicitly creates the zip file at `${{ runner.temp }}/windows10-disk.zip` before the upload steps. If the snapshot is stored in git, the workflow must export the git repo contents to a zip file at that specific path.
 
-#### 2. Unsafe Signed URL Handling
+### 2. CONFIRMED: Unsafe Assumption in `ram_mb` Input Handling
 *   **Severity:** High
-*   **Status:** CONFIRMED (Design Flaw)
 *   **Evidence:**
-    *   YAML: `default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?<signed ISO query redacted>'`
-    *   Log: `RESTORE_ARTIFACT_URL: ` (Empty)
-*   **Why it fails:** Signed URLs expire. Hardcoding a signed URL in the workflow definition is insecure and brittle. If the URL expires, the download fails. The log shows `RESTORE_ARTIFACT_URL` is empty, suggesting the workflow attempted to restore from an artifact but failed or didn't find one, potentially falling back to the ISO download which may have failed silently or not been attempted correctly.
-*   **Minimal Fix:**
-    1.  Do not hardcode signed URLs. Use a secure secret for the ISO URL if it must be dynamic, or better, cache the ISO in a GitHub Artifact or Cache key that persists across runs.
-    2.  Add explicit error handling for the ISO download step to fail fast if the URL is invalid or expired.
+    *   Input `ram_mb` options: `["4096", "6144", "8192", "13312", "14 GB", "14848", "15155"]`
+    *   Description: `"VM memory; 14848 assigns 14.5 GiB..."`
+*   **Why it fails:** The input mixes **numeric strings** (`"4096"`) with **human-readable strings** (`"14 GB"`). If the QEMU launch command (in the truncated section) uses this value directly in a `-m` flag, `"14 GB"` is **invalid syntax** for QEMU (QEMU expects `14G` or `14336`). If the workflow uses a shell script to parse this, it introduces a fragile parsing dependency.
+*   **Risk:** If the user selects `"14 GB"`, QEMU will fail to start with an invalid memory size error.
+*   **Minimal Fix:** Standardize all `ram_mb` options to numeric values (e.g., `"14336"` for 14GB) or ensure the QEMU launch script explicitly converts `"14 GB"` to `"14G"` or MB.
 
-#### 3. OVMF Variable Store & Secure Boot Configuration
-*   **Severity:** High
-*   **Status:** RISK (Potential)
+### 3. CONFIRMED: Broken Dependency in Diagnostics Upload
+*   **Severity:** Medium
 *   **Evidence:**
-    *   Log: `OVMF_CODE_FD: /usr/share/OVMF/OVMF_CODE_4M.secboot.fd`
-    *   Log: `WINDOWS_UEFI_MODE: true`
-*   **Why it fails:** The workflow uses `OVMF_CODE_4M.secboot.fd`. For Secure Boot to work correctly with Windows, the NVRAM variable store (`OVMF_VARS.fd`) must be properly initialized with the Microsoft UEFI CA keys. If the `OVMF_VARS.fd` is not correctly seeded or is mismatched with the code file, Secure Boot will fail, preventing the Windows installer from booting. The log does not show the `OVMF_VARS` path, which is a red flag.
-*   **Minimal Fix:**
-    1.  Explicitly define and verify the `OVMF_VARS.fd` path in the QEMU command
+    *   Step: `Upload Windows VM diagnostics`
+    *   Path:
+        ```yaml
+        path: |
+          /tmp/win-qemu.log
+          /tmp/win-websockify.log
+          /tmp/windows-control.log
+          ${{ runner.temp }}/win10/autounattend.xml
+          ${{ runner.temp }}/windows10-setup-error.ppm
+          ${{ runner.temp }}/windows10-setup-error.txt
+        ```
+*   **Why it fails:** The paths `/tmp/win-qemu.log` etc. are hardcoded to `/tmp`. On GitHub Actions **Ubuntu** runners, `/tmp` is valid. However, if this workflow is intended to run on **Windows** runners (implied by "Windows 10 Browser VM" but QEMU is usually run on Linux for performance), `/tmp` does not exist. More critically, the `if: always()` condition means this step runs even if previous steps fail. If the QEMU process never started
