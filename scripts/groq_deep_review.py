@@ -59,7 +59,7 @@ def main() -> int:
         return 0
 
     context = {
-        "workflow_yaml": re.sub(r"(https://software\\.download\\.prss\\.microsoft\\.com/[^\\s?]+)\\?[^\\s]+", r"\\1?<signed ISO query redacted>", read(WORKFLOW, 50000)),
+        "workflow_yaml": re.sub(r"(https://software\.download\.prss\.microsoft\.com/[^\s?]+)\?[^\s]+", r"\1?<signed ISO query redacted>", read(WORKFLOW, 50000)),
         "deterministic_checker": read(CHECKER, 18000),
         "existing_errors_report": read(ROOT / "errors.txt", 18000),
         "complete_actions_log": sanitized_log(),
