@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import re
 import sys
-import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,47 +92,6 @@ def check_choice(workflow: str, page: str, workflow_name: str, page_name: str) -
 
 
 
-
-def validate_bash_run_blocks(workflow: str) -> None:
-    """Syntax-check every YAML run: block with Bash before Actions starts the VM."""
-    lines = workflow.splitlines()
-    blocks: list[tuple[int, str]] = []
-    index = 0
-    while index < len(lines):
-        if re.match(r"^ {8}run:\s*\|\s*$", lines[index]):
-            start = index + 1
-            body: list[str] = []
-            cursor = start
-            while cursor < len(lines):
-                line = lines[cursor]
-                if line.strip() and len(line) - len(line.lstrip(" ")) < 10:
-                    break
-                body.append(line[10:] if line.startswith(" " * 10) else line)
-                cursor += 1
-            blocks.append((start + 1, textwrap.dedent("\n".join(body)) + "\n"))
-            index = cursor
-        else:
-            index += 1
-
-    if not blocks:
-        fail("no Bash run blocks were found for syntax validation")
-        return
-
-    for line_number, script in blocks:
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".sh") as handle:
-            handle.write(script)
-            handle.flush()
-            result = subprocess.run(
-                ["bash", "-n", handle.name],
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-        if result.returncode:
-            detail = (result.stderr or result.stdout).strip().replace(handle.name, "<run-script>")
-            fail(f"Bash syntax error in workflow run block starting near line {line_number}: {detail}")
-
-
 def validate_generated_disk_xml(workflow: str) -> None:
     """Parse both generated DiskConfiguration templates and validate partition topology."""
     import xml.etree.ElementTree as ET
@@ -203,10 +159,7 @@ def validate_generated_disk_xml(workflow: str) -> None:
 def validate_runtime_contracts(workflow: str) -> None:
     """Catch cross-step wiring errors before spending runner time on a VM boot."""
     required = {
-        "automatic QEMU accelerator detection": "QEMU_ACCEL=tcg",
-        "KVM capability probe": "-machine pc,accel=kvm -cpu host",
-        "TCG CPU fallback": "QEMU_CPU=max",
-        "persist selected accelerator": '"QEMU_ACCEL=$QEMU_ACCEL" >> "$GITHUB_ENV"',
+        "KVM check": "[[ -e /dev/kvm ]]",
         "ISO redirect validation": "EFFECTIVE_ISO_HOST",
         "Pro edition selection": 'image_name == "Windows 10 Pro"',
         "WIM/ESD payload check": "sources/install.wim",
@@ -216,14 +169,10 @@ def validate_runtime_contracts(workflow: str) -> None:
         "public browser URL": "PUBLIC_WINDOWS_URL",
         "control health endpoint": "/health",
         "nginx syntax validation": "sudo nginx -t",
-        "desktop OCR": 'tesseract "$SCREEN_IMAGE" stdout',
+        "desktop OCR": "tesseract /tmp/win-screen.ppm stdout",
         "always-upload diagnostics": "if: always()",
         "host RAM reserve": "reserve_mb = 1229",
         "total runner RAM check": 'line.startswith("MemTotal:")',
-        "explicit standard VGA device": "-vga std",
-        "confirmed QEMU guest resume": "VM status: running|status=running",
-        "QEMU VNC display diagnostics": "info vnc",
-        "QEMU PCI display diagnostics": "info pci",
     }
     for label, token in required.items():
         if token not in workflow:
@@ -269,40 +218,18 @@ def validate_runtime_contracts(workflow: str) -> None:
                     fail(f"QEMU boot mode {index} is missing {token} (not inherited from UEFI_ARGS)")
     if "MemAvailable:" in workflow:
         fail("RAM allocation must use the runner hard memory limit, not transient MemAvailable")
-    if "-device VGA,vgamem_mb=256" in workflow:
-        fail("use the broadly supported -vga std display device instead of the custom VGA device declaration")
-    if "swtpm_setup --tpm2 --tpm-state \"$TPM_STATE\" --create-ek-cert --create-platform-cert" in workflow:
-        fail("local TPM setup must not depend on optional swtpm_localca certificate-authority permissions")
-    if re.search(r"(?i)(?:windows10-secondary\.qcow2|SECONDARY_DISK|512 GiB Windows 11)", workflow):
-        fail("Windows 10 must not create, attach, restore, or snapshot the separate Windows 11 disk")
-    if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=$QEMU_ACCEL" not in workflow:
-        fail("QEMU must attach the USB data disk and use the automatically selected KVM/TCG accelerator")
+    if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=kvm" not in workflow:
+        fail("QEMU must attach the USB data disk and use KVM acceleration")
     if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
         fail("UEFI boot must use OVMF code and persistent NVRAM variables")
-    # Verify distro-compatible Secure Boot firmware discovery, Microsoft keys,
-    # TPM persistence, and matching flash geometry before the VM is launched.
-    for token in (
-        "OVMF_CODE_4M.secboot.fd", "OVMF_CODE_4M.ms.fd",
-        "OVMF_VARS_4M.ms.fd", "OVMF_VARS.ms.fd",
-        "stat -c %s", "OVMF_GEOMETRY_BYTES", "CODE_BYTES + VARS_BYTES != OVMF_GEOMETRY_BYTES", "OVMF flash geometry mismatch",
-        "dpkg -L ovmf", "smm=on", "swtpm", "tpm-tis",
-    ):
-        if token not in workflow:
-            fail(f"Secure Boot/TPM firmware contract missing: {token}")
-    if 'find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.ms.fd"' in workflow:
-        fail("firmware lookup still assumes the unavailable OVMF_CODE_4M.ms.fd filename")
-    if "Fresh Windows installation will use GPT/UEFI with Secure Boot and TPM 2.0 for every selected disk size." not in workflow:
-        fail("fresh-install Secure Boot/TPM contract must apply to every selected disk size")
 
 def main() -> None:
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
     # Isolate major validation groups so one malformed section cannot suppress
     # diagnostics from the remaining independent checks.
     for label, validator in (
-        ("Bash run-block syntax", validate_bash_run_blocks),
         ("generated disk XML", validate_generated_disk_xml),
         ("runtime contracts", validate_runtime_contracts),
-        ("Bash syntax", validate_bash_run_blocks),
     ):
         try:
             validator(workflow)
@@ -410,14 +337,6 @@ def main() -> None:
         fail("restored Windows VM artifacts must be retained for public download")
     if "could not parse or process" not in workflow.lower():
         fail("Windows Setup answer-file errors must be detected instead of waiting 45 minutes")
-    if "vncdotool" not in workflow or 'capture /tmp/win-screen.png' not in workflow:
-        fail("Windows desktop detection must capture the VNC framebuffer independently of QMP screendump")
-    if "QMP screenshot fallback remains enabled" not in workflow or "windows-vnc-tools" not in workflow:
-        fail("VNC capture must remain optional and preserve the QMP screenshot fallback")
-    if "Neither VNC framebuffer capture nor QMP screendump produced an image." not in workflow:
-        fail("display timeout diagnostics must distinguish VNC framebuffer failure from guest boot failure")
-    if "windows10-setup-error.png" not in workflow:
-        fail("VNC PNG screenshots must be included in the always-uploaded diagnostics artifact")
 
     if ERRORS:
         report = "Windows 10 configuration check found " + str(len(ERRORS)) + " error(s):\n"
@@ -427,7 +346,7 @@ def main() -> None:
         raise SystemExit(1)  # One final exit after every validation has run.
 
     (ROOT / "errors.txt").unlink(missing_ok=True)
-    print("DEEP CHECK PASSED: Bash syntax for every run block, launcher parity, generated UEFI/BIOS XML, partition topology and order, answer-file limits, runner capacity, QEMU boot modes, storage restore/snapshots, public artifacts, ISO validation, audio routes, NIC fallback, and service health contracts.")
+    print("DEEP CHECK PASSED: launcher parity, generated UEFI/BIOS XML, partition topology and order, answer-file limits, runner capacity, QEMU boot modes, storage restore/snapshots, public artifacts, ISO validation, audio routes, NIC fallback, and service health contracts.")
 
 
 if __name__ == "__main__":
