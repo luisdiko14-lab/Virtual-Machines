@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -28,7 +29,26 @@ def read(path: Path, limit: int) -> str:
     except OSError:
         return "(not available)"
     if len(data) > limit:
-        return data[:limit] + "\n\n[TRUNCATED FOR AI REVIEW]"
+        half = limit // 2
+        return (data[:half] + "\n\n[... middle truncated for AI review ...]\n\n"
+                + data[-half:])
+    return data
+
+
+def sanitized_log() -> str:
+    data = read(LOG, 35000)
+    data = re.sub(
+        r"(https://software\.download\.prss\.microsoft\.com/[^\s?]+)\?[^\s]+",
+        r"\1?<signed ISO query redacted>", data,
+    )
+    data = re.sub(
+        r"(?i)(authorization:\s*bearer\s+)[^\s]+",
+        r"\1<redacted>", data,
+    )
+    data = re.sub(
+        r"(?i)((?:GH_TOKEN|GITHUB_TOKEN|WINDOWS_PANEL_TOKEN|GROQ_API_KEY)\s*[:=]\s*)[^\s]+",
+        r"\1<redacted>", data,
+    )
     return data
 
 
@@ -39,10 +59,10 @@ def main() -> int:
         return 0
 
     context = {
-        "workflow_yaml": read(WORKFLOW, 30000),
+        "workflow_yaml": read(WORKFLOW, 50000),
         "deterministic_checker": read(CHECKER, 18000),
         "existing_errors_report": read(ROOT / "errors.txt", 18000),
-        "complete_actions_log": read(LOG, 35000),
+        "complete_actions_log": sanitized_log(),
     }
     prompt = (
         "Perform a rigorous senior-level engineering review of this Windows 10 "
