@@ -217,6 +217,10 @@ def validate_runtime_contracts(workflow: str) -> None:
         "always-upload diagnostics": "if: always()",
         "host RAM reserve": "reserve_mb = 1229",
         "total runner RAM check": 'line.startswith("MemTotal:")',
+        "explicit standard VGA device": "-vga std",
+        "confirmed QEMU guest resume": "VM status: running|status=running",
+        "QEMU VNC display diagnostics": "info vnc",
+        "QEMU PCI display diagnostics": "info pci",
     }
     for label, token in required.items():
         if token not in workflow:
@@ -262,6 +266,10 @@ def validate_runtime_contracts(workflow: str) -> None:
                     fail(f"QEMU boot mode {index} is missing {token} (not inherited from UEFI_ARGS)")
     if "MemAvailable:" in workflow:
         fail("RAM allocation must use the runner hard memory limit, not transient MemAvailable")
+    if "-device VGA,vgamem_mb=256" in workflow:
+        fail("use the broadly supported -vga std display device instead of the custom VGA device declaration")
+    if "swtpm_setup --tpm2 --tpm-state \"$TPM_STATE\" --create-ek-cert --create-platform-cert" in workflow:
+        fail("local TPM setup must not depend on optional swtpm_localca certificate-authority permissions")
     if re.search(r"(?i)(?:windows10-secondary\.qcow2|SECONDARY_DISK|512 GiB Windows 11)", workflow):
         fail("Windows 10 must not create, attach, restore, or snapshot the separate Windows 11 disk")
     if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=kvm" not in workflow:
