@@ -263,7 +263,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf swtpm swtpm-tools wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf swtpm swtpm-tools wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg python3-venv; then
               installed=1
               break
             fi
@@ -1233,17 +1233,32 @@ jobs:
         run: |
           set -euo pipefail
           echo "Waiting for the Windows desktop (up to 45 minutes; restored installations boot from disk)..."
+          # QMP screendump can report "Guest has not initialized the display yet"
+          # even while the VNC server is accepting connections. Use an independent
+          # RFB/VNC capture first, then retain QMP screendump as a fallback.
+          VNC_CAPTURE=""
+          python3 -m venv /tmp/windows-vnc-tools >/tmp/windows-vnc-tools-install.log 2>&1 && \
+            /tmp/windows-vnc-tools/bin/pip install --disable-pip-version-check --quiet vncdotool >>/tmp/windows-vnc-tools-install.log 2>&1 && \
+            VNC_CAPTURE=/tmp/windows-vnc-tools/bin/vncdotool || {
+              echo "::warning::Could not install the optional VNC screenshot client; QMP screenshot fallback remains enabled."
+              tail -30 /tmp/windows-vnc-tools-install.log || true
+            }
           READY=0
           for attempt in $(seq 1 90); do
             kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
-            rm -f /tmp/win-screen.ppm /tmp/win-screen.txt
-            if [[ -S /tmp/win-monitor.sock ]]; then
-              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            rm -f /tmp/win-screen.ppm /tmp/win-screen.png /tmp/win-screen.txt
+            if [[ -n "$VNC_CAPTURE" ]]; then
+              timeout 12 "$VNC_CAPTURE" -s 127.0.0.1::5900 capture /tmp/win-screen.png >/tmp/win-vnc-capture.log 2>&1 || true
             fi
-            if [[ -s /tmp/win-screen.ppm ]]; then
-              tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
+            if [[ ! -s /tmp/win-screen.png && -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/tmp/win-qmp-screendump.log 2>&1 || true
+            fi
+            if [[ -s /tmp/win-screen.png || -s /tmp/win-screen.ppm ]]; then
+              SCREEN_IMAGE=/tmp/win-screen.png
+              [[ -s "$SCREEN_IMAGE" ]] || SCREEN_IMAGE=/tmp/win-screen.ppm
+              tesseract "$SCREEN_IMAGE" stdout 2>/dev/null > /tmp/win-screen.txt || true
               SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
-              echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
+              echo "Windows installation screen check $attempt/90 (capture: $(basename "$SCREEN_IMAGE")): ${SCREEN_TEXT:0:240}"
               if grep -Eiq 'Boot failed: not a bootable disk|No bootable device|Operating system not found|Reboot and Select proper Boot device' /tmp/win-screen.txt; then
                 echo "::error::Firmware displayed a no-bootable-disk error. Review the earlier partition-table and firmware diagnostics; the restored disk may have a missing bootloader or an incompatible firmware layout."
                 cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
@@ -1269,6 +1284,11 @@ jobs:
             else
               echo "Waiting for Windows display output ($attempt/90)..."
               if [[ "$attempt" == "1" || "$attempt" == "3" ]]; then
+                echo "Neither VNC framebuffer capture nor QMP screendump produced an image."
+                echo "QMP screendump response:"
+                cat /tmp/win-qmp-screendump.log 2>/dev/null || true
+                echo "VNC capture response:"
+                cat /tmp/win-vnc-capture.log 2>/dev/null || true
                 echo "QEMU monitor status and display diagnostics:"
                 { printf 'info status\ninfo vnc\ninfo pci\n'; sleep 0.2; } | timeout 8 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock 2>&1 || true
                 echo "QEMU stderr:"
@@ -1279,7 +1299,7 @@ jobs:
             fi
             sleep 30
           done
-          [[ "$READY" == "1" ]] || { echo "::error::Windows 10 did not reach its desktop within 45 minutes. The browser link will not be published."; echo "Last QEMU log:"; tail -100 /tmp/win-qemu.log || true; exit 1; }
+          [[ "$READY" == "1" ]] || { echo "::error::Windows 10 did not reach its desktop within 45 minutes. The browser link will not be published."; echo "Last QEMU log:"; tail -100 /tmp/win-qemu.log || true; echo "Last VNC capture diagnostics:"; cat /tmp/win-vnc-capture.log 2>/dev/null || true; echo "Last QMP screenshot diagnostics:"; cat /tmp/win-qmp-screendump.log 2>/dev/null || true; exit 1; }
           echo "::notice title=Windows 10 installation complete::The unattended installation reached the Windows desktop."
           echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
           echo "Windows 10 installation confirmed by desktop OCR."
