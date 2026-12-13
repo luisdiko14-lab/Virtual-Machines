@@ -410,6 +410,12 @@ def main() -> None:
         fail("restored Windows VM artifacts must be retained for public download")
     if "could not parse or process" not in workflow.lower():
         fail("Windows Setup answer-file errors must be detected instead of waiting 45 minutes")
+    if "vncdotool" not in workflow or 'capture /tmp/win-screen.png' not in workflow:
+        fail("Windows desktop detection must capture the VNC framebuffer independently of QMP screendump")
+    if "QMP screenshot fallback remains enabled" not in workflow or "windows-vnc-tools" not in workflow:
+        fail("VNC capture must remain optional and preserve the QMP screenshot fallback")
+    if "Neither VNC framebuffer capture nor QMP screendump produced an image." not in workflow:
+        fail("display timeout diagnostics must distinguish VNC framebuffer failure from guest boot failure")
 
     if ERRORS:
         report = "Windows 10 configuration check found " + str(len(ERRORS)) + " error(s):\n"
