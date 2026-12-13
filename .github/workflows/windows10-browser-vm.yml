@@ -502,8 +502,8 @@ jobs:
           qemu-img check "$SECONDARY_DISK"
           [[ "$(qemu-img info --output=json "$SECONDARY_DISK" | jq -r '."virtual-size"')" == "$SECONDARY_BYTES" ]] || { echo "::error::Windows 11 disk is not exactly 512 GiB."; exit 1; }
           echo "QCOW2 stores only written blocks; physical usage is limited by the runner's real disk."
-          ls -lh "$USB_DISK"
-          du -h "$USB_DISK"
+          ls -lh "$USB_DISK" "$SECONDARY_DISK"
+          du -h "$USB_DISK" "$SECONDARY_DISK"
 
       - name: Restore cached Windows 10 installation ISO
         if: steps.restore.outputs.restored != 'true'
@@ -951,7 +951,7 @@ jobs:
           fi
           # VirtIO-Net is the high-performance guest adapter; E1000 is retained for
           [[ -s "$WORK/windows10-secondary.qcow2" ]] || { echo "::error::512 GiB Windows 11 disk is missing."; exit 1; }
-          QEMU_ARGS+=(-drive "file=$WORK/windows10-secondary.qcow2,format=qcow2,if=ide,index=1")
+          QEMU_ARGS+=(-drive "file=$WORK/windows10-secondary.qcow2,format=qcow2,if=ide,index=3")
           echo "Attached the separate 512 GiB Windows 11 disk as a fixed second disk."
           # out-of-box Windows compatibility. Some distro QEMU builds do not ship
           # an ixgbe device, so only attach a third adapter when its model exists.
@@ -1397,7 +1397,7 @@ jobs:
             echo "::error::TPM 2.0 state is missing; refusing to publish a snapshot that cannot restore the trusted platform state."
             exit 1
           fi
-          echo "The 1 PB USB remains sparse inside QCOW2; only blocks actually written are stored in the snapshot."
+          echo "The 1 PB USB and 512 GiB Windows 11 disks remain sparse QCOW2 images; only allocated blocks consume runner storage."
           (cd "$SNAPSHOT_DIR" && zip -1 -q -r "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
