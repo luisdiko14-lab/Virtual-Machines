@@ -275,11 +275,32 @@ jobs:
             fi
           done
           [[ "$installed" == "1" ]] || { echo "::error::QEMU/browser packages could not be installed after 5 attempts."; exit 1; }
-          [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
-          sudo chmod 0666 /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
           qemu-system-x86_64 --version
-          ls -lh /dev/kvm
+          # Select the fastest accelerator the hosted runner can actually use.
+          # A visible /dev/kvm node alone is not enough: verify QEMU can initialize it.
+          QEMU_ACCEL=tcg
+          QEMU_CPU=max
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 0666 /dev/kvm || true
+            if [[ -r /dev/kvm && -w /dev/kvm ]] && \
+              printf '{"execute":"quit"}\\n' | timeout 8 qemu-system-x86_64 \
+                -machine pc,accel=$QEMU_ACCEL -cpu "$QEMU_CPU" -S -display none -nodefaults \
+                -no-user-config -monitor none -serial none -parallel none -qmp stdio \
+                >/tmp/win-kvm-probe.log 2>&1; then
+              QEMU_ACCEL=kvm
+              QEMU_CPU=host
+              echo "::notice title=QEMU acceleration::KVM hardware acceleration is available."
+            else
+              echo "::warning::KVM device exists but QEMU could not initialize it; falling back to TCG."
+              cat /tmp/win-kvm-probe.log || true
+            fi
+          else
+            echo "::warning::/dev/kvm is unavailable; falling back to QEMU TCG software emulation."
+          fi
+          echo "QEMU_ACCEL=$QEMU_ACCEL" >> "$GITHUB_ENV"
+          echo "QEMU_CPU=$QEMU_CPU" >> "$GITHUB_ENV"
+          echo "Selected QEMU accelerator: $QEMU_ACCEL (CPU model: $QEMU_CPU)."
+          ls -l /dev/kvm 2>/dev/null || true
 
       - name: Save QEMU and VNC package cache
         if: always() && steps.apt-cache.outputs.cache-hit != 'true'
@@ -1004,7 +1025,7 @@ jobs:
             done
             [[ -S "$TPM_SOCKET" ]] || { echo "::error::TPM 2.0 emulator socket did not become ready."; exit 1; }
             TPM_ARGS=(-chardev "socket,id=chrtpm,path=$TPM_SOCKET" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0)
-            UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm,smm=on -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" "${TPM_ARGS[@]}")
+            UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=$QEMU_ACCEL,smm=on -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu "$QEMU_CPU" -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" "${TPM_ARGS[@]}")
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
               echo "Booting restored 1 TiB GPT/UEFI Windows installation."
               QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
@@ -1014,10 +1035,10 @@ jobs:
             fi
           elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Booting the restored Windows installation directly from its virtual disk."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=$QEMU_ACCEL -cpu "$QEMU_CPU" -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           else
             echo "Booting Windows Setup from the installation ISO."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=$QEMU_ACCEL -cpu "$QEMU_CPU" -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
           if [[ -s "$WORK/windows10-data.qcow2" ]]; then
             QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows10-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
@@ -1066,7 +1087,7 @@ jobs:
             sudo umount /mnt/win10iso || true
             rm -f "$WORK/windows10.iso"
           fi
-          echo "QEMU Windows VM configured with its 256 MB virtual VGA adapter and Intel HD Audio device."
+          echo "QEMU Windows VM uses the $QEMU_ACCEL accelerator, standard virtual VGA, and Intel HD Audio when supported."
           echo "QEMU Windows VM and noVNC gateway are ready."
 
       - name: Expose live Windows setup through Cloudflare Quick Tunnel
