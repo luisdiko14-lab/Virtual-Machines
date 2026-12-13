@@ -29,7 +29,7 @@ jobs:
       - name: Install HTML syntax checker
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tidy
+          sudo apt-get install -y tidy
 
       - name: Check every Python file
         shell: bash
