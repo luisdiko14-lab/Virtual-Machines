@@ -416,6 +416,8 @@ def main() -> None:
         fail("VNC capture must remain optional and preserve the QMP screenshot fallback")
     if "Neither VNC framebuffer capture nor QMP screendump produced an image." not in workflow:
         fail("display timeout diagnostics must distinguish VNC framebuffer failure from guest boot failure")
+    if "windows10-setup-error.png" not in workflow:
+        fail("VNC PNG screenshots must be included in the always-uploaded diagnostics artifact")
 
     if ERRORS:
         report = "Windows 10 configuration check found " + str(len(ERRORS)) + " error(s):\n"
