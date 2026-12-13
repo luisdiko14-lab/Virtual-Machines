@@ -218,6 +218,8 @@ def validate_runtime_contracts(workflow: str) -> None:
                     fail(f"QEMU boot mode {index} is missing {token} (not inherited from UEFI_ARGS)")
     if "MemAvailable:" in workflow:
         fail("RAM allocation must use the runner hard memory limit, not transient MemAvailable")
+    if re.search(r"(?i)(?:windows10-secondary\.qcow2|SECONDARY_DISK|512 GiB Windows 11)", workflow):
+        fail("Windows 10 must not create, attach, restore, or snapshot the separate Windows 11 disk")
     if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=kvm" not in workflow:
         fail("QEMU must attach the USB data disk and use KVM acceleration")
     if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
@@ -227,7 +229,7 @@ def validate_runtime_contracts(workflow: str) -> None:
     for token in (
         "OVMF_CODE_4M.secboot.fd", "OVMF_CODE_4M.ms.fd",
         "OVMF_VARS_4M.ms.fd", "OVMF_VARS.ms.fd",
-        "stat -c %s", "OVMF code/vars size mismatch",
+        "stat -c %s", "OVMF_GEOMETRY_BYTES", "CODE_BYTES + VARS_BYTES != OVMF_GEOMETRY_BYTES", "OVMF flash geometry mismatch",
         "dpkg -L ovmf", "smm=on", "swtpm", "tpm-tis",
     ):
         if token not in workflow:
