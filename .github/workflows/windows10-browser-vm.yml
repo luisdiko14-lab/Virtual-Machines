@@ -749,24 +749,24 @@ jobs:
 
           path, install_partition, disk_gb = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
           uefi_mode = sys.argv[4].lower() == "true"
+          raw_xml = Path(path).read_text(encoding="utf-8")
+          if any(ch in raw_xml for ch in ("\u200b", "\u200c", "\u200d", "\ufeff")):
+              raise SystemExit("Unattended XML contains invisible Unicode formatting characters.")
           ns = {
               "u": "urn:schemas-microsoft-com:unattend",
               "wcm": "http://schemas.microsoft.com/WMIConfig/2002/State",
           }
           root = ET.parse(path).getroot()
-raw_xml = Path(path).read_text(encoding="utf-8")
-           if any(ch in raw_xml for ch in ("\\u200b", "\\u200c", "\\u200d", "\\ufeff")):
-               raise SystemExit("Unattended XML contains invisible Unicode formatting characters.")
-           root = ET.parse(path).getroot()          setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
+          setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
           if setup is None:
               raise SystemExit("Missing Microsoft-Windows-Setup component.")
-           image_install = setup.find("u:ImageInstall/u:OSImage", ns)
-           metadata = image_install.find("u:InstallFrom/u:MetaData", ns) if image_install is not None else None
-           if metadata is None or metadata.findtext("u:Key", default="", namespaces=ns) != "/IMAGE/INDEX":
-               raise SystemExit("ImageInstall must contain valid InstallFrom/MetaData selecting /IMAGE/INDEX.")
-           image_index = metadata.findtext("u:Value", default="", namespaces=ns)
-           if not image_index.isdigit() or int(image_index) < 1:
-               raise SystemExit("InstallFrom MetaData image index must be a positive integer.")
+          image_install = setup.find("u:ImageInstall/u:OSImage", ns)
+          metadata = image_install.find("u:InstallFrom/u:MetaData", ns) if image_install is not None else None
+          if metadata is None or metadata.findtext("u:Key", default="", namespaces=ns) != "/IMAGE/INDEX":
+              raise SystemExit("ImageInstall must contain valid InstallFrom/MetaData selecting /IMAGE/INDEX.")
+          image_index = metadata.findtext("u:Value", default="", namespaces=ns)
+          if not image_index.isdigit() or int(image_index) < 1:
+              raise SystemExit("InstallFrom MetaData image index must be a positive integer.")
           names = [child.tag.rsplit("}", 1)[-1] for child in setup]
           if names.index("DiskConfiguration") > names.index("ImageInstall"):
               raise SystemExit("DiskConfiguration must precede ImageInstall in Microsoft-Windows-Setup.")
@@ -816,8 +816,8 @@ raw_xml = Path(path).read_text(encoding="utf-8")
           local_account = shell_setup.find("u:UserAccounts/u:LocalAccounts/u:LocalAccount", ns)
           if local_account is None:
               raise SystemExit("Missing oobeSystem local CloudUser account.")
-           if local_account.findtext("u:Name", default="", namespaces=ns) != "CloudUser":
-               raise SystemExit("LocalAccount must use the schema-valid <Name>CloudUser</Name> element.")
+          if local_account.findtext("u:Name", default="", namespaces=ns) != "CloudUser":
+              raise SystemExit("LocalAccount must use the schema-valid <Name>CloudUser</Name> element.")
           account_names = [child.tag.rsplit("}", 1)[-1] for child in local_account]
           if account_names != ["Password", "DisplayName", "Group", "Name"]:
               raise SystemExit("Invalid LocalAccount child order; expected Password, DisplayName, Group, Name.")
@@ -1048,17 +1048,17 @@ raw_xml = Path(path).read_text(encoding="utf-8")
           <body><header><strong>Windows 10</strong><button id="fullscreen" type="button">⛶ Fullscreen</button><audio id="vm-audio" controls preload="none"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script><script>(()=>{const a=document.getElementById('vm-audio'),hint=document.getElementById('hint'),u='/audio/live.m3u8';if('__AUDIO_ENABLED__'!=='true'){hint.textContent='VM audio is unavailable on this runner; the desktop is still available.';}else if(a.canPlayType('application/vnd.apple.mpegurl')){a.src=u;}else if(window.Hls&&Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource(u);h.attachMedia(a);}else{hint.textContent='This browser cannot play the live audio stream.';}const fs=document.getElementById('fullscreen');if('__PREFER_FULLSCREEN__'==='true')fs.classList.add('preferred');fs.addEventListener('click',async()=>{try{if(document.fullscreenElement){await document.exitFullscreen();}else if(document.documentElement.requestFullscreen){await document.documentElement.requestFullscreen();}else{hint.textContent='Fullscreen is unavailable in this browser; use the noVNC fullscreen control.';}}catch(e){hint.textContent='Fullscreen was blocked by the browser; tap the noVNC fullscreen control instead.';}});})();</script></body></html>
           HTML
           sudo sed -i "s/__AUDIO_ENABLED__/$AUDIO_ENABLED/g; s/__PREFER_FULLSCREEN__/$FULLSCREEN/g" "$NOVNC_WEB_DIR/index.html"
-           python3 - "$NOVNC_WEB_DIR/index.html" <<'PY'
-           import sys
-           from pathlib import Path
-           html = Path(sys.argv[1]).read_text(encoding="utf-8")
-           if any(ch in html for ch in ("\\u200b", "\\u200c", "\\u200d", "\\ufeff")):
-               raise SystemExit("Generated browser HTML contains invisible Unicode formatting characters.")
-           for tag in ("<title>", "</title>", '<span id="hint">', "</span>"):
-               if tag not in html:
-                   raise SystemExit(f"Generated browser HTML is missing valid {tag} markup.")
-           print("Generated browser HTML tags and Unicode characters validated.")
-           PY
+          python3 - "$NOVNC_WEB_DIR/index.html" <<'PY'
+          import sys
+          from pathlib import Path
+          html = Path(sys.argv[1]).read_text(encoding="utf-8")
+          if any(ch in html for ch in ("\u200b", "\u200c", "\u200d", "\ufeff")):
+              raise SystemExit("Generated browser HTML contains invisible Unicode formatting characters.")
+          for tag in ("<title>", "</title>", '<span id="hint">', "</span>"):
+              if tag not in html:
+                  raise SystemExit(f"Generated browser HTML is missing valid {tag} markup.")
+          print("Generated browser HTML tags and Unicode characters validated.")
+          PY
           echo "Starting the Cloudflare Quick Tunnel."
           CLOUDFLARED="$RUNNER_TEMP/cloudflared"
           if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$CLOUDFLARED"; then
