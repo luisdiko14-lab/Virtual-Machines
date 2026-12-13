@@ -286,14 +286,9 @@ jobs:
             exit 0
           fi
 
-          # An empty URL explicitly means do not restore anything; continue with
-          # a fresh Windows installation instead of searching previous artifacts
-          # or the persistent snapshot branch.
-          if [[ -z "${RESTORE_ARTIFACT_URL//[[:space:]]/}" ]]; then
-            echo "restored=false" >> "$GITHUB_OUTPUT"
-            echo "No restore artifact URL supplied; skipping restore and proceeding with Windows installation."
-            exit 0
-          fi
+          # With no explicit artifact URL, automatically search recent successful
+          # runs and then the persistent Git snapshot branch. Only fresh_install=true
+          # bypasses all restore sources and forces a clean Windows installation.
 
           # A supplied artifact URL is mandatory for restore. Only accept artifact links belonging to this repository.
           if [[ -n "$RESTORE_ARTIFACT_URL" ]]; then
