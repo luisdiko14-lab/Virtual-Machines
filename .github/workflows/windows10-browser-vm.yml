@@ -1230,7 +1230,11 @@ jobs:
           fi
           if [[ -d "$RUNNER_TEMP/win10/tpm-state" ]]; then
             cp -a "$RUNNER_TEMP/win10/tpm-state" "$SNAPSHOT_DIR/tpm-state"
+            SNAPSHOT_FILES+=(tpm-state)
             echo "Saved TPM 2.0 persistent state with the Windows VM snapshot."
+          else
+            echo "::error::TPM 2.0 state is missing; refusing to publish a snapshot that cannot restore the trusted platform state."
+            exit 1
           fi
           echo "The 1 PB USB remains sparse inside QCOW2; only blocks actually written are stored in the snapshot."
           (cd "$SNAPSHOT_DIR" && zip -1 -q -r "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
