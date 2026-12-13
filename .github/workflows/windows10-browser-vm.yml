@@ -1077,6 +1077,54 @@ jobs:
           echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
           echo "Windows 10 installation confirmed by desktop OCR."
 
+      - name: Capture installation-complete Windows 10 snapshot
+        if: success() && env.WINDOWS_INSTALLATION_READY == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/win10"
+          SNAPSHOT_DIR="$RUNNER_TEMP/windows10-install-complete"
+          mkdir -p "$SNAPSHOT_DIR"
+
+          # Pause the guest so the disk images and firmware/TPM state are captured
+          # at one stable point. Always resume QEMU, including on capture errors.
+          [[ -S /tmp/win-monitor.sock ]] || { echo "::error::QEMU monitor socket is missing; cannot capture installation snapshot."; exit 1; }
+          printf 'stop\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null
+          resume_guest() {
+            printf 'cont\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+          }
+          trap resume_guest EXIT
+          sleep 3
+
+          [[ -s "$WORK/windows10.qcow2" ]] || { echo "::error::Windows C: disk is missing."; exit 1; }
+          [[ -s "$WORK/windows10-data.qcow2" ]] || { echo "::error::Persistent USB disk is missing."; exit 1; }
+          echo "Creating a compact, point-in-time C: disk snapshot..."
+          qemu-img convert -p -f qcow2 -O qcow2 -c -S 4k "$WORK/windows10.qcow2" "$SNAPSHOT_DIR/windows10.qcow2"
+          echo "Creating a compact, point-in-time 1 PB USB disk snapshot..."
+          qemu-img convert -p -f qcow2 -O qcow2 -c -S 4k "$WORK/windows10-data.qcow2" "$SNAPSHOT_DIR/windows10-data.qcow2"
+          qemu-img check "$SNAPSHOT_DIR/windows10.qcow2"
+          qemu-img check "$SNAPSHOT_DIR/windows10-data.qcow2"
+
+          [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::Secure Boot UEFI variables are missing."; exit 1; }
+          cp "$WORK/OVMF_VARS.fd" "$SNAPSHOT_DIR/OVMF_VARS.fd"
+          [[ -d "$WORK/tpm-state" ]] || { echo "::error::TPM 2.0 state directory is missing."; exit 1; }
+          cp -a "$WORK/tpm-state" "$SNAPSHOT_DIR/tpm-state"
+
+          (cd "$SNAPSHOT_DIR" && zip -1 -q -r "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 windows10-data.qcow2 OVMF_VARS.fd tpm-state)
+          test -s "$RUNNER_TEMP/windows10-disk.zip"
+          echo "Installation-complete snapshot is ready: $RUNNER_TEMP/windows10-disk.zip"
+          echo "The Windows guest will now resume; the browser session and remaining workflow steps continue."
+
+      - name: Upload installation-complete Windows 10 snapshot
+        if: success() && env.WINDOWS_INSTALLATION_READY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-install-complete-${{ github.run_id }}
+          path: ${{ runner.temp }}/windows10-disk.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
       - name: Start Windows Control Center and unified browser gateway
         shell: bash
         run: |
