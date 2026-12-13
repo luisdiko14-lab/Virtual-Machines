@@ -216,7 +216,7 @@ def validate_runtime_contracts(workflow: str) -> None:
         "public browser URL": "PUBLIC_WINDOWS_URL",
         "control health endpoint": "/health",
         "nginx syntax validation": "sudo nginx -t",
-        "desktop OCR": "tesseract /tmp/win-screen.ppm stdout",
+        "desktop OCR": 'tesseract "$SCREEN_IMAGE" stdout',
         "always-upload diagnostics": "if: always()",
         "host RAM reserve": "reserve_mb = 1229",
         "total runner RAM check": 'line.startswith("MemTotal:")',
