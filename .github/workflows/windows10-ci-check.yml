@@ -151,6 +151,33 @@ jobs:
             echo "The full available log has been saved to \`errors.txt\` and will be committed to \`main\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Run Groq AI deep review
+        id: groq
+        if: always()
+        shell: bash
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: llama-3.3-70b-versatile
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GROQ_API_KEY:-}" ]]; then
+            echo "::notice::Groq review skipped; add the GROQ_API_KEY repository secret to enable it."
+            echo "reviewed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 scripts/groq_deep_review.py
+          echo "reviewed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Groq AI review
+        if: always() && steps.groq.outputs.reviewed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-groq-ai-review
+          path: groq-ai-review.md
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload errors.txt for direct download
         if: steps.inspect.outputs.result == 'fail'
         uses: actions/upload-artifact@v4
@@ -161,7 +188,7 @@ jobs:
           retention-days: 14
 
       - name: Push errors.txt to origin main (or clear stale errors after a pass)
-        if: steps.inspect.outputs.publish == 'true'
+        if: steps.inspect.outputs.publish == 'true' || steps.groq.outputs.reviewed == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,7 +197,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull origin main -f
-          git add -A -- errors.txt
+          git add -A -- errors.txt groq-ai-review.md
           if git diff --cached --quiet; then
             echo "No errors.txt change needs to be pushed."
             exit 0
