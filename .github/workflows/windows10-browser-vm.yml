@@ -757,11 +757,11 @@ jobs:
             TPM_STATE="$WORK/tpm-state"
             TPM_SOCKET="/tmp/windows10-swtpm.sock"
             RESTORED_TPM_STATE="$RUNNER_TEMP/win10-restore/tpm-state"
+            mkdir -p "$TPM_STATE"
             if [[ -d "$RESTORED_TPM_STATE" ]]; then
-              cp -a "$RESTORED_TPM_STATE/." "$TPM_STATE/" 2>/dev/null || true
+              cp -a "$RESTORED_TPM_STATE/." "$TPM_STATE/"
               echo "Restored persistent TPM 2.0 state from the saved Windows VM."
             fi
-            mkdir -p "$TPM_STATE"
             if [[ ! -s "$TPM_STATE/tpm2-00.permall" ]]; then
               swtpm_setup --tpm2 --tpmstate "dir=$TPM_STATE" --create-ek-cert --create-platform-cert --lock-nvram
             fi
@@ -1163,7 +1163,7 @@ jobs:
             echo "Saved TPM 2.0 persistent state with the Windows VM snapshot."
           fi
           echo "The 1 PB USB remains sparse inside QCOW2; only blocks actually written are stored in the snapshot."
-          (cd "$SNAPSHOT_DIR" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
+          (cd "$SNAPSHOT_DIR" && zip -1 -q -r "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
             echo "::notice::Public repository: the Windows VM snapshot will be published as downloadable Actions artifacts; the separate Git snapshot branch is skipped."
