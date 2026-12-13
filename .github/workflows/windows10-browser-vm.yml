@@ -7,7 +7,7 @@ on:
         description: Default Microsoft Windows 10 22H2 English x64 ISO URL (signed URL may expire; replace when needed)
         type: string
         required: true
-        default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=814754d4-44cf-4d66-8d47-37ce006c75d4&P1=1797241304&P2=602&P3=2&P4=CAOavO0yVhHSQg5pI%2b%2fZyN9%2fALuGoIxaehgPYo82bHzY7IhQ0PTzVORi8fmCXbm3M8qZgr%2fHxLw2jeB6SZm%2fkCSgYtaX%2fLTp1cLL74Z93dqlW3faxBhnkUac7RnrXa2qvgl7kKNg1IePonZJ3Yla75Im2XLrg6pfDgeU1Jnq1fSMvBtPrLf0avMG1G%2fFtxTNF6q9j7cLFtyTaH%2feDRPeh3QMyYarqYSc%2bN%2f8gGBicG6MNgt0k%2fyGtxWNbJZv%2bj%2fBmHumpJz9raJ2v%2b31cnPvnqdk4VMEkp2sG8oPq3s01ydvF1aN6lnLMyok6xjwtXa2XLOcoKDWcZ1HZU%2fEPZsd3w%3d%3d'
+        default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=76877d19-70b8-49bc-97dd-cdb42a3e9e04&P1=1797153077&P2=602&P3=2&P4=BUs7YqAksA5dhlkS%2f%2fOer1x59ipkpMRa1w6KM75dKmowRrogPtd5aIfCNwPGmxOYkQbUQTKhhlhu%2fUpq3u%2b8RX9w8A4JcKYrdEAX9tBpHxbCaoRl7YTiqTWjT%2bQDe%2byFWlGeDKe7JN1bxP%2bam5%2bhVw84OI6v6GIZy678haDExq8PDtsbW1WiQHukXS3aJzhH6M%2bTUQc%2fChJx2xrn7%2f%2fx7%2beuGs335kdFltPBcoEynDPEIoxClPRmyHAQcAtnJ2LDbbju8vnfaxf8Axpu3wDUUz2QPzMGzj4vG1u%2fzN4031Gp%2boRSrvD5Pieajv2tTMn%2bEp8Yeln6GhJ%2bLZIgTsmQRQ%3d%3d'
       edition:
         description: Windows edition
         type: choice
@@ -33,7 +33,7 @@ on:
         default: "1280x720"
         options: ["1280x720", "1920x1080"]
       disk_gb:
-        description: "Windows C: size in GiB. A sparse 1 PB USB E: disk is also attached."
+        description: "Windows C: size in GiB (1024 GiB = 1 TiB). A separate sparse 1 PB virtual USB disk is attached as E:."
         type: choice
         required: true
         default: "1024"
@@ -44,16 +44,6 @@ on:
         required: true
         default: "240"
         options: ["30", "60", "120", "240"]
-      restore_artifact_url:
-        description: Optional GitHub Actions artifact URL (windows10-vm-image or windows10-vm-state) to restore exactly; skips Windows installation
-        type: string
-        required: false
-        default: ""
-      skip_snapshot_restore:
-        description: Skip restoring any saved Windows snapshot and start from a new system disk
-        type: boolean
-        required: true
-        default: false
       fresh_install:
         description: Force a clean Windows installation instead of restoring a saved system disk
         type: boolean
@@ -90,10 +80,8 @@ jobs:
       RESOLUTION: ${{ inputs.resolution || '1280x720' }}
       DISK_GB: ${{ inputs.disk_gb || '1024' }}
       FRESH_INSTALL: ${{ inputs.fresh_install || 'false' }}
-      SKIP_SNAPSHOT_RESTORE: ${{ inputs.skip_snapshot_restore || 'false' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '240' }}
       ISO_URL: ${{ inputs.windows_iso_url }}
-      RESTORE_ARTIFACT_URL: ${{ inputs.restore_artifact_url }}
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
       FULLSCREEN: ${{ inputs.fullscreen }}
     steps:
@@ -212,11 +200,11 @@ jobs:
           sudo mkdir -p /var/cache/apt/archives
           sudo chown -R "$USER:$USER" /var/cache/apt/archives
 
-      - name: Restore QEMU and VNC package cache
-        id: apt-cache
-        uses: actions/cache/restore@v4
+      - name: Cache QEMU and VNC packages
+        uses: actions/cache@v4
         with:
           path: /var/cache/apt/archives
+          save-always: true
           key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/windows10-browser-vm.yml') }}
           restore-keys: |
             qemu-vnc-apt-${{ runner.os }}-
@@ -225,21 +213,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Removing unused preinstalled runner toolchains before package installation..."
-          # Run independent, large-directory removals concurrently. Keep Python,
-          # Node runtimes used by Actions, Git, and the Ubuntu base system intact.
-          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc &
-          CLEAN_A=$!
-          sudo rm -rf /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/share/swift &
-          CLEAN_B=$!
-          sudo rm -rf /usr/local/.ghcup /usr/local/share/chromium /usr/local/lib/node_modules &
-          CLEAN_C=$!
-          wait "$CLEAN_A"
-          wait "$CLEAN_B"
-          wait "$CLEAN_C"
-          df -h /
-          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
-          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space after fast cleanup."; exit 1; }
           # Retry transient Ubuntu mirror/network failures instead of failing the whole VM job.
           # Disable recommended packages to avoid unrelated extras (for example nodejs-doc).
           APT_OPTS=(-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
@@ -263,7 +236,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf swtpm swtpm-tools wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg python3-venv; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg; then
               installed=1
               break
             fi
@@ -275,40 +248,20 @@ jobs:
             fi
           done
           [[ "$installed" == "1" ]] || { echo "::error::QEMU/browser packages could not be installed after 5 attempts."; exit 1; }
+          [[ -e /dev/kvm ]] || { echo "::error::This GitHub runner does not expose KVM."; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
           qemu-system-x86_64 --version
-          # Select the fastest accelerator the hosted runner can actually use.
-          # A visible /dev/kvm node alone is not enough: verify QEMU can initialize it.
-          QEMU_ACCEL=tcg
-          QEMU_CPU=max
-          if [[ -e /dev/kvm ]]; then
-            sudo chmod 0666 /dev/kvm || true
-            if [[ -r /dev/kvm && -w /dev/kvm ]] && \
-              printf '{"execute":"quit"}\n' | timeout 8 qemu-system-x86_64 \
-                -machine pc,accel=kvm -cpu host -S -display none -nodefaults \
-                -no-user-config -monitor none -serial none -parallel none -qmp stdio \
-                >/tmp/win-kvm-probe.log 2>&1; then
-              QEMU_ACCEL=kvm
-              QEMU_CPU=host
-              echo "::notice title=QEMU acceleration::KVM hardware acceleration is available."
-            else
-              echo "::warning::KVM device exists but QEMU could not initialize it; falling back to TCG."
-              cat /tmp/win-kvm-probe.log || true
-            fi
-          else
-            echo "::warning::/dev/kvm is unavailable; falling back to QEMU TCG software emulation."
-          fi
-          echo "QEMU_ACCEL=$QEMU_ACCEL" >> "$GITHUB_ENV"
-          echo "QEMU_CPU=$QEMU_CPU" >> "$GITHUB_ENV"
-          echo "Selected QEMU accelerator: $QEMU_ACCEL (CPU model: $QEMU_CPU)."
-          ls -l /dev/kvm 2>/dev/null || true
+          ls -lh /dev/kvm
 
-      - name: Save QEMU and VNC package cache
-        if: always() && steps.apt-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: /var/cache/apt/archives
-          key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/windows10-browser-vm.yml') }}
+      - name: Free runner disk space for Windows image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          df -h /
+          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
+          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
       - name: Restore Windows 10 ZIP snapshot from Git
         id: restore
@@ -317,79 +270,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "$SKIP_SNAPSHOT_RESTORE" == "true" ]]; then
-            echo "restored=false" >> "$GITHUB_OUTPUT"
-            echo "Skip snapshot restore selected; bypassing explicit artifacts, automatic Actions artifact lookup, and the Git snapshot branch."
-            rm -rf "$RUNNER_TEMP/win10-restore"
-            exit 0
-          fi
-
-          if [[ "$FRESH_INSTALL" == "true" && -n "$RESTORE_ARTIFACT_URL" ]]; then
-            echo "::error::Choose either restore_artifact_url or fresh_install=true, not both."
-            exit 1
-          fi
           if [[ "$FRESH_INSTALL" == "true" ]]; then
             echo "restored=false" >> "$GITHUB_OUTPUT"
             echo "Fresh install selected; skipping saved Windows disks and artifacts."
-            exit 0
-          fi
-
-          # With no explicit artifact URL, automatically search recent successful
-          # runs and then the persistent Git snapshot branch. Only fresh_install=true
-          # bypasses all restore sources and forces a clean Windows installation.
-
-          # A supplied artifact URL is mandatory for restore. Only accept artifact links belonging to this repository.
-          if [[ -n "$RESTORE_ARTIFACT_URL" ]]; then
-            ARTIFACT_ID="$(python3 - "$RESTORE_ARTIFACT_URL" "$GITHUB_REPOSITORY" <<'PY'
-          import re, sys
-          from urllib.parse import urlparse
-          url, repo = sys.argv[1], sys.argv[2]
-          parsed = urlparse(url)
-          if parsed.scheme != "https":
-              raise SystemExit("Artifact URL must use HTTPS.")
-          path = parsed.path.rstrip("/")
-          match = None
-          if parsed.netloc.lower() == "github.com":
-              match = re.fullmatch(re.escape("/"+repo)+r"/actions/runs/\d+/artifacts/(\d+)", path)
-          elif parsed.netloc.lower() == "api.github.com":
-              match = re.fullmatch(re.escape("/repos/"+repo)+r"/actions/artifacts/(\d+)(?:/zip)?", path)
-          if not match:
-              raise SystemExit("Use this repository's GitHub Actions artifact URL: https://github.com/OWNER/REPO/actions/runs/RUN_ID/artifacts/ARTIFACT_ID")
-          print(match.group(1))
-          PY
-          )"
-            echo "Downloading explicitly selected Windows VM artifact $ARTIFACT_ID."
-            curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
-              -o "$RUNNER_TEMP/windows10-previous-artifact.zip"
-            unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"
-            rm -rf "$RUNNER_TEMP/win10-restore"
-            mkdir -p "$RUNNER_TEMP/win10-restore"
-            unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"
-            INNER_ARCHIVE="$RUNNER_TEMP/win10-restore/windows10-disk.zip"
-            [[ -s "$INNER_ARCHIVE" ]] || { echo "::error::Selected artifact does not contain windows10-disk.zip."; exit 1; }
-            unzip -tq "$INNER_ARCHIVE"
-            unzip -oq "$INNER_ARCHIVE" -d "$RUNNER_TEMP/win10-restore"
-            rm -f "$INNER_ARCHIVE"
-            SYSTEM_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
-            USB_DISK="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
-            [[ -s "$SYSTEM_DISK" && -s "$USB_DISK" ]] || { echo "::error::Artifact is missing the Windows system disk or USB data disk."; exit 1; }
-            qemu-img check "$SYSTEM_DISK"
-            qemu-img check "$USB_DISK"
-            SYSTEM_BYTES="$(qemu-img info --output=json "$SYSTEM_DISK" | jq -r '."virtual-size"')"
-            USB_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
-            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
-            REQUESTED_USB_BYTES=1000000000000000
-            [[ "$SYSTEM_BYTES" == "$REQUESTED_BYTES" ]] || { echo "::error::Artifact C: capacity is $SYSTEM_BYTES bytes; selected disk_gb=$DISK_GB requires $REQUESTED_BYTES bytes. Choose the matching disk size."; exit 1; }
-            [[ "$USB_BYTES" == "$REQUESTED_USB_BYTES" ]] || { echo "::error::Artifact USB disk is not the expected 1 PB virtual capacity."; exit 1; }
-            [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]] || { echo "::error::Artifact has no UEFI variable store; it is not a Secure Boot-ready Windows 10 snapshot."; exit 1; }
-            [[ -d "$RUNNER_TEMP/win10-restore/tpm-state" ]] || { echo "::error::Artifact has no persistent TPM 2.0 state. Use a newer Windows 10 snapshot."; exit 1; }
-            touch "$RUNNER_TEMP/windows10-snapshot-restored"
-            echo "restored=true" >> "$GITHUB_OUTPUT"
-            echo "Restored the exact Windows installation, C: data, 1 PB USB E:, Secure Boot variables, and TPM 2.0 state from artifact $ARTIFACT_ID."
-            echo "Windows ISO download, unattended setup, and installation will be skipped."
             exit 0
           fi
 
@@ -528,19 +411,9 @@ jobs:
           qemu-img check "$USB_DISK"
           ACTUAL_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
           [[ "$ACTUAL_BYTES" == "$USB_BYTES" ]] || { echo "::error::The virtual USB disk is not exactly 1 PB."; exit 1; }
-          echo "The USB disk is sparse; only written blocks consume runner storage."
+          echo "QCOW2 stores only written blocks; physical usage is limited by the runner's real disk."
           ls -lh "$USB_DISK"
           du -h "$USB_DISK"
-
-      - name: Restore cached Windows 10 installation ISO
-        id: iso-cache
-        if: steps.restore.outputs.restored != 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/windows10-iso-cache
-          key: windows10-22h2-english-x64-iso-v1
-          restore-keys: |
-            windows10-22h2-english-x64-iso-
 
       - name: Download and inspect official Windows 10 ISO
         if: steps.restore.outputs.restored != 'true'
@@ -559,24 +432,12 @@ jobs:
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
           mkdir -p "$WORK"
-          ISO_CACHE_DIR="$RUNNER_TEMP/windows10-iso-cache"
-          mkdir -p "$ISO_CACHE_DIR" "$WORK"
-          if [[ -s "$ISO_CACHE_DIR/windows10.iso" ]] && [[ "$(stat -c%s "$ISO_CACHE_DIR/windows10.iso")" -gt 3000000000 ]]; then
-            cp "$ISO_CACHE_DIR/windows10.iso" "$WORK/windows10.iso"
-            echo "Restored the cached Windows 10 22H2 ISO; skipping the Microsoft download."
-          else
-            echo "No valid cached Windows 10 ISO found; downloading the selected Microsoft ISO URL."
-            EFFECTIVE_ISO_URL="$(curl --fail --location --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 --write-out '%{url_effective}' "$ISO_URL" -o "$WORK/windows10.iso")"
-            EFFECTIVE_ISO_HOST="$(python3 -c 'import sys,urllib.parse; print((urllib.parse.urlparse(sys.argv[1]).hostname or "").lower())' "$EFFECTIVE_ISO_URL")"
-            [[ "$EFFECTIVE_ISO_HOST" == "microsoft.com" || "$EFFECTIVE_ISO_HOST" == *.microsoft.com ]] || { echo "::error::Microsoft ISO download redirected outside a microsoft.com domain."; exit 1; }
-            echo "Verified final ISO download host: $EFFECTIVE_ISO_HOST"
-            SIZE=$(stat -c%s "$WORK/windows10.iso")
-            [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 10 ISO. Check the direct Microsoft download link."; file "$WORK/windows10.iso"; exit 1; }
-            cp "$WORK/windows10.iso" "$ISO_CACHE_DIR/windows10.iso"
-            echo "Saved the verified Windows 10 ISO into the Actions cache for future runs."
-          fi
+          EFFECTIVE_ISO_URL="$(curl --fail --location --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 --write-out '%{url_effective}' "$ISO_URL" -o "$WORK/windows10.iso")"
+          EFFECTIVE_ISO_HOST="$(python3 -c 'import sys,urllib.parse; print((urllib.parse.urlparse(sys.argv[1]).hostname or "").lower())' "$EFFECTIVE_ISO_URL")"
+          [[ "$EFFECTIVE_ISO_HOST" == "microsoft.com" || "$EFFECTIVE_ISO_HOST" == *.microsoft.com ]] || { echo "::error::Microsoft ISO download redirected outside a microsoft.com domain."; exit 1; }
+          echo "Verified final ISO download host: $EFFECTIVE_ISO_HOST"
           SIZE=$(stat -c%s "$WORK/windows10.iso")
-          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Cached Windows 10 ISO is incomplete or invalid."; exit 1; }
+          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 10 ISO. Check the direct Microsoft download link."; file "$WORK/windows10.iso"; exit 1; }
           sudo mkdir -p /mnt/win10iso
           sudo mount -o loop,ro "$WORK/windows10.iso" /mnt/win10iso
           IMAGE_FILE=""
@@ -584,9 +445,11 @@ jobs:
             if [[ -f "$candidate" ]]; then IMAGE_FILE="$candidate"; break; fi
           done
           [[ -n "$IMAGE_FILE" ]] || { echo "::error::The ISO does not contain sources/install.wim or install.esd."; exit 1; }
-          EFI_BOOT_FILE="$(find /mnt/win10iso -type f -ipath '*/efi/boot/bootx64.efi' -print -quit)"
-          [[ -n "$EFI_BOOT_FILE" ]] || { echo "::error::The selected Windows ISO has no x64 UEFI bootloader (EFI/BOOT/BOOTX64.EFI). Secure Boot requires a UEFI-capable Windows 10 x64 ISO."; exit 1; }
-          echo "Verified Windows UEFI bootloader: $EFI_BOOT_FILE"
+          if [[ "$DISK_GB" == "1024" ]]; then
+            EFI_BOOT_FILE="$(find /mnt/win10iso -type f -ipath '*/efi/boot/bootx64.efi' -print -quit)"
+            [[ -n "$EFI_BOOT_FILE" ]] || { echo "::error::The selected Windows ISO has no x64 UEFI bootloader (EFI/BOOT/BOOTX64.EFI). Choose a UEFI-capable Windows 10 x64 ISO."; exit 1; }
+            echo "Verified Windows UEFI bootloader: $EFI_BOOT_FILE"
+          fi
           WIMINFO_FILE="$WORK/wiminfo.txt"
           wiminfo "$IMAGE_FILE" > "$WIMINFO_FILE"
           IMAGE_INDEX="$(awk '
@@ -609,16 +472,6 @@ jobs:
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
           echo "Windows 10 Pro image index: $IMAGE_INDEX"
 
-      # Save the verified ISO immediately after download/inspection. This runs
-      # before VM creation, so a later QEMU/tunnel/installation failure cannot
-      # throw away the expensive ISO download.
-      - name: Save verified Windows 10 ISO cache immediately
-        if: steps.restore.outputs.restored != 'true' && steps.iso-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/windows10-iso-cache
-          key: windows10-22h2-english-x64-iso-v1
-
       - name: Create VM disk and unattended Windows setup media
         shell: bash
         run: |
@@ -634,7 +487,7 @@ jobs:
           export PULSE_SINK=vm_audio
           mkdir -p "$WORK"
           RESTORED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
-          WINDOWS_UEFI_MODE=true
+          WINDOWS_UEFI_MODE=false
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Diagnosing restored Windows disk before selecting firmware..."
             qemu-img check "$RESTORED_DISK"
@@ -655,8 +508,11 @@ jobs:
                 echo "Detected GPT + EFI System Partition: selecting OVMF/UEFI."
                 ;;
               dos|mbr)
-                echo "::error::This saved Windows disk uses legacy MBR/BIOS and cannot provide Secure Boot. Select fresh_install=true once to create a GPT/UEFI installation with Secure Boot and TPM 2.0; your old snapshot remains preserved."
-                exit 1
+                WINDOWS_UEFI_MODE=false
+                ACTIVE_PARTITIONS="$(jq -r '[.partitiontable.partitions[]? | select(.bootable == true)] | length' <<<"$PARTITION_JSON")"
+                echo "MBR active/bootable partitions: $ACTIVE_PARTITIONS"
+                [[ "$ACTIVE_PARTITIONS" -gt 0 ]] || { echo "::error::Restored MBR disk has no active boot partition; SeaBIOS cannot boot a standard Windows MBR installation."; exit 1; }
+                echo "Detected MBR + active partition: selecting SeaBIOS/legacy boot."
                 ;;
               *)
                 echo "::error::Restored disk has no recognizable GPT/MBR partition table (label: $PARTITION_LABEL). Disk may be blank or damaged."
@@ -665,81 +521,26 @@ jobs:
             esac
             cleanup_nbd
             trap - EXIT
-          else
+          elif [[ "$DISK_GB" == "1024" ]]; then
             WINDOWS_UEFI_MODE=true
-            echo "Fresh Windows installation will use GPT/UEFI with Secure Boot and TPM 2.0 for every selected disk size."
+            echo "Fresh 1 TiB Windows C: + 1 PB USB configuration requires GPT/UEFI."
+          else
+            echo "Fresh standard-size disk uses legacy BIOS/MBR installation."
           fi
           echo "WINDOWS_UEFI_MODE=$WINDOWS_UEFI_MODE" >> "$GITHUB_ENV"
           if [[ "$WINDOWS_UEFI_MODE" == "true" ]]; then
-            # OVMF code and variable files are separate flash regions and are
-            # expected to have different sizes. Their combined size defines
-            # the supported 2 MiB or 4 MiB firmware geometry.
-            OVMF_DIR="/usr/share/OVMF"
-            CODE_FD=""
-            VARS_TEMPLATE=""
-            OVMF_GEOMETRY_BYTES=""
-
+            CODE_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.fd" -print -quit)"
+            [[ -n "$CODE_FD" ]] || { echo "::error::OVMF UEFI code firmware not found."; exit 1; }
             if [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
               cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"
-              VARS_BYTES="$(stat -c %s "$WORK/OVMF_VARS.fd")"
-              for candidate in \
-                "$OVMF_DIR/OVMF_CODE_4M.secboot.fd" \
-                "$OVMF_DIR/OVMF_CODE_4M.ms.fd" \
-                "$OVMF_DIR/OVMF_CODE.secboot.fd" \
-                "$OVMF_DIR/OVMF_CODE.ms.fd"; do
-                [[ -s "$candidate" ]] || continue
-                CODE_BYTES="$(stat -c %s "$candidate")"
-                TOTAL_BYTES=$((CODE_BYTES + VARS_BYTES))
-                if (( TOTAL_BYTES == 4194304 || TOTAL_BYTES == 2097152 )); then
-                  CODE_FD="$candidate"
-                  OVMF_GEOMETRY_BYTES="$TOTAL_BYTES"
-                  break
-                fi
-              done
-              if [[ -z "$CODE_FD" ]]; then
-                echo "::error::Saved Secure Boot variables do not match an available OVMF code image."
-                find "$OVMF_DIR" -maxdepth 1 -type f \( -name 'OVMF_CODE*.fd' -o -name 'OVMF_VARS*.fd' \) -printf '%f (%s bytes)\n' 2>/dev/null || true
-                exit 1
-              fi
-              echo "Restored the saved UEFI variables and matched OVMF flash geometry."
+              echo "Restored the saved UEFI NVRAM variables."
             else
-              for pair in \
-                "OVMF_CODE_4M.secboot.fd:OVMF_VARS_4M.ms.fd" \
-                "OVMF_CODE_4M.ms.fd:OVMF_VARS_4M.ms.fd" \
-                "OVMF_CODE.secboot.fd:OVMF_VARS.ms.fd" \
-                "OVMF_CODE.ms.fd:OVMF_VARS.ms.fd"; do
-                IFS=: read -r code_name vars_name <<< "$pair"
-                candidate_code="$OVMF_DIR/$code_name"
-                candidate_vars="$OVMF_DIR/$vars_name"
-                [[ -s "$candidate_code" && -s "$candidate_vars" ]] || continue
-                CODE_BYTES="$(stat -c %s "$candidate_code")"
-                VARS_BYTES="$(stat -c %s "$candidate_vars")"
-                TOTAL_BYTES=$((CODE_BYTES + VARS_BYTES))
-                if (( TOTAL_BYTES == 4194304 || TOTAL_BYTES == 2097152 )); then
-                  CODE_FD="$candidate_code"
-                  VARS_TEMPLATE="$candidate_vars"
-                  OVMF_GEOMETRY_BYTES="$TOTAL_BYTES"
-                  cp "$VARS_TEMPLATE" "$WORK/OVMF_VARS.fd"
-                  break
-                fi
-              done
-              if [[ -z "$CODE_FD" ]]; then
-                echo "::error::No matching Secure Boot OVMF code/vars pair with a supported flash geometry was found."
-                dpkg -L ovmf 2>/dev/null | grep -E 'OVMF_(CODE|VARS).*(secboot|ms).*fd$' || true
-                exit 1
-              fi
-              echo "Initialized Microsoft Secure Boot keys from $VARS_TEMPLATE."
-            fi
-
-            CODE_BYTES="$(stat -c %s "$CODE_FD")"
-            VARS_BYTES="$(stat -c %s "$WORK/OVMF_VARS.fd")"
-            if (( CODE_BYTES + VARS_BYTES != OVMF_GEOMETRY_BYTES )); then
-              echo "::error::OVMF flash geometry mismatch ($CODE_BYTES code + $VARS_BYTES vars; expected $OVMF_GEOMETRY_BYTES bytes)."
-              exit 1
+              VARS_TEMPLATE="/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
+              [[ -s "$VARS_TEMPLATE" ]] || { echo "::error::Microsoft Secure Boot OVMF variable template not found."; exit 1; }
+              cp "$VARS_TEMPLATE" "$WORK/OVMF_VARS.fd"
+              echo "::warning::No saved OVMF variables were found; initialized Microsoft Secure Boot defaults. OVMF will use the disk's EFI fallback loader if present."
             fi
             echo "OVMF_CODE_FD=$CODE_FD" >> "$GITHUB_ENV"
-            echo "Secure Boot firmware selected: $CODE_FD (combined geometry: $OVMF_GEOMETRY_BYTES bytes)"
-            ls -lh "$CODE_FD" "$WORK/OVMF_VARS.fd"
           fi
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 10 system disk..."
@@ -798,8 +599,8 @@ jobs:
               <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
               <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><ProtectYourPC>3</ProtectYourPC></OOBE>
-                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Password><Value>123</Value><PlainText>true</PlainText></Password><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Name>CloudUser</Name></LocalAccount></LocalAccounts></UserAccounts>
-                <AutoLogon><Password><Value>123</Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Password><Value></Value><PlainText>true</PlainText></Password><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Name>CloudUser</Name></LocalAccount></LocalAccounts></UserAccounts>
+                <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
                 $FIRST_LOGON_COMMANDS
               </component>
             </settings>
@@ -813,9 +614,6 @@ jobs:
 
           path, install_partition, disk_gb = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
           uefi_mode = sys.argv[4].lower() == "true"
-          raw_xml = Path(path).read_text(encoding="utf-8")
-          if any(ch in raw_xml for ch in ("\u200b", "\u200c", "\u200d", "\ufeff")):
-              raise SystemExit("Unattended XML contains invisible Unicode formatting characters.")
           ns = {
               "u": "urn:schemas-microsoft-com:unattend",
               "wcm": "http://schemas.microsoft.com/WMIConfig/2002/State",
@@ -824,13 +622,6 @@ jobs:
           setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
           if setup is None:
               raise SystemExit("Missing Microsoft-Windows-Setup component.")
-          image_install = setup.find("u:ImageInstall/u:OSImage", ns)
-          metadata = image_install.find("u:InstallFrom/u:MetaData", ns) if image_install is not None else None
-          if metadata is None or metadata.findtext("u:Key", default="", namespaces=ns) != "/IMAGE/INDEX":
-              raise SystemExit("ImageInstall must contain valid InstallFrom/MetaData selecting /IMAGE/INDEX.")
-          image_index = metadata.findtext("u:Value", default="", namespaces=ns)
-          if not image_index.isdigit() or int(image_index) < 1:
-              raise SystemExit("InstallFrom MetaData image index must be a positive integer.")
           names = [child.tag.rsplit("}", 1)[-1] for child in setup]
           if names.index("DiskConfiguration") > names.index("ImageInstall"):
               raise SystemExit("DiskConfiguration must precede ImageInstall in Microsoft-Windows-Setup.")
@@ -880,10 +671,6 @@ jobs:
           local_account = shell_setup.find("u:UserAccounts/u:LocalAccounts/u:LocalAccount", ns)
           if local_account is None:
               raise SystemExit("Missing oobeSystem local CloudUser account.")
-          if local_account.findtext("u:Name", default="", namespaces=ns) != "CloudUser":
-              raise SystemExit("LocalAccount must use the schema-valid <Name>CloudUser</Name> element.")
-          if local_account.findtext("u:Password/u:Value", default="", namespaces=ns) != "123":
-              raise SystemExit("CloudUser must have the configured default password 123.")
           account_names = [child.tag.rsplit("}", 1)[-1] for child in local_account]
           if account_names != ["Password", "DisplayName", "Group", "Name"]:
               raise SystemExit("Invalid LocalAccount child order; expected Password, DisplayName, Group, Name.")
@@ -892,8 +679,6 @@ jobs:
 
           autologon = shell_setup.find("u:AutoLogon", ns)
           autologon_names = [child.tag.rsplit("}", 1)[-1] for child in autologon]
-          if autologon is None or autologon.findtext("u:Password/u:Value", default="", namespaces=ns) != "123":
-              raise SystemExit("AutoLogon password must match CloudUser's default password 123.")
           if autologon_names != ["Password", "Enabled", "LogonCount", "Username"]:
               raise SystemExit("Invalid AutoLogon child order.")
 
@@ -932,7 +717,6 @@ jobs:
           fi
 
       - name: Download VirtIO network driver ISO
-        if: steps.restore.outputs.restored != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -977,68 +761,20 @@ jobs:
           echo $! >/tmp/win-audio.pid
           if [[ "${WINDOWS_UEFI_MODE:-false}" == "true" ]]; then
             [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::UEFI variable store missing."; exit 1; }
-            TPM_STATE="$WORK/tpm-state"
-            TPM_SOCKET="/tmp/windows10-swtpm.sock"
-            RESTORED_TPM_STATE="$RUNNER_TEMP/win10-restore/tpm-state"
-            # swtpm_setup runs as the Actions runner user. Snapshot extraction
-            # can preserve root/foreign ownership, so normalize only this small
-            # TPM directory (never recursively chown the multi-GB VM disks).
-            mkdir -p "$TPM_STATE"
-            chmod 700 "$TPM_STATE"
-            if [[ -d "$RESTORED_TPM_STATE" ]]; then
-              cp -a "$RESTORED_TPM_STATE/." "$TPM_STATE/"
-              echo "Restored persistent TPM 2.0 state from the saved Windows VM."
-            fi
-            sudo chown -R "$(id -u):$(id -g)" "$TPM_STATE"
-            chmod 700 "$TPM_STATE"
-
-            # swtpm_setup launches swtpm_localca as the Actions runner user.
-            # Ubuntu's default CA state directory is root-owned on hosted runners,
-            # which prevents EK/platform certificate authoring. Give only this
-            # small CA directory to the runner; TPM state remains separately scoped.
-            sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /var/lib/swtpm-localca
-            sudo chown -R "$(id -u):$(id -g)" /var/lib/swtpm-localca
-            chmod 700 /var/lib/swtpm-localca
-            [[ -d /var/lib/swtpm-localca && -x /var/lib/swtpm-localca && -w /var/lib/swtpm-localca ]] || {
-              echo "::error::swtpm_localca state directory is not writable by $(id -un)."
-              ls -ld /var/lib/swtpm-localca || true
-              exit 1
-            }
-
-            [[ -d "$TPM_STATE" && -x "$TPM_STATE" && -w "$TPM_STATE" ]] || {
-              echo "::error::TPM state directory is not accessible to $(id -un): $TPM_STATE"
-              ls -ld "$WORK" "$TPM_STATE" || true
-              exit 1
-            }
-            if [[ ! -s "$TPM_STATE/tpm2-00.permall" ]]; then
-              # Windows 10 needs a functional local TPM 2.0, not an attestation
-              # certificate authority. Initialize directly without optional EK/
-              # platform certificate creation so swtpm_localca cannot fail on
-              # hosted-runner CA permissions and force a noisy second attempt.
-              swtpm_setup --tpm2 --tpm-state "$TPM_STATE" --lock-nvram
-            fi
-            rm -f "$TPM_SOCKET"
-            swtpm socket --tpm2 --tpmstate "dir=$TPM_STATE" --ctrl "type=unixio,path=$TPM_SOCKET" --daemon
-            for attempt in $(seq 1 30); do
-              [[ -S "$TPM_SOCKET" ]] && break
-              sleep 1
-            done
-            [[ -S "$TPM_SOCKET" ]] || { echo "::error::TPM 2.0 emulator socket did not become ready."; exit 1; }
-            TPM_ARGS=(-chardev "socket,id=chrtpm,path=$TPM_SOCKET" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0)
-            UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=$QEMU_ACCEL,smm=on -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu "$QEMU_CPU" -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" "${TPM_ARGS[@]}")
+            UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide")
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
               echo "Booting restored 1 TiB GPT/UEFI Windows installation."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             else
               echo "Booting Windows Setup in UEFI mode for the 1 TiB C: disk."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             fi
           elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Booting the restored Windows installation directly from its virtual disk."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=$QEMU_ACCEL -cpu "$QEMU_CPU" -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           else
             echo "Booting Windows Setup from the installation ISO."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=$QEMU_ACCEL -cpu "$QEMU_CPU" -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
           if [[ -s "$WORK/windows10-data.qcow2" ]]; then
             QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows10-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
@@ -1049,10 +785,7 @@ jobs:
           # VirtIO-Net is the high-performance guest adapter; E1000 is retained for
           # out-of-box Windows compatibility. Some distro QEMU builds do not ship
           # an ixgbe device, so only attach a third adapter when its model exists.
-          if [[ -s "$WORK/virtio-win.iso" ]]; then
-            QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on")
-          fi
-          QEMU_ARGS+=(-netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1)
+          QEMU_ARGS+=(-drive "file=$WORK/virtio-win.iso,media=cdrom,readonly=on" -netdev user,id=net1,net=10.0.3.0/24,dhcpstart=10.0.3.15 -device virtio-net-pci,netdev=net1)
           QEMU_DEVICE_HELP="$(qemu-system-x86_64 -device help 2>&1 || true)"
           if grep -Eq 'name "ixgbe"' <<<"$QEMU_DEVICE_HELP"; then
             EXT_NIC_MODEL=ixgbe
@@ -1087,7 +820,7 @@ jobs:
             sudo umount /mnt/win10iso || true
             rm -f "$WORK/windows10.iso"
           fi
-          echo "QEMU Windows VM uses the $QEMU_ACCEL accelerator, standard virtual VGA, and Intel HD Audio when supported."
+          echo "QEMU Windows VM configured with its 256 MB virtual VGA adapter and Intel HD Audio device."
           echo "QEMU Windows VM and noVNC gateway are ready."
 
       - name: Expose live Windows setup through Cloudflare Quick Tunnel
@@ -1142,17 +875,6 @@ jobs:
           <body><header><strong>Windows 10</strong><button id="fullscreen" type="button">⛶ Fullscreen</button><audio id="vm-audio" controls preload="none"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script><script>(()=>{const a=document.getElementById('vm-audio'),hint=document.getElementById('hint'),u='/audio/live.m3u8';if('__AUDIO_ENABLED__'!=='true'){hint.textContent='VM audio is unavailable on this runner; the desktop is still available.';}else if(a.canPlayType('application/vnd.apple.mpegurl')){a.src=u;}else if(window.Hls&&Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource(u);h.attachMedia(a);}else{hint.textContent='This browser cannot play the live audio stream.';}const fs=document.getElementById('fullscreen');if('__PREFER_FULLSCREEN__'==='true')fs.classList.add('preferred');fs.addEventListener('click',async()=>{try{if(document.fullscreenElement){await document.exitFullscreen();}else if(document.documentElement.requestFullscreen){await document.documentElement.requestFullscreen();}else{hint.textContent='Fullscreen is unavailable in this browser; use the noVNC fullscreen control.';}}catch(e){hint.textContent='Fullscreen was blocked by the browser; tap the noVNC fullscreen control instead.';}});})();</script></body></html>
           HTML
           sudo sed -i "s/__AUDIO_ENABLED__/$AUDIO_ENABLED/g; s/__PREFER_FULLSCREEN__/$FULLSCREEN/g" "$NOVNC_WEB_DIR/index.html"
-          python3 - "$NOVNC_WEB_DIR/index.html" <<'PY'
-          import sys
-          from pathlib import Path
-          html = Path(sys.argv[1]).read_text(encoding="utf-8")
-          if any(ch in html for ch in ("\u200b", "\u200c", "\u200d", "\ufeff")):
-              raise SystemExit("Generated browser HTML contains invisible Unicode formatting characters.")
-          for tag in ("<title>", "</title>", '<span id="hint">', "</span>"):
-              if tag not in html:
-                  raise SystemExit(f"Generated browser HTML is missing valid {tag} markup.")
-          print("Generated browser HTML tags and Unicode characters validated.")
-          PY
           echo "Starting the Cloudflare Quick Tunnel."
           CLOUDFLARED="$RUNNER_TEMP/cloudflared"
           if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$CLOUDFLARED"; then
@@ -1162,16 +884,12 @@ jobs:
           chmod +x "$CLOUDFLARED"
           TUNNEL_READY=0
           PUBLIC_URL=''
-          # Provision the public route before Windows Setup is resumed. Quick
-          # Tunnel may return HTTP 429 during bursts, so retry patiently rather
-          # than failing the entire VM after only a few requests.
-          for tunnel_attempt in $(seq 1 100); do
+          for tunnel_attempt in 1 2 3; do
             LOG="$RUNNER_TEMP/cloudflared-$tunnel_attempt.log"
-            echo "::notice::Cloudflare Quick Tunnel provisioning attempt $tunnel_attempt/100."
             "$CLOUDFLARED" tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$LOG" 2>&1 &
             TUNNEL_PID=$!
             echo "$TUNNEL_PID" >/tmp/cloudflared.pid
-            for probe in $(seq 1 10); do
+            for probe in $(seq 1 40); do
               TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$LOG" | head -1 || true)"
               if [[ -n "$TUNNEL_URL" ]]; then
                 TUNNEL_READY=1
@@ -1179,16 +897,16 @@ jobs:
                 break
               fi
               if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
-              sleep 1
+              sleep 2
             done
             if [[ "$TUNNEL_READY" == "1" ]]; then break; fi
             kill "$TUNNEL_PID" 2>/dev/null || true
             wait "$TUNNEL_PID" 2>/dev/null || true
-            echo "::warning::Cloudflare Quick Tunnel attempt $tunnel_attempt/100 did not provision; waiting 10 seconds before retry."
+            echo "::warning::Cloudflare Quick Tunnel attempt $tunnel_attempt did not provision; waiting 60 seconds before retry."
             tail -30 "$LOG" || true
-            if (( tunnel_attempt < 100 )); then sleep 10; fi
+            sleep 60
           done
-          [[ "$TUNNEL_READY" == "1" ]] || { echo "::error::Cloudflare Quick Tunnel could not be provisioned after 100 attempts (10-second retry interval)."; exit 1; }
+          [[ "$TUNNEL_READY" == "1" ]] || { echo "::error::Cloudflare Quick Tunnel could not be provisioned after 3 attempts."; exit 1; }
           echo "Cloudflare Quick Tunnel is live: $PUBLIC_URL"
           echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           echo "::notice title=Windows 10 live setup desktop::Open $PUBLIC_URL"
@@ -1211,18 +929,7 @@ jobs:
           set -euo pipefail
           [[ -S /tmp/win-monitor.sock ]] || { echo "::error::QEMU monitor socket is missing."; exit 1; }
           echo "Starting the Windows guest now that the Cloudflare URL is reachable and verified."
-          # Confirm the monitor accepted the resume command; a connected VNC
-          # socket alone does not prove that the guest has actually started.
-          MONITOR_STATUS="$( { printf 'cont\ninfo status\n'; sleep 0.2; } | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock 2>&1 || true )"
-          printf '%s\n' "$MONITOR_STATUS"
-          if ! grep -Eiq 'VM status: running|status=running' <<<"$MONITOR_STATUS"; then
-            echo "::error::QEMU did not confirm that the Windows guest is running after the cont command."
-            echo "QEMU process:"
-            ps -fp "$(cat /tmp/win-qemu.pid)" || true
-            echo "QEMU stderr:"
-            tail -100 /tmp/win-qemu.log || true
-            exit 1
-          fi
+          printf 'cont\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null
           if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Sending brief early Enter keypresses to catch the Windows DVD boot prompt..."
             for key_attempt in $(seq 1 14); do
@@ -1237,47 +944,32 @@ jobs:
         run: |
           set -euo pipefail
           echo "Waiting for the Windows desktop (up to 45 minutes; restored installations boot from disk)..."
-          # QMP screendump can report "Guest has not initialized the display yet"
-          # even while the VNC server is accepting connections. Use an independent
-          # RFB/VNC capture first, then retain QMP screendump as a fallback.
-          VNC_CAPTURE=""
-          python3 -m venv /tmp/windows-vnc-tools >/tmp/windows-vnc-tools-install.log 2>&1 && \
-            /tmp/windows-vnc-tools/bin/pip install --disable-pip-version-check --quiet vncdotool >>/tmp/windows-vnc-tools-install.log 2>&1 && \
-            VNC_CAPTURE=/tmp/windows-vnc-tools/bin/vncdotool || {
-              echo "::warning::Could not install the optional VNC screenshot client; QMP screenshot fallback remains enabled."
-              tail -30 /tmp/windows-vnc-tools-install.log || true
-            }
           READY=0
           for attempt in $(seq 1 90); do
             kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped during installation."; cat /tmp/win-qemu.log; exit 1; }
-            rm -f /tmp/win-screen.ppm /tmp/win-screen.png /tmp/win-screen.txt
-            if [[ -n "$VNC_CAPTURE" ]]; then
-              timeout 12 "$VNC_CAPTURE" -s 127.0.0.1::5900 capture /tmp/win-screen.png >/tmp/win-vnc-capture.log 2>&1 || true
+            rm -f /tmp/win-screen.ppm /tmp/win-screen.txt
+            if [[ -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
             fi
-            if [[ ! -s /tmp/win-screen.png && -S /tmp/win-monitor.sock ]]; then
-              printf 'screendump /tmp/win-screen.ppm\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/tmp/win-qmp-screendump.log 2>&1 || true
-            fi
-            if [[ -s /tmp/win-screen.png || -s /tmp/win-screen.ppm ]]; then
-              SCREEN_IMAGE=/tmp/win-screen.png
-              [[ -s "$SCREEN_IMAGE" ]] || SCREEN_IMAGE=/tmp/win-screen.ppm
-              tesseract "$SCREEN_IMAGE" stdout 2>/dev/null > /tmp/win-screen.txt || true
+            if [[ -s /tmp/win-screen.ppm ]]; then
+              tesseract /tmp/win-screen.ppm stdout 2>/dev/null > /tmp/win-screen.txt || true
               SCREEN_TEXT="$(tr '\n' ' ' < /tmp/win-screen.txt | tr -s ' ')"
-              echo "Windows installation screen check $attempt/90 (capture: $(basename "$SCREEN_IMAGE")): ${SCREEN_TEXT:0:240}"
+              echo "Windows installation screen check $attempt/90: ${SCREEN_TEXT:0:240}"
               if grep -Eiq 'Boot failed: not a bootable disk|No bootable device|Operating system not found|Reboot and Select proper Boot device' /tmp/win-screen.txt; then
                 echo "::error::Firmware displayed a no-bootable-disk error. Review the earlier partition-table and firmware diagnostics; the restored disk may have a missing bootloader or an incompatible firmware layout."
-                cp "$SCREEN_IMAGE" "$RUNNER_TEMP/windows10-setup-error.png"
+                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
                 cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
                 exit 1
               fi
               if grep -Eiq 'could not parse or process|answer file is invalid|for pass.*oobeSystem' /tmp/win-screen.txt; then
                 echo "::error::Windows Setup rejected autounattend.xml. The answer file or an oobeSystem setting is invalid; inspect the captured screen and answer-file diagnostics."
-                cp "$SCREEN_IMAGE" "$RUNNER_TEMP/windows10-setup-error.png"
+                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
                 cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
                 exit 1
               fi
               if grep -Eiq 'Windows could not complete the installation|Windows cannot complete the installation|The computer restarted unexpectedly|Windows Setup could not configure Windows' /tmp/win-screen.txt; then
                 echo "::error::Windows Setup reported a first-boot installation failure."
-                cp "$SCREEN_IMAGE" "$RUNNER_TEMP/windows10-setup-error.png"
+                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
                 cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
                 exit 1
               fi
@@ -1287,74 +979,13 @@ jobs:
               fi
             else
               echo "Waiting for Windows display output ($attempt/90)..."
-              if [[ "$attempt" == "1" || "$attempt" == "3" ]]; then
-                echo "Neither VNC framebuffer capture nor QMP screendump produced an image."
-                echo "QMP screendump response:"
-                cat /tmp/win-qmp-screendump.log 2>/dev/null || true
-                echo "VNC capture response:"
-                cat /tmp/win-vnc-capture.log 2>/dev/null || true
-                echo "QEMU monitor status and display diagnostics:"
-                { printf 'info status\ninfo vnc\ninfo pci\n'; sleep 0.2; } | timeout 8 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock 2>&1 || true
-                echo "QEMU stderr:"
-                tail -80 /tmp/win-qemu.log || true
-                echo "VNC/websockify process state:"
-                ps -fp "$(cat /tmp/win-qemu.pid)" "$(cat /tmp/win-websockify.pid)" || true
-              fi
             fi
             sleep 30
           done
-          [[ "$READY" == "1" ]] || { echo "::error::Windows 10 did not reach its desktop within 45 minutes. The browser link will not be published."; echo "Last QEMU log:"; tail -100 /tmp/win-qemu.log || true; echo "Last VNC capture diagnostics:"; cat /tmp/win-vnc-capture.log 2>/dev/null || true; echo "Last QMP screenshot diagnostics:"; cat /tmp/win-qmp-screendump.log 2>/dev/null || true; exit 1; }
+          [[ "$READY" == "1" ]] || { echo "::error::Windows 10 did not reach its desktop within 45 minutes. The browser link will not be published."; echo "Last QEMU log:"; tail -100 /tmp/win-qemu.log || true; exit 1; }
           echo "::notice title=Windows 10 installation complete::The unattended installation reached the Windows desktop."
           echo "WINDOWS_INSTALLATION_READY=true" >> "$GITHUB_ENV"
           echo "Windows 10 installation confirmed by desktop OCR."
-
-      - name: Capture installation-complete Windows 10 snapshot
-        if: success() && env.WINDOWS_INSTALLATION_READY == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          WORK="$RUNNER_TEMP/win10"
-          SNAPSHOT_DIR="$RUNNER_TEMP/windows10-install-complete"
-          mkdir -p "$SNAPSHOT_DIR"
-
-          # Pause the guest so the disk images and firmware/TPM state are captured
-          # at one stable point. Always resume QEMU, including on capture errors.
-          [[ -S /tmp/win-monitor.sock ]] || { echo "::error::QEMU monitor socket is missing; cannot capture installation snapshot."; exit 1; }
-          printf 'stop\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null
-          resume_guest() {
-            printf 'cont\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
-          }
-          trap resume_guest EXIT
-          sleep 3
-
-          [[ -s "$WORK/windows10.qcow2" ]] || { echo "::error::Windows C: disk is missing."; exit 1; }
-          [[ -s "$WORK/windows10-data.qcow2" ]] || { echo "::error::Persistent USB disk is missing."; exit 1; }
-          echo "Creating a compact, point-in-time C: disk snapshot..."
-          qemu-img convert -p -f qcow2 -O qcow2 -c -S 4k "$WORK/windows10.qcow2" "$SNAPSHOT_DIR/windows10.qcow2"
-          echo "Creating a compact, point-in-time 1 PB USB disk snapshot..."
-          qemu-img convert -p -f qcow2 -O qcow2 -c -S 4k "$WORK/windows10-data.qcow2" "$SNAPSHOT_DIR/windows10-data.qcow2"
-          qemu-img check "$SNAPSHOT_DIR/windows10.qcow2"
-          qemu-img check "$SNAPSHOT_DIR/windows10-data.qcow2"
-
-          [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::Secure Boot UEFI variables are missing."; exit 1; }
-          cp "$WORK/OVMF_VARS.fd" "$SNAPSHOT_DIR/OVMF_VARS.fd"
-          [[ -d "$WORK/tpm-state" ]] || { echo "::error::TPM 2.0 state directory is missing."; exit 1; }
-          cp -a "$WORK/tpm-state" "$SNAPSHOT_DIR/tpm-state"
-
-          (cd "$SNAPSHOT_DIR" && zip -1 -q -r "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 windows10-data.qcow2 OVMF_VARS.fd tpm-state)
-          test -s "$RUNNER_TEMP/windows10-disk.zip"
-          echo "Installation-complete snapshot is ready: $RUNNER_TEMP/windows10-disk.zip"
-          echo "The Windows guest will now resume; the browser session and remaining workflow steps continue."
-
-      - name: Upload installation-complete Windows 10 snapshot
-        if: success() && env.WINDOWS_INSTALLATION_READY == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows10-install-complete-${{ github.run_id }}
-          path: ${{ runner.temp }}/windows10-disk.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
 
       - name: Start Windows Control Center and unified browser gateway
         shell: bash
@@ -1515,16 +1146,8 @@ jobs:
             cp "$RUNNER_TEMP/win10/OVMF_VARS.fd" "$SNAPSHOT_DIR/OVMF_VARS.fd"
             SNAPSHOT_FILES+=(OVMF_VARS.fd)
           fi
-          if [[ -d "$RUNNER_TEMP/win10/tpm-state" ]]; then
-            cp -a "$RUNNER_TEMP/win10/tpm-state" "$SNAPSHOT_DIR/tpm-state"
-            SNAPSHOT_FILES+=(tpm-state)
-            echo "Saved TPM 2.0 persistent state with the Windows VM snapshot."
-          else
-            echo "::error::TPM 2.0 state is missing; refusing to publish a snapshot that cannot restore the trusted platform state."
-            exit 1
-          fi
-          echo "The 1 PB USB disk remains a sparse QCOW2 image; only allocated blocks consume runner storage."
-          (cd "$SNAPSHOT_DIR" && zip -1 -q -r "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
+          echo "The 1 PB USB remains sparse inside QCOW2; only blocks actually written are stored in the snapshot."
+          (cd "$SNAPSHOT_DIR" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
           ls -lh "$RUNNER_TEMP/windows10-disk.zip"
           if [[ "$REPOSITORY_PRIVATE" != "true" ]]; then
             echo "::notice::Public repository: the Windows VM snapshot will be published as downloadable Actions artifacts; the separate Git snapshot branch is skipped."
@@ -1592,7 +1215,6 @@ jobs:
             /tmp/win-websockify.log
             /tmp/windows-control.log
             ${{ runner.temp }}/win10/autounattend.xml
-            ${{ runner.temp }}/windows10-setup-error.png
             ${{ runner.temp }}/windows10-setup-error.ppm
             ${{ runner.temp }}/windows10-setup-error.txt
           if-no-files-found: ignore
