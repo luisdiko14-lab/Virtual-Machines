@@ -219,6 +219,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "Removing unused preinstalled runner toolchains before package installation..."
+          # Run independent, large-directory removals concurrently. Keep Python,
+          # Node runtimes used by Actions, Git, and the Ubuntu base system intact.
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc &
+          CLEAN_A=$!
+          sudo rm -rf /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/share/swift &
+          CLEAN_B=$!
+          sudo rm -rf /usr/local/.ghcup /usr/local/share/chromium /usr/local/lib/node_modules &
+          CLEAN_C=$!
+          wait "$CLEAN_A"
+          wait "$CLEAN_B"
+          wait "$CLEAN_C"
+          df -h /
+          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
+          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space after fast cleanup."; exit 1; }
           # Retry transient Ubuntu mirror/network failures instead of failing the whole VM job.
           # Disable recommended packages to avoid unrelated extras (for example nodejs-doc).
           APT_OPTS=(-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
@@ -259,15 +274,6 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
-
-      - name: Free runner disk space for Windows image
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
-          df -h /
-          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
-          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
       - name: Restore Windows 10 ZIP snapshot from Git
         id: restore
@@ -485,8 +491,9 @@ jobs:
           du -h "$USB_DISK"
 
       - name: Restore cached Windows 10 installation ISO
+        id: iso-cache
         if: steps.restore.outputs.restored != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/windows10-iso-cache
           key: windows10-22h2-english-x64-iso-v1
@@ -559,6 +566,16 @@ jobs:
           echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
           echo "Windows 10 Pro image index: $IMAGE_INDEX"
+
+      # Save the verified ISO immediately after download/inspection. This runs
+      # before VM creation, so a later QEMU/tunnel/installation failure cannot
+      # throw away the expensive ISO download.
+      - name: Save verified Windows 10 ISO cache immediately
+        if: steps.restore.outputs.restored != 'true' && steps.iso-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/windows10-iso-cache
+          key: windows10-22h2-english-x64-iso-v1
 
       - name: Create VM disk and unattended Windows setup media
         shell: bash
