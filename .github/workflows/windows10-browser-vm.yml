@@ -1261,19 +1261,19 @@ jobs:
               echo "Windows installation screen check $attempt/90 (capture: $(basename "$SCREEN_IMAGE")): ${SCREEN_TEXT:0:240}"
               if grep -Eiq 'Boot failed: not a bootable disk|No bootable device|Operating system not found|Reboot and Select proper Boot device' /tmp/win-screen.txt; then
                 echo "::error::Firmware displayed a no-bootable-disk error. Review the earlier partition-table and firmware diagnostics; the restored disk may have a missing bootloader or an incompatible firmware layout."
-                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
+                cp "$SCREEN_IMAGE" "$RUNNER_TEMP/windows10-setup-error.png"
                 cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
                 exit 1
               fi
               if grep -Eiq 'could not parse or process|answer file is invalid|for pass.*oobeSystem' /tmp/win-screen.txt; then
                 echo "::error::Windows Setup rejected autounattend.xml. The answer file or an oobeSystem setting is invalid; inspect the captured screen and answer-file diagnostics."
-                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
+                cp "$SCREEN_IMAGE" "$RUNNER_TEMP/windows10-setup-error.png"
                 cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
                 exit 1
               fi
               if grep -Eiq 'Windows could not complete the installation|Windows cannot complete the installation|The computer restarted unexpectedly|Windows Setup could not configure Windows' /tmp/win-screen.txt; then
                 echo "::error::Windows Setup reported a first-boot installation failure."
-                cp /tmp/win-screen.ppm "$RUNNER_TEMP/windows10-setup-error.ppm"
+                cp "$SCREEN_IMAGE" "$RUNNER_TEMP/windows10-setup-error.png"
                 cp /tmp/win-screen.txt "$RUNNER_TEMP/windows10-setup-error.txt"
                 exit 1
               fi
