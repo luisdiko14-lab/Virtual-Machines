@@ -612,9 +612,9 @@ jobs:
           fi
           echo "WINDOWS_UEFI_MODE=$WINDOWS_UEFI_MODE" >> "$GITHUB_ENV"
           if [[ "$WINDOWS_UEFI_MODE" == "true" ]]; then
-            # OVMF code and variable-store files are split flash regions. They
-            # are intentionally different sizes; their combined flash geometry
-            # must match a supported 2 MiB or 4 MiB layout.
+            # OVMF code and variable files are separate flash regions and are
+            # expected to have different sizes. Their combined size defines
+            # the supported 2 MiB or 4 MiB firmware geometry.
             OVMF_DIR="/usr/share/OVMF"
             CODE_FD=""
             VARS_TEMPLATE=""
@@ -623,31 +623,27 @@ jobs:
             if [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
               cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"
               VARS_BYTES="$(stat -c %s "$WORK/OVMF_VARS.fd")"
-              # Match restored NVRAM to the Secure Boot code image by the
-              # combined firmware geometry; never pair unrelated flash sizes.
               for candidate in \
                 "$OVMF_DIR/OVMF_CODE_4M.secboot.fd" \
                 "$OVMF_DIR/OVMF_CODE_4M.ms.fd" \
                 "$OVMF_DIR/OVMF_CODE.secboot.fd" \
                 "$OVMF_DIR/OVMF_CODE.ms.fd"; do
                 [[ -s "$candidate" ]] || continue
-                CANDIDATE_CODE_BYTES="$(stat -c %s "$candidate")"
-                CANDIDATE_GEOMETRY_BYTES=$((CANDIDATE_CODE_BYTES + VARS_BYTES))
-                if (( CANDIDATE_GEOMETRY_BYTES == 4194304 || CANDIDATE_GEOMETRY_BYTES == 2097152 )); then
+                CODE_BYTES="$(stat -c %s "$candidate")"
+                TOTAL_BYTES=$((CODE_BYTES + VARS_BYTES))
+                if (( TOTAL_BYTES == 4194304 || TOTAL_BYTES == 2097152 )); then
                   CODE_FD="$candidate"
-                  OVMF_GEOMETRY_BYTES="$CANDIDATE_GEOMETRY_BYTES"
+                  OVMF_GEOMETRY_BYTES="$TOTAL_BYTES"
                   break
                 fi
               done
               if [[ -z "$CODE_FD" ]]; then
-                echo "::error::Saved UEFI variables do not match an available Secure Boot OVMF flash geometry."
-                find "$OVMF_DIR" -maxdepth 1 -type f \( -name 'OVMF_CODE*.fd' -o -name 'OVMF_VARS*.fd' \) -printf '%f (%s bytes)\\n' 2>/dev/null || true
+                echo "::error::Saved Secure Boot variables do not match an available OVMF code image."
+                find "$OVMF_DIR" -maxdepth 1 -type f \( -name 'OVMF_CODE*.fd' -o -name 'OVMF_VARS*.fd' \) -printf '%f (%s bytes)\n' 2>/dev/null || true
                 exit 1
               fi
-              echo "Restored the saved UEFI NVRAM variables and matched code firmware geometry."
+              echo "Restored the saved UEFI variables and matched OVMF flash geometry."
             else
-              # Select a known matching code/template pair, preferring 4 MiB
-              # OVMF with Secure Boot and Microsoft-enrolled platform keys.
               for pair in \
                 "OVMF_CODE_4M.secboot.fd:OVMF_VARS_4M.ms.fd" \
                 "OVMF_CODE_4M.ms.fd:OVMF_VARS_4M.ms.fd" \
@@ -657,21 +653,35 @@ jobs:
                 candidate_code="$OVMF_DIR/$code_name"
                 candidate_vars="$OVMF_DIR/$vars_name"
                 [[ -s "$candidate_code" && -s "$candidate_vars" ]] || continue
-                CANDIDATE_CODE_BYTES="$(stat -c %s "$candidate_code")"
-                CANDIDATE_VARS_BYTES="$(stat -c %s "$candidate_vars")"
-                CANDIDATE_GEOMETRY_BYTES=$((CANDIDATE_CODE_BYTES + CANDIDATE_VARS_BYTES))
-                if (( CANDIDATE_GEOMETRY_BYTES == 4194304 || CANDIDATE_GEOMETRY_BYTES == 2097152 )); then
+                CODE_BYTES="$(stat -c %s "$candidate_code")"
+                VARS_BYTES="$(stat -c %s "$candidate_vars")"
+                TOTAL_BYTES=$((CODE_BYTES + VARS_BYTES))
+                if (( TOTAL_BYTES == 4194304 || TOTAL_BYTES == 2097152 )); then
                   CODE_FD="$candidate_code"
                   VARS_TEMPLATE="$candidate_vars"
-                  OVMF_GEOMETRY_BYTES="$CANDIDATE_GEOMETRY_BYTES"
+                  OVMF_GEOMETRY_BYTES="$TOTAL_BYTES"
                   cp "$VARS_TEMPLATE" "$WORK/OVMF_VARS.fd"
                   break
                 fi
               done
               if [[ -z "$CODE_FD" ]]; then
                 echo "::error::No matching Secure Boot OVMF code/vars pair with a supported flash geometry was found."
-                find "$OVMF_DIR" -maxdepth 1 -type f \( -name 'OVMF_CODE*.fd' -o -name 'OVMF_VARS*.fd' \) -printf '%f (%s bytes)\\n' 2>/dev/null || true
-                dpkg -L ovmf 2>/dev/null | grep -E 'OVMF_(CODE|VARS).*(secboot|ms).*fd
+                find "$OVMF_DIR" -maxdepth 1 -type f \( -name 'OVMF_CODE*.fd' -o -name 'OVMF_VARS*.fd' \) -printf '%f (%s bytes)\n' 2>/dev/null || true
+                exit 1
+              fi
+              echo "Initialized Microsoft Secure Boot keys from $VARS_TEMPLATE."
+            fi
+
+            CODE_BYTES="$(stat -c %s "$CODE_FD")"
+            VARS_BYTES="$(stat -c %s "$WORK/OVMF_VARS.fd")"
+            if (( CODE_BYTES + VARS_BYTES != OVMF_GEOMETRY_BYTES )); then
+              echo "::error::OVMF flash geometry mismatch ($CODE_BYTES code + $VARS_BYTES vars; expected $OVMF_GEOMETRY_BYTES bytes)."
+              exit 1
+            fi
+            echo "OVMF_CODE_FD=$CODE_FD" >> "$GITHUB_ENV"
+            echo "Secure Boot firmware selected: $CODE_FD (combined geometry: $OVMF_GEOMETRY_BYTES bytes)"
+            ls -lh "$CODE_FD" "$WORK/OVMF_VARS.fd"
+          fi
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Restoring the previous Windows 10 system disk..."
             cp "$RESTORED_DISK" "$WORK/windows10.qcow2"
