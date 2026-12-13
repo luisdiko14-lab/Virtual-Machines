@@ -286,8 +286,16 @@ jobs:
             exit 0
           fi
 
-          # A supplied artifact URL takes priority over automatic latest-snapshot
-          # discovery. Only accept artifact links belonging to this repository.
+          # An empty URL explicitly means do not restore anything; continue with
+          # a fresh Windows installation instead of searching previous artifacts
+          # or the persistent snapshot branch.
+          if [[ -z "${RESTORE_ARTIFACT_URL//[[:space:]]/}" ]]; then
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            echo "No restore artifact URL supplied; skipping restore and proceeding with Windows installation."
+            exit 0
+          fi
+
+          # A supplied artifact URL is mandatory for restore. Only accept artifact links belonging to this repository.
           if [[ -n "$RESTORE_ARTIFACT_URL" ]]; then
             ARTIFACT_ID="$(python3 - "$RESTORE_ARTIFACT_URL" "$GITHUB_REPOSITORY" <<'PY'
           import re, sys
