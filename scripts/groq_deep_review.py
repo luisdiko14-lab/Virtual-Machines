@@ -19,13 +19,14 @@ WORKFLOW = ROOT / ".github/workflows/windows10-browser-vm.yml"
 CHECKER = ROOT / "scripts/check_windows10_config.py"
 REPORT = ROOT / "groq-ai-review.md"
 LOG = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "windows10-full-run.log"
-MODELS = [
+DEFAULT_MODELS = [
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "llama-3.3-70b-versatile",
     "llama-3.1-8b-instant",
 ]
+MODELS = [m.strip() for m in os.environ.get("GROQ_MODELS", "").split(",") if m.strip()] or DEFAULT_MODELS
 ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 
 
