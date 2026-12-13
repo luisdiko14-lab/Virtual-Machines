@@ -7,7 +7,7 @@ on:
         description: Default Microsoft Windows 10 22H2 English x64 ISO URL (signed URL may expire; replace when needed)
         type: string
         required: true
-        default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=76877d19-70b8-49bc-97dd-cdb42a3e9e04&P1=1797153077&P2=602&P3=2&P4=BUs7YqAksA5dhlkS%2f%2fOer1x59ipkpMRa1w6KM75dKmowRrogPtd5aIfCNwPGmxOYkQbUQTKhhlhu%2fUpq3u%2b8RX9w8A4JcKYrdEAX9tBpHxbCaoRl7YTiqTWjT%2bQDe%2byFWlGeDKe7JN1bxP%2bam5%2bhVw84OI6v6GIZy678haDExq8PDtsbW1WiQHukXS3aJzhH6M%2bTUQc%2fChJx2xrn7%2f%2fx7%2beuGs335kdFltPBcoEynDPEIoxClPRmyHAQcAtnJ2LDbbju8vnfaxf8Axpu3wDUUz2QPzMGzj4vG1u%2fzN4031Gp%2boRSrvD5Pieajv2tTMn%2bEp8Yeln6GhJ%2bLZIgTsmQRQ%3d%3d'
+        default: 'https://software.download.prss.microsoft.com/dbazure/Win10_22H2_English_x64v1.iso?t=814754d4-44cf-4d66-8d47-37ce006c75d4&P1=1797241304&P2=602&P3=2&P4=CAOavO0yVhHSQg5pI%2b%2fZyN9%2fALuGoIxaehgPYo82bHzY7IhQ0PTzVORi8fmCXbm3M8qZgr%2fHxLw2jeB6SZm%2fkCSgYtaX%2fLTp1cLL74Z93dqlW3faxBhnkUac7RnrXa2qvgl7kKNg1IePonZJ3Yla75Im2XLrg6pfDgeU1Jnq1fSMvBtPrLf0avMG1G%2fFtxTNF6q9j7cLFtyTaH%2feDRPeh3QMyYarqYSc%2bN%2f8gGBicG6MNgt0k%2fyGtxWNbJZv%2bj%2fBmHumpJz9raJ2v%2b31cnPvnqdk4VMEkp2sG8oPq3s01ydvF1aN6lnLMyok6xjwtXa2XLOcoKDWcZ1HZU%2fEPZsd3w%3d%3d'
       edition:
         description: Windows edition
         type: choice
@@ -489,6 +489,15 @@ jobs:
           ls -lh "$USB_DISK"
           du -h "$USB_DISK"
 
+      - name: Restore cached Windows 10 installation ISO
+        if: steps.restore.outputs.restored != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/windows10-iso-cache
+          key: windows10-22h2-english-x64-iso-v1
+          restore-keys: |
+            windows10-22h2-english-x64-iso-
+
       - name: Download and inspect official Windows 10 ISO
         if: steps.restore.outputs.restored != 'true'
         shell: bash
@@ -506,12 +515,24 @@ jobs:
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
           mkdir -p "$WORK"
-          EFFECTIVE_ISO_URL="$(curl --fail --location --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 --write-out '%{url_effective}' "$ISO_URL" -o "$WORK/windows10.iso")"
-          EFFECTIVE_ISO_HOST="$(python3 -c 'import sys,urllib.parse; print((urllib.parse.urlparse(sys.argv[1]).hostname or "").lower())' "$EFFECTIVE_ISO_URL")"
-          [[ "$EFFECTIVE_ISO_HOST" == "microsoft.com" || "$EFFECTIVE_ISO_HOST" == *.microsoft.com ]] || { echo "::error::Microsoft ISO download redirected outside a microsoft.com domain."; exit 1; }
-          echo "Verified final ISO download host: $EFFECTIVE_ISO_HOST"
+          ISO_CACHE_DIR="$RUNNER_TEMP/windows10-iso-cache"
+          mkdir -p "$ISO_CACHE_DIR" "$WORK"
+          if [[ -s "$ISO_CACHE_DIR/windows10.iso" ]] && [[ "$(stat -c%s "$ISO_CACHE_DIR/windows10.iso")" -gt 3000000000 ]]; then
+            cp "$ISO_CACHE_DIR/windows10.iso" "$WORK/windows10.iso"
+            echo "Restored the cached Windows 10 22H2 ISO; skipping the Microsoft download."
+          else
+            echo "No valid cached Windows 10 ISO found; downloading the selected Microsoft ISO URL."
+            EFFECTIVE_ISO_URL="$(curl --fail --location --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 --write-out '%{url_effective}' "$ISO_URL" -o "$WORK/windows10.iso")"
+            EFFECTIVE_ISO_HOST="$(python3 -c 'import sys,urllib.parse; print((urllib.parse.urlparse(sys.argv[1]).hostname or "").lower())' "$EFFECTIVE_ISO_URL")"
+            [[ "$EFFECTIVE_ISO_HOST" == "microsoft.com" || "$EFFECTIVE_ISO_HOST" == *.microsoft.com ]] || { echo "::error::Microsoft ISO download redirected outside a microsoft.com domain."; exit 1; }
+            echo "Verified final ISO download host: $EFFECTIVE_ISO_HOST"
+            SIZE=$(stat -c%s "$WORK/windows10.iso")
+            [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 10 ISO. Check the direct Microsoft download link."; file "$WORK/windows10.iso"; exit 1; }
+            cp "$WORK/windows10.iso" "$ISO_CACHE_DIR/windows10.iso"
+            echo "Saved the verified Windows 10 ISO into the Actions cache for future runs."
+          fi
           SIZE=$(stat -c%s "$WORK/windows10.iso")
-          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 10 ISO. Check the direct Microsoft download link."; file "$WORK/windows10.iso"; exit 1; }
+          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Cached Windows 10 ISO is incomplete or invalid."; exit 1; }
           sudo mkdir -p /mnt/win10iso
           sudo mount -o loop,ro "$WORK/windows10.iso" /mnt/win10iso
           IMAGE_FILE=""
