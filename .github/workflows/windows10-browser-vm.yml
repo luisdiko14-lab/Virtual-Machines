@@ -49,6 +49,11 @@ on:
         type: string
         required: false
         default: ""
+      skip_snapshot_restore:
+        description: Skip restoring any saved Windows snapshot and start from a new system disk
+        type: boolean
+        required: true
+        default: false
       fresh_install:
         description: Force a clean Windows installation instead of restoring a saved system disk
         type: boolean
@@ -85,6 +90,7 @@ jobs:
       RESOLUTION: ${{ inputs.resolution || '1280x720' }}
       DISK_GB: ${{ inputs.disk_gb || '1024' }}
       FRESH_INSTALL: ${{ inputs.fresh_install || 'false' }}
+      SKIP_SNAPSHOT_RESTORE: ${{ inputs.skip_snapshot_restore || 'false' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '240' }}
       ISO_URL: ${{ inputs.windows_iso_url }}
       RESTORE_ARTIFACT_URL: ${{ inputs.restore_artifact_url }}
@@ -282,6 +288,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$SKIP_SNAPSHOT_RESTORE" == "true" ]]; then
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            echo "Skip snapshot restore selected; bypassing explicit artifacts, automatic Actions artifact lookup, and the Git snapshot branch."
+            rm -rf "$RUNNER_TEMP/win10-restore"
+            exit 0
+          fi
+
           if [[ "$FRESH_INSTALL" == "true" && -n "$RESTORE_ARTIFACT_URL" ]]; then
             echo "::error::Choose either restore_artifact_url or fresh_install=true, not both."
             exit 1
