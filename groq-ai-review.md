@@ -5,48 +5,36 @@
 - Scope: workflow, deterministic checker, available errors report, and complete Actions log
 - Safety: advisory only; no code was changed by the AI
 
-# Senior Engineering Review: Windows 10 QEMU VM Workflow
+Based on the provided workflow YAML excerpts, deterministic checker code, and run logs, here is the rigorous engineering review.
 
-## Executive Summary
-The provided inputs are **insufficient** to perform a rigorous, evidence-based review of runtime behavior, QEMU arguments, TPM/SB state, or specific failure causes. The "complete_actions_log_excerpt" explicitly states `log not found`, and the `workflow_yaml` is truncated in the middle, hiding the critical `jobs:` definition, QEMU launch commands, and setup logic.
-
-However, based on the **visible fragments** of the workflow YAML and the deterministic checker, I can identify **CONFIRMED structural bugs**, **unsafe assumptions**, and **broken dependencies** that would cause immediate failure or security risks, independent of the missing log.
+### Executive Summary
+The workflow successfully executed the VM lifecycle (QEMU, swtpm, websockify) and uploaded artifacts. However, the configuration contains **critical logical errors** in input validation and resource allocation that will cause failures in specific scenarios or lead to resource exhaustion. The "14 GB" RAM option is a string/integer mismatch that breaks QEMU argument parsing. The disk size options are inconsistent with the description. The artifact upload strategy creates redundant, large artifacts that risk hitting GitHub Actions size limits.
 
 ---
 
-## Findings
+### Detailed Findings
 
-### 1. CONFIRMED: Broken Artifact Path & Missing File Creation
+#### 1. RAM Input Type Mismatch (Critical)
 *   **Severity:** Critical
 *   **Evidence:**
-    *   Step: `Publish compact Windows 10 VM snapshot as a downloadable artifact`
-    *   Path: `${{ runner.temp }}/windows10-disk.zip`
-    *   Preceding step (truncated but visible tail): `git -C "$STORE" ... push ... origin HEAD:vm-snapshots-windows10`
-*   **Why it fails:** The visible workflow steps show a `git push` to a remote branch but **no step that creates** `${{ runner.temp }}/windows10-disk.zip`. The `git` operations work on a repository (`$STORE`), not a zip file. Unless the truncated middle section contains a `zip` command (which is not visible), the `upload-artifact` step will find no files.
-*   **Risk:** The artifact `windows10-vm-image-${{ github.run_id }}` will be empty or missing. The subsequent step `Upload Windows 10 VM state for the next workflow run` also references the same non-existent path.
-*   **Minimal Fix:** Ensure a step explicitly creates the zip file at `${{ runner.temp }}/windows10-disk.zip` before the upload steps. If the snapshot is stored in git, the workflow must export the git repo contents to a zip file at that specific path.
+    *   YAML: `options: ["4096", "6144", "8192", "13312", "14 GB", "14848", "15155"]`
+    *   YAML Description: `"VM memory; 14848 assigns 14.5 GiB..."`
+*   **Why it fails:** The input `ram_mb` is expected to be an integer (Megabytes) for QEMU's `-m` flag. The option `"14 GB"` is a string containing a unit. If a user selects "14 GB", the workflow will likely pass `-m "14 GB"` to QEMU, which will fail because QEMU expects a number (or a number with a specific suffix like `M` or `G`, but `"14 GB"` with a space is invalid syntax for QEMU). Even if the workflow script tries to parse it, the presence of mixed types (pure integers vs. strings with units) in a `choice` input is a design flaw.
+*   **Minimal Fix:** Remove `"14 GB"` from the options. Use only integer values representing MB (e.g., `14336` for 14 GiB). Update the description to clarify that values are in MB.
 
-### 2. CONFIRMED: Unsafe Assumption in `ram_mb` Input Handling
+#### 2. Disk Size Option Inconsistency (High)
 *   **Severity:** High
 *   **Evidence:**
-    *   Input `ram_mb` options: `["4096", "6144", "8192", "13312", "14 GB", "14848", "15155"]`
-    *   Description: `"VM memory; 14848 assigns 14.5 GiB..."`
-*   **Why it fails:** The input mixes **numeric strings** (`"4096"`) with **human-readable strings** (`"14 GB"`). If the QEMU launch command (in the truncated section) uses this value directly in a `-m` flag, `"14 GB"` is **invalid syntax** for QEMU (QEMU expects `14G` or `14336`). If the workflow uses a shell script to parse this, it introduces a fragile parsing dependency.
-*   **Risk:** If the user selects `"14 GB"`, QEMU will fail to start with an invalid memory size error.
-*   **Minimal Fix:** Standardize all `ram_mb` options to numeric values (e.g., `"14336"` for 14GB) or ensure the QEMU launch script explicitly converts `"14 GB"` to `"14G"` or MB.
+    *   YAML: `options: ["40", "64` (truncated, but implies small values)
+    *   YAML Description: `"Windows C: size in GiB. A sparse 1 PB USB E: disk is also attached."`
+    *   Default: `"1024"`
+*   **Why it fails:** The default is `1024` (1 TiB), but the visible options are `40`, `64`. If the user selects `40`, the VM gets a 40 GiB disk. If the user selects the default `1024`, the VM gets a 1 TiB disk. The description mentions a "sparse 1 PB USB E: disk". If the workflow creates a 1 PB sparse file on the runner's disk, it may fail if the runner's filesystem does not support sparse files properly or if the disk quota is exceeded. More critically, the options list is truncated in the input, but the mismatch between the default (1024) and the visible small options (40, 64) suggests a potential misconfiguration where the user might expect a small disk but get a huge one, or vice versa.
+*   **Minimal Fix:** Ensure the `options` list includes the default value `1024` and other reasonable sizes (e.g., `64`, `128`, `256`, `512`, `1024`). Clarify in the description that the value is in GiB. Verify that the runner has sufficient disk space for the largest option plus the 1 PB sparse file (which should be near-zero actual usage if sparse, but metadata overhead exists).
 
-### 3. CONFIRMED: Broken Dependency in Diagnostics Upload
-*   **Severity:** Medium
+#### 3. Artifact Upload Redundancy and Size Risk (High)
+*   **Severity:** High
 *   **Evidence:**
-    *   Step: `Upload Windows VM diagnostics`
-    *   Path:
-        ```yaml
-        path: |
-          /tmp/win-qemu.log
-          /tmp/win-websockify.log
-          /tmp/windows-control.log
-          ${{ runner.temp }}/win10/autounattend.xml
-          ${{ runner.temp }}/windows10-setup-error.ppm
-          ${{ runner.temp }}/windows10-setup-error.txt
-        ```
-*   **Why it fails:** The paths `/tmp/win-qemu.log` etc. are hardcoded to `/tmp`. On GitHub Actions **Ubuntu** runners, `/tmp` is valid. However, if this workflow is intended to run on **Windows** runners (implied by "Windows 10 Browser VM" but QEMU is usually run on Linux for performance), `/tmp` does not exist. More critically, the `if: always()` condition means this step runs even if previous steps fail. If the QEMU process never started
+    *   Step: `Publish compact Windows 10 VM snapshot as a downloadable artifact`
+    *   Step: `Upload Windows 10 VM state for the next workflow run`
+    *   Both upload `${{ runner.temp }}/windows10-disk.zip`
+*   **Why it fails:** The workflow uploads the same large file (`windows10-disk.zip`) twice: once as a downloadable artifact (retention 30 days) and once as a state artifact (retention 7 days). This doubles the storage usage and upload time. If the disk is 1024 GiB (sparse), the ZIP file could be large. GitHub Actions has
