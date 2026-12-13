@@ -109,6 +109,10 @@ def main() -> int:
             headers={
                 "Authorization": "Bearer " + api_key,
                 "Content-Type": "application/json",
+                # Cloudflare can reject urllib's default Python-urllib signature.
+                # Identify this automation client descriptively; do not impersonate a browser.
+                "User-Agent": "Virtual-Machines-Groq-Deep-Review/1.0",
+                "Accept": "application/json",
             },
             method="POST",
         )
@@ -135,6 +139,12 @@ def main() -> int:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:1000]
             failures.append(f"{model}: HTTP {exc.code}: {detail}")
+            if exc.code == 403 and ("1010" in detail or "cloudflare" in detail.lower()):
+                print(
+                    "::error::Groq Cloudflare 1010 blocked the client request before model routing. "
+                    "Stopping model fallbacks; changing models cannot fix this transport-level block."
+                )
+                break
             print(f"::warning::Groq model {model} failed with HTTP {exc.code}; trying next fallback.")
         except (urllib.error.URLError, TimeoutError, KeyError, ValueError, OSError) as exc:
             failures.append(f"{model}: {type(exc).__name__}: {exc}")
