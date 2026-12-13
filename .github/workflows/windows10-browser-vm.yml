@@ -263,14 +263,30 @@ jobs:
           FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
           [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
+      - name: Identify Windows 10 ISO cache key
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ignore expiring Microsoft query tokens; hash the stable URL host and path.
+          ISO_CACHE_SOURCE="$(python3 - "$ISO_URL" <<'PY'
+          import sys
+          from urllib.parse import urlsplit
+
+          parsed = urlsplit(sys.argv[1])
+          print(f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}")
+          PY
+          )"
+          ISO_KEY="$(printf '%s' "$ISO_CACHE_SOURCE" | sha256sum | cut -d' ' -f1)"
+          echo "ISO_CACHE_KEY=$ISO_KEY" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/win10"
+
       - name: Restore cached Windows 10 installation ISO
-        uses: actions/cache@v4
+        id: windows10_iso_cache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/win10/windows10.iso
-          # Keep the original key; also accept the earlier runner-specific cache.
-          key: windows10-22h2-english-x64-iso-v1
+          key: windows10-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
           restore-keys: |
-            windows10-22h2-english-x64-iso-v1-${{ runner.os }}
             windows10-22h2-english-x64-iso-v1
 
       - name: Restore Windows 10 ZIP snapshot from Git
@@ -487,6 +503,13 @@ jobs:
           echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
           echo "Windows 10 Pro image index: $IMAGE_INDEX"
+
+      - name: Save verified Windows 10 ISO cache
+        if: ${{ steps.windows10_iso_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/win10/windows10.iso
+          key: windows10-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
 
       - name: Create VM disk and unattended Windows setup media
         shell: bash
