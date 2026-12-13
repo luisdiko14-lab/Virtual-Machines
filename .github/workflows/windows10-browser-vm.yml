@@ -1416,3 +1416,4 @@ jobs:
             ${{ runner.temp }}/windows10-setup-error.ppm
             ${{ runner.temp }}/windows10-setup-error.txt
           if-no-files-found: ignore
+          retention-days: 2
