@@ -267,7 +267,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/win10/windows10.iso
-          key: windows10-22h2-english-x64-iso-v1-${{ runner.os }}
+          key: windows10-22h2-english-x64-iso-v1
 
       - name: Restore Windows 10 ZIP snapshot from Git
         id: restore
