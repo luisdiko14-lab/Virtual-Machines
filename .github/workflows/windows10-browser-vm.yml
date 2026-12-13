@@ -1588,6 +1588,7 @@ jobs:
             /tmp/win-websockify.log
             /tmp/windows-control.log
             ${{ runner.temp }}/win10/autounattend.xml
+            ${{ runner.temp }}/windows10-setup-error.png
             ${{ runner.temp }}/windows10-setup-error.ppm
             ${{ runner.temp }}/windows10-setup-error.txt
           if-no-files-found: ignore
