@@ -938,11 +938,22 @@ jobs:
             TPM_STATE="$WORK/tpm-state"
             TPM_SOCKET="/tmp/windows10-swtpm.sock"
             RESTORED_TPM_STATE="$RUNNER_TEMP/win10-restore/tpm-state"
+            # swtpm_setup runs as the Actions runner user. Snapshot extraction
+            # can preserve root/foreign ownership, so normalize only this small
+            # TPM directory (never recursively chown the multi-GB VM disks).
             mkdir -p "$TPM_STATE"
+            chmod 700 "$TPM_STATE"
             if [[ -d "$RESTORED_TPM_STATE" ]]; then
               cp -a "$RESTORED_TPM_STATE/." "$TPM_STATE/"
               echo "Restored persistent TPM 2.0 state from the saved Windows VM."
             fi
+            sudo chown -R "$(id -u):$(id -g)" "$TPM_STATE"
+            chmod 700 "$TPM_STATE"
+            [[ -d "$TPM_STATE" && -x "$TPM_STATE" && -w "$TPM_STATE" ]] || {
+              echo "::error::TPM state directory is not accessible to $(id -un): $TPM_STATE"
+              ls -ld "$WORK" "$TPM_STATE" || true
+              exit 1
+            }
             if [[ ! -s "$TPM_STATE/tpm2-00.permall" ]]; then
               swtpm_setup --tpm2 --tpmstate "dir=$TPM_STATE" --create-ek-cert --create-platform-cert --lock-nvram
             fi
