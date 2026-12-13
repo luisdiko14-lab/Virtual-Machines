@@ -33,7 +33,7 @@ on:
         default: "1280x720"
         options: ["1280x720", "1920x1080"]
       disk_gb:
-        description: "Windows C: size in GiB (1024 GiB = 1 TiB). A separate sparse 1 PB virtual USB disk is attached as E:."
+        description: "Windows C: size in GiB. Also attaches a separate 512 GiB Windows 11 disk and a sparse 1 PB USB E: disk."
         type: choice
         required: true
         default: "1024"
@@ -485,6 +485,22 @@ jobs:
           qemu-img check "$USB_DISK"
           ACTUAL_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
           [[ "$ACTUAL_BYTES" == "$USB_BYTES" ]] || { echo "::error::The virtual USB disk is not exactly 1 PB."; exit 1; }
+          SECONDARY_DISK="$WORK/windows10-secondary.qcow2"
+          RESTORED_SECONDARY="$RUNNER_TEMP/win10-restore/windows10-secondary.qcow2"
+          SECONDARY_BYTES=549755813888
+          if [[ -s "$RESTORED_SECONDARY" ]] && qemu-img check "$RESTORED_SECONDARY"; then
+            RESTORED_SECONDARY_BYTES="$(qemu-img info --output=json "$RESTORED_SECONDARY" | jq -r '."virtual-size"')"
+            if [[ "$RESTORED_SECONDARY_BYTES" == "$SECONDARY_BYTES" ]]; then
+              cp "$RESTORED_SECONDARY" "$SECONDARY_DISK"
+              echo "Restored the separate 512 GiB Windows 11 disk and its data."
+            fi
+          fi
+          if [[ ! -s "$SECONDARY_DISK" ]]; then
+            qemu-img create -f qcow2 -o preallocation=off "$SECONDARY_DISK" "$SECONDARY_BYTES"
+            echo "Created a separate sparse 512 GiB QCOW2 disk for Windows 11."
+          fi
+          qemu-img check "$SECONDARY_DISK"
+          [[ "$(qemu-img info --output=json "$SECONDARY_DISK" | jq -r '."virtual-size"')" == "$SECONDARY_BYTES" ]] || { echo "::error::Windows 11 disk is not exactly 512 GiB."; exit 1; }
           echo "QCOW2 stores only written blocks; physical usage is limited by the runner's real disk."
           ls -lh "$USB_DISK"
           du -h "$USB_DISK"
@@ -738,9 +754,19 @@ jobs:
               "wcm": "http://schemas.microsoft.com/WMIConfig/2002/State",
           }
           root = ET.parse(path).getroot()
-          setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
+raw_xml = Path(path).read_text(encoding="utf-8")
+           if any(ch in raw_xml for ch in ("\\u200b", "\\u200c", "\\u200d", "\\ufeff")):
+               raise SystemExit("Unattended XML contains invisible Unicode formatting characters.")
+           root = ET.parse(path).getroot()          setup = root.find(".//u:settings[@pass='windowsPE']/u:component[@name='Microsoft-Windows-Setup']", ns)
           if setup is None:
               raise SystemExit("Missing Microsoft-Windows-Setup component.")
+           image_install = setup.find("u:ImageInstall/u:OSImage", ns)
+           metadata = image_install.find("u:InstallFrom/u:MetaData", ns) if image_install is not None else None
+           if metadata is None or metadata.findtext("u:Key", default="", namespaces=ns) != "/IMAGE/INDEX":
+               raise SystemExit("ImageInstall must contain valid InstallFrom/MetaData selecting /IMAGE/INDEX.")
+           image_index = metadata.findtext("u:Value", default="", namespaces=ns)
+           if not image_index.isdigit() or int(image_index) < 1:
+               raise SystemExit("InstallFrom MetaData image index must be a positive integer.")
           names = [child.tag.rsplit("}", 1)[-1] for child in setup]
           if names.index("DiskConfiguration") > names.index("ImageInstall"):
               raise SystemExit("DiskConfiguration must precede ImageInstall in Microsoft-Windows-Setup.")
@@ -790,6 +816,8 @@ jobs:
           local_account = shell_setup.find("u:UserAccounts/u:LocalAccounts/u:LocalAccount", ns)
           if local_account is None:
               raise SystemExit("Missing oobeSystem local CloudUser account.")
+           if local_account.findtext("u:Name", default="", namespaces=ns) != "CloudUser":
+               raise SystemExit("LocalAccount must use the schema-valid <Name>CloudUser</Name> element.")
           account_names = [child.tag.rsplit("}", 1)[-1] for child in local_account]
           if account_names != ["Password", "DisplayName", "Group", "Name"]:
               raise SystemExit("Invalid LocalAccount child order; expected Password, DisplayName, Group, Name.")
@@ -922,6 +950,9 @@ jobs:
             echo "No optional data disk is attached; Windows continues with C: only."
           fi
           # VirtIO-Net is the high-performance guest adapter; E1000 is retained for
+          [[ -s "$WORK/windows10-secondary.qcow2" ]] || { echo "::error::512 GiB Windows 11 disk is missing."; exit 1; }
+          QEMU_ARGS+=(-drive "file=$WORK/windows10-secondary.qcow2,format=qcow2,if=ide,index=1")
+          echo "Attached the separate 512 GiB Windows 11 disk as a fixed second disk."
           # out-of-box Windows compatibility. Some distro QEMU builds do not ship
           # an ixgbe device, so only attach a third adapter when its model exists.
           if [[ -s "$WORK/virtio-win.iso" ]]; then
@@ -1017,6 +1048,17 @@ jobs:
           <body><header><strong>Windows 10</strong><button id="fullscreen" type="button">⛶ Fullscreen</button><audio id="vm-audio" controls preload="none"></audio><span id="hint">Press Play to hear VM audio.</span></header><iframe title="Windows 10 desktop" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;path=websockify"></iframe><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script><script>(()=>{const a=document.getElementById('vm-audio'),hint=document.getElementById('hint'),u='/audio/live.m3u8';if('__AUDIO_ENABLED__'!=='true'){hint.textContent='VM audio is unavailable on this runner; the desktop is still available.';}else if(a.canPlayType('application/vnd.apple.mpegurl')){a.src=u;}else if(window.Hls&&Hls.isSupported()){const h=new Hls({liveSyncDurationCount:3});h.loadSource(u);h.attachMedia(a);}else{hint.textContent='This browser cannot play the live audio stream.';}const fs=document.getElementById('fullscreen');if('__PREFER_FULLSCREEN__'==='true')fs.classList.add('preferred');fs.addEventListener('click',async()=>{try{if(document.fullscreenElement){await document.exitFullscreen();}else if(document.documentElement.requestFullscreen){await document.documentElement.requestFullscreen();}else{hint.textContent='Fullscreen is unavailable in this browser; use the noVNC fullscreen control.';}}catch(e){hint.textContent='Fullscreen was blocked by the browser; tap the noVNC fullscreen control instead.';}});})();</script></body></html>
           HTML
           sudo sed -i "s/__AUDIO_ENABLED__/$AUDIO_ENABLED/g; s/__PREFER_FULLSCREEN__/$FULLSCREEN/g" "$NOVNC_WEB_DIR/index.html"
+           python3 - "$NOVNC_WEB_DIR/index.html" <<'PY'
+           import sys
+           from pathlib import Path
+           html = Path(sys.argv[1]).read_text(encoding="utf-8")
+           if any(ch in html for ch in ("\\u200b", "\\u200c", "\\u200d", "\\ufeff")):
+               raise SystemExit("Generated browser HTML contains invisible Unicode formatting characters.")
+           for tag in ("<title>", "</title>", '<span id="hint">', "</span>"):
+               if tag not in html:
+                   raise SystemExit(f"Generated browser HTML is missing valid {tag} markup.")
+           print("Generated browser HTML tags and Unicode characters validated.")
+           PY
           echo "Starting the Cloudflare Quick Tunnel."
           CLOUDFLARED="$RUNNER_TEMP/cloudflared"
           if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$CLOUDFLARED"; then
@@ -1150,19 +1192,22 @@ jobs:
 
           [[ -s "$WORK/windows10.qcow2" ]] || { echo "::error::Windows C: disk is missing."; exit 1; }
           [[ -s "$WORK/windows10-data.qcow2" ]] || { echo "::error::Persistent USB disk is missing."; exit 1; }
+           [[ -s "$WORK/windows10-secondary.qcow2" ]] || { echo "::error::512 GiB Windows 11 disk is missing."; exit 1; }
           echo "Creating a compact, point-in-time C: disk snapshot..."
           qemu-img convert -p -f qcow2 -O qcow2 -c -S 4k "$WORK/windows10.qcow2" "$SNAPSHOT_DIR/windows10.qcow2"
           echo "Creating a compact, point-in-time 1 PB USB disk snapshot..."
           qemu-img convert -p -f qcow2 -O qcow2 -c -S 4k "$WORK/windows10-data.qcow2" "$SNAPSHOT_DIR/windows10-data.qcow2"
+           qemu-img convert -p -f qcow2 -O qcow2 -c -S 4k "$WORK/windows10-secondary.qcow2" "$SNAPSHOT_DIR/windows10-secondary.qcow2"
           qemu-img check "$SNAPSHOT_DIR/windows10.qcow2"
           qemu-img check "$SNAPSHOT_DIR/windows10-data.qcow2"
+           qemu-img check "$SNAPSHOT_DIR/windows10-secondary.qcow2"
 
           [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::Secure Boot UEFI variables are missing."; exit 1; }
           cp "$WORK/OVMF_VARS.fd" "$SNAPSHOT_DIR/OVMF_VARS.fd"
           [[ -d "$WORK/tpm-state" ]] || { echo "::error::TPM 2.0 state directory is missing."; exit 1; }
           cp -a "$WORK/tpm-state" "$SNAPSHOT_DIR/tpm-state"
 
-          (cd "$SNAPSHOT_DIR" && zip -1 -q -r "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 windows10-data.qcow2 OVMF_VARS.fd tpm-state)
+          (cd "$SNAPSHOT_DIR" && zip -1 -q -r "$RUNNER_TEMP/windows10-disk.zip" windows10.qcow2 windows10-data.qcow2 windows10-secondary.qcow2 OVMF_VARS.fd tpm-state)
           test -s "$RUNNER_TEMP/windows10-disk.zip"
           echo "Installation-complete snapshot is ready: $RUNNER_TEMP/windows10-disk.zip"
           echo "The Windows guest will now resume; the browser session and remaining workflow steps continue."
@@ -1328,6 +1373,14 @@ jobs:
             qemu-img check "$RUNNER_TEMP/win10/windows10-data.qcow2"
             cp "$RUNNER_TEMP/win10/windows10-data.qcow2" "$SNAPSHOT_DIR/windows10-data.qcow2"
             SNAPSHOT_FILES+=(windows10-data.qcow2)
+           if [[ -s "$RUNNER_TEMP/win10/windows10-secondary.qcow2" ]]; then
+             qemu-img check "$RUNNER_TEMP/win10/windows10-secondary.qcow2"
+             cp "$RUNNER_TEMP/win10/windows10-secondary.qcow2" "$SNAPSHOT_DIR/windows10-secondary.qcow2"
+             SNAPSHOT_FILES+=(windows10-secondary.qcow2)
+           else
+             echo "::error::512 GiB Windows 11 disk is missing; refusing to save an incomplete VM state."
+             exit 1
+           fi
           else
             echo "::error::Persistent 1 PB USB image is missing; refusing to save an incomplete VM state."
             exit 1
