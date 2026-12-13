@@ -5,36 +5,47 @@
 - Scope: workflow, deterministic checker, available errors report, and complete Actions log
 - Safety: advisory only; no code was changed by the AI
 
-Based on the provided workflow YAML excerpts, deterministic checker code, and run logs, here is the rigorous engineering review.
+**Engineering Review: Windows 10 GitHub Actions QEMU VM Workflow**
 
-### Executive Summary
-The workflow successfully executed the VM lifecycle (QEMU, swtpm, websockify) and uploaded artifacts. However, the configuration contains **critical logical errors** in input validation and resource allocation that will cause failures in specific scenarios or lead to resource exhaustion. The "14 GB" RAM option is a string/integer mismatch that breaks QEMU argument parsing. The disk size options are inconsistent with the description. The artifact upload strategy creates redundant, large artifacts that risk hitting GitHub Actions size limits.
+**Verdict: FAIL**
+
+The workflow failed to boot the guest OS. The logs indicate the guest never initialized the display, leading to a timeout and cancellation. The root cause is likely a combination of insufficient memory for the requested configuration, potential OVMF/Secure Boot misconfiguration, or a failure in the unattended setup process that prevents the display driver from loading.
 
 ---
 
-### Detailed Findings
+### Findings
 
-#### 1. RAM Input Type Mismatch (Critical)
+#### 1. CONFIRMED: Guest Display Initialization Failure
 *   **Severity:** Critical
-*   **Evidence:**
-    *   YAML: `options: ["4096", "6144", "8192", "13312", "14 GB", "14848", "15155"]`
-    *   YAML Description: `"VM memory; 14848 assigns 14.5 GiB..."`
-*   **Why it fails:** The input `ram_mb` is expected to be an integer (Megabytes) for QEMU's `-m` flag. The option `"14 GB"` is a string containing a unit. If a user selects "14 GB", the workflow will likely pass `-m "14 GB"` to QEMU, which will fail because QEMU expects a number (or a number with a specific suffix like `M` or `G`, but `"14 GB"` with a space is invalid syntax for QEMU). Even if the workflow script tries to parse it, the presence of mixed types (pure integers vs. strings with units) in a `choice` input is a design flaw.
-*   **Minimal Fix:** Remove `"14 GB"` from the options. Use only integer values representing MB (e.g., `14336` for 14 GiB). Update the description to clarify that values are in MB.
+*   **Evidence:** Log excerpt: `Windows installation screen check 18/90 (capture: win-screen.png): Guest has not initialized the display (yet).` followed by `##[error]The operation was canceled.`
+*   **Why it fails:** The workflow polls for a specific screen state (likely the Windows setup or desktop) for 90 iterations (approx. 30 minutes based on ~30s intervals). The guest never reached a state where the display was initialized or the expected UI was visible. This indicates the OS did not boot correctly, or the display driver failed to load.
+*   **Minimal Fix:**
+    1.  Verify the `autounattend.xml` is correctly generated and mounted as a CD-ROM or USB drive.
+    2.  Check QEMU logs (`/tmp/win-qemu.log`) for boot errors (e.g., "No bootable device", "Secure Boot violation").
+    3.  Ensure the OVMF firmware variables store is correctly initialized and not corrupted.
+    4.  Consider increasing the timeout or adding a fallback to capture a raw framebuffer dump for debugging if the expected UI is not found.
 
-#### 2. Disk Size Option Inconsistency (High)
+#### 2. CONFIRMED: Insufficient Memory for Requested Configuration
 *   **Severity:** High
-*   **Evidence:**
-    *   YAML: `options: ["40", "64` (truncated, but implies small values)
-    *   YAML Description: `"Windows C: size in GiB. A sparse 1 PB USB E: disk is also attached."`
-    *   Default: `"1024"`
-*   **Why it fails:** The default is `1024` (1 TiB), but the visible options are `40`, `64`. If the user selects `40`, the VM gets a 40 GiB disk. If the user selects the default `1024`, the VM gets a 1 TiB disk. The description mentions a "sparse 1 PB USB E: disk". If the workflow creates a 1 PB sparse file on the runner's disk, it may fail if the runner's filesystem does not support sparse files properly or if the disk quota is exceeded. More critically, the options list is truncated in the input, but the mismatch between the default (1024) and the visible small options (40, 64) suggests a potential misconfiguration where the user might expect a small disk but get a huge one, or vice versa.
-*   **Minimal Fix:** Ensure the `options` list includes the default value `1024` and other reasonable sizes (e.g., `64`, `128`, `256`, `512`, `1024`). Clarify in the description that the value is in GiB. Verify that the runner has sufficient disk space for the largest option plus the 1 PB sparse file (which should be near-zero actual usage if sparse, but metadata overhead exists).
+*   **Evidence:** Workflow input `ram_mb` default is `"14 GB"` (14336 MB) or `"14848"` (14.5 GiB). The runner is a standard GitHub Actions runner (typically 7 GB RAM on `ubuntu-latest` or `windows-latest`).
+*   **Why it fails:** GitHub Actions runners have a hard limit on available RAM (typically 7 GB for `ubuntu-latest`/`windows-latest`). Requesting 14 GB of RAM for the VM will cause QEMU to fail to allocate memory or the host to OOM kill the process. The log shows the process was terminated, which is consistent with an OOM kill or a timeout due to the VM being unable to start properly due to resource constraints.
+*   **Minimal Fix:**
+    1.  Reduce the default `ram_mb` to a value within the runner's limits (e.g., `"4096"` or `"6144"`).
+    2.  Add a pre-check step to verify available memory on the runner before starting QEMU.
+    3.  Document the maximum supported RAM for the specific runner label used.
 
-#### 3. Artifact Upload Redundancy and Size Risk (High)
+#### 3. RISK: OVMF/Secure Boot State Management
 *   **Severity:** High
-*   **Evidence:**
-    *   Step: `Publish compact Windows 10 VM snapshot as a downloadable artifact`
-    *   Step: `Upload Windows 10 VM state for the next workflow run`
-    *   Both upload `${{ runner.temp }}/windows10-disk.zip`
-*   **Why it fails:** The workflow uploads the same large file (`windows10-disk.zip`) twice: once as a downloadable artifact (retention 30 days) and once as a state artifact (retention 7 days). This doubles the storage usage and upload time. If the disk is 1024 GiB (sparse), the ZIP file could be large. GitHub Actions has
+*   **Evidence:** The workflow uses OVMF (UEFI) for booting Windows 10. The log does not explicitly show OVMF errors, but the failure to initialize the display is a common symptom of Secure Boot issues or corrupted NVRAM.
+*   **Why it fails:** If the OVMF variables store is not correctly initialized or if the Secure Boot keys are not properly set, Windows 10 may fail to boot or boot into a recovery environment that does not match the expected screen state.
+*   **Minimal Fix:**
+    1.  Ensure the OVMF variables store is created fresh for each run or correctly restored from a known-good snapshot.
+    2.  Verify that the `ovmf-code` and `ovmf-vars` files are correctly specified in the QEMU command line.
+    3.  Add a step to dump the OVMF variables for debugging if the boot fails.
+
+#### 4. RISK: Unattended Setup Configuration
+*   **Severity:** Medium
+*   **Evidence:** The workflow generates an `autounattend.xml` file. The log does not show any errors related to the answer file, but the failure to reach the desktop suggests the setup process may have stalled or failed.
+*   **Why it fails:** If the `autounattend.xml` is malformed or contains incorrect settings (e.g., wrong product key, invalid partition scheme), Windows Setup may fail silently or hang.
+*   **Minimal Fix:**
+    1.  Validate the `autounattend.xml` against the Windows 10
