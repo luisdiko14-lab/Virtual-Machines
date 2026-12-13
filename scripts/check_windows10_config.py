@@ -291,6 +291,7 @@ def main() -> None:
         ("Bash run-block syntax", validate_bash_run_blocks),
         ("generated disk XML", validate_generated_disk_xml),
         ("runtime contracts", validate_runtime_contracts),
+        ("Bash syntax", validate_bash_run_blocks),
     ):
         try:
             validator(workflow)
