@@ -990,16 +990,11 @@ jobs:
               exit 1
             }
             if [[ ! -s "$TPM_STATE/tpm2-00.permall" ]]; then
-              # swtpm_setup takes a plain directory (or dir://PATH) here. The
-              # "dir=PATH" form is only valid for `swtpm socket --tpmstate`; passing it
-              # to swtpm_setup makes it stat() a literal "dir=/..." path and fail.
-              if ! swtpm_setup --tpm2 --tpm-state "$TPM_STATE" --create-ek-cert --create-platform-cert --lock-nvram; then
-                echo "::warning::swtpm_setup could not create EK/platform certificates; retrying without certificates."
-                rm -rf "$TPM_STATE"
-                mkdir -p "$TPM_STATE"
-                chmod 700 "$TPM_STATE"
-                swtpm_setup --tpm2 --tpm-state "$TPM_STATE" --lock-nvram
-              fi
+              # Windows 10 needs a functional local TPM 2.0, not an attestation
+              # certificate authority. Initialize directly without optional EK/
+              # platform certificate creation so swtpm_localca cannot fail on
+              # hosted-runner CA permissions and force a noisy second attempt.
+              swtpm_setup --tpm2 --tpm-state "$TPM_STATE" --lock-nvram
             fi
             rm -f "$TPM_SOCKET"
             swtpm socket --tpm2 --tpmstate "dir=$TPM_STATE" --ctrl "type=unixio,path=$TPM_SOCKET" --daemon
@@ -1012,17 +1007,17 @@ jobs:
             UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm,smm=on -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" "${TPM_ARGS[@]}")
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
               echo "Booting restored 1 TiB GPT/UEFI Windows installation."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             else
               echo "Booting Windows Setup in UEFI mode for the 1 TiB C: disk."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             fi
           elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Booting the restored Windows installation directly from its virtual disk."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           else
             echo "Booting Windows Setup from the installation ISO."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -vga std "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
           if [[ -s "$WORK/windows10-data.qcow2" ]]; then
             QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows10-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
@@ -1191,7 +1186,18 @@ jobs:
           set -euo pipefail
           [[ -S /tmp/win-monitor.sock ]] || { echo "::error::QEMU monitor socket is missing."; exit 1; }
           echo "Starting the Windows guest now that the Cloudflare URL is reachable and verified."
-          printf 'cont\n' | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null
+          # Confirm the monitor accepted the resume command; a connected VNC
+          # socket alone does not prove that the guest has actually started.
+          MONITOR_STATUS="$( { printf 'cont\ninfo status\n'; sleep 0.2; } | timeout 5 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock 2>&1 || true )"
+          printf '%s\n' "$MONITOR_STATUS"
+          if ! grep -Eiq 'VM status: running|status=running' <<<"$MONITOR_STATUS"; then
+            echo "::error::QEMU did not confirm that the Windows guest is running after the cont command."
+            echo "QEMU process:"
+            ps -fp "$(cat /tmp/win-qemu.pid)" || true
+            echo "QEMU stderr:"
+            tail -100 /tmp/win-qemu.log || true
+            exit 1
+          fi
           if [[ ! -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Sending brief early Enter keypresses to catch the Windows DVD boot prompt..."
             for key_attempt in $(seq 1 14); do
@@ -1241,6 +1247,14 @@ jobs:
               fi
             else
               echo "Waiting for Windows display output ($attempt/90)..."
+              if [[ "$attempt" == "1" || "$attempt" == "3" ]]; then
+                echo "QEMU monitor status and display diagnostics:"
+                { printf 'info status\ninfo vnc\ninfo pci\n'; sleep 0.2; } | timeout 8 socat -T 2 - UNIX-CONNECT:/tmp/win-monitor.sock 2>&1 || true
+                echo "QEMU stderr:"
+                tail -80 /tmp/win-qemu.log || true
+                echo "VNC/websockify process state:"
+                ps -fp "$(cat /tmp/win-qemu.pid)" "$(cat /tmp/win-websockify.pid)" || true
+              fi
             fi
             sleep 30
           done
