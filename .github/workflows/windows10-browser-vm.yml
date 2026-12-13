@@ -236,7 +236,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf swtpm swtpm-tools wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg; then
               installed=1
               break
             fi
@@ -445,11 +445,9 @@ jobs:
             if [[ -f "$candidate" ]]; then IMAGE_FILE="$candidate"; break; fi
           done
           [[ -n "$IMAGE_FILE" ]] || { echo "::error::The ISO does not contain sources/install.wim or install.esd."; exit 1; }
-          if [[ "$DISK_GB" == "1024" ]]; then
-            EFI_BOOT_FILE="$(find /mnt/win10iso -type f -ipath '*/efi/boot/bootx64.efi' -print -quit)"
-            [[ -n "$EFI_BOOT_FILE" ]] || { echo "::error::The selected Windows ISO has no x64 UEFI bootloader (EFI/BOOT/BOOTX64.EFI). Choose a UEFI-capable Windows 10 x64 ISO."; exit 1; }
-            echo "Verified Windows UEFI bootloader: $EFI_BOOT_FILE"
-          fi
+          EFI_BOOT_FILE="$(find /mnt/win10iso -type f -ipath '*/efi/boot/bootx64.efi' -print -quit)"
+          [[ -n "$EFI_BOOT_FILE" ]] || { echo "::error::The selected Windows ISO has no x64 UEFI bootloader (EFI/BOOT/BOOTX64.EFI). Secure Boot requires a UEFI-capable Windows 10 x64 ISO."; exit 1; }
+          echo "Verified Windows UEFI bootloader: $EFI_BOOT_FILE"
           WIMINFO_FILE="$WORK/wiminfo.txt"
           wiminfo "$IMAGE_FILE" > "$WIMINFO_FILE"
           IMAGE_INDEX="$(awk '
@@ -487,7 +485,7 @@ jobs:
           export PULSE_SINK=vm_audio
           mkdir -p "$WORK"
           RESTORED_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
-          WINDOWS_UEFI_MODE=false
+          WINDOWS_UEFI_MODE=true
           if [[ -s "$RESTORED_DISK" ]]; then
             echo "Diagnosing restored Windows disk before selecting firmware..."
             qemu-img check "$RESTORED_DISK"
@@ -508,11 +506,8 @@ jobs:
                 echo "Detected GPT + EFI System Partition: selecting OVMF/UEFI."
                 ;;
               dos|mbr)
-                WINDOWS_UEFI_MODE=false
-                ACTIVE_PARTITIONS="$(jq -r '[.partitiontable.partitions[]? | select(.bootable == true)] | length' <<<"$PARTITION_JSON")"
-                echo "MBR active/bootable partitions: $ACTIVE_PARTITIONS"
-                [[ "$ACTIVE_PARTITIONS" -gt 0 ]] || { echo "::error::Restored MBR disk has no active boot partition; SeaBIOS cannot boot a standard Windows MBR installation."; exit 1; }
-                echo "Detected MBR + active partition: selecting SeaBIOS/legacy boot."
+                echo "::error::This saved Windows disk uses legacy MBR/BIOS and cannot provide Secure Boot. Select fresh_install=true once to create a GPT/UEFI installation with Secure Boot and TPM 2.0; your old snapshot remains preserved."
+                exit 1
                 ;;
               *)
                 echo "::error::Restored disk has no recognizable GPT/MBR partition table (label: $PARTITION_LABEL). Disk may be blank or damaged."
@@ -521,16 +516,14 @@ jobs:
             esac
             cleanup_nbd
             trap - EXIT
-          elif [[ "$DISK_GB" == "1024" ]]; then
-            WINDOWS_UEFI_MODE=true
-            echo "Fresh 1 TiB Windows C: + 1 PB USB configuration requires GPT/UEFI."
           else
-            echo "Fresh standard-size disk uses legacy BIOS/MBR installation."
+            WINDOWS_UEFI_MODE=true
+            echo "Fresh Windows installation will use GPT/UEFI with Secure Boot and TPM 2.0 for every selected disk size."
           fi
           echo "WINDOWS_UEFI_MODE=$WINDOWS_UEFI_MODE" >> "$GITHUB_ENV"
           if [[ "$WINDOWS_UEFI_MODE" == "true" ]]; then
-            CODE_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.fd" -print -quit)"
-            [[ -n "$CODE_FD" ]] || { echo "::error::OVMF UEFI code firmware not found."; exit 1; }
+            CODE_FD="$(find /usr/share/OVMF -maxdepth 1 -type f -name "OVMF_CODE_4M.ms.fd" -print -quit)"
+            [[ -n "$CODE_FD" ]] || { echo "::error::Microsoft Secure Boot OVMF code firmware (OVMF_CODE_4M.ms.fd) not found."; exit 1; }
             if [[ -s "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" ]]; then
               cp "$RUNNER_TEMP/win10-restore/OVMF_VARS.fd" "$WORK/OVMF_VARS.fd"
               echo "Restored the saved UEFI NVRAM variables."
@@ -538,7 +531,7 @@ jobs:
               VARS_TEMPLATE="/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
               [[ -s "$VARS_TEMPLATE" ]] || { echo "::error::Microsoft Secure Boot OVMF variable template not found."; exit 1; }
               cp "$VARS_TEMPLATE" "$WORK/OVMF_VARS.fd"
-              echo "::warning::No saved OVMF variables were found; initialized Microsoft Secure Boot defaults. OVMF will use the disk's EFI fallback loader if present."
+              echo "Initialized Microsoft Secure Boot keys and UEFI variables from the Microsoft-enrolled OVMF template."
             fi
             echo "OVMF_CODE_FD=$CODE_FD" >> "$GITHUB_ENV"
           fi
@@ -761,7 +754,21 @@ jobs:
           echo $! >/tmp/win-audio.pid
           if [[ "${WINDOWS_UEFI_MODE:-false}" == "true" ]]; then
             [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::UEFI variable store missing."; exit 1; }
-            UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide")
+            TPM_STATE="$WORK/tpm-state"
+            TPM_SOCKET="/tmp/windows10-swtpm.sock"
+            mkdir -p "$TPM_STATE"
+            if [[ ! -s "$TPM_STATE/tpm2-00.permall" ]]; then
+              swtpm_setup --tpm2 --tpmstate "dir=$TPM_STATE" --create-ek-cert --create-platform-cert --lock-nvram
+            fi
+            rm -f "$TPM_SOCKET"
+            swtpm socket --tpm2 --tpmstate "dir=$TPM_STATE" --ctrl "type=unixio,path=$TPM_SOCKET" --daemon
+            for attempt in $(seq 1 30); do
+              [[ -S "$TPM_SOCKET" ]] && break
+              sleep 1
+            done
+            [[ -S "$TPM_SOCKET" ]] || { echo "::error::TPM 2.0 emulator socket did not become ready."; exit 1; }
+            TPM_ARGS=(-chardev "socket,id=chrtpm,path=$TPM_SOCKET" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0)
+            UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm,smm=on -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" "${TPM_ARGS[@]}")
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
               echo "Booting restored 1 TiB GPT/UEFI Windows installation."
               QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
@@ -1145,6 +1152,10 @@ jobs:
           if [[ -s "$RUNNER_TEMP/win10/OVMF_VARS.fd" ]]; then
             cp "$RUNNER_TEMP/win10/OVMF_VARS.fd" "$SNAPSHOT_DIR/OVMF_VARS.fd"
             SNAPSHOT_FILES+=(OVMF_VARS.fd)
+          fi
+          if [[ -d "$RUNNER_TEMP/win10/tpm-state" ]]; then
+            cp -a "$RUNNER_TEMP/win10/tpm-state" "$SNAPSHOT_DIR/tpm-state"
+            echo "Saved TPM 2.0 persistent state with the Windows VM snapshot."
           fi
           echo "The 1 PB USB remains sparse inside QCOW2; only blocks actually written are stored in the snapshot."
           (cd "$SNAPSHOT_DIR" && zip -1 -q "$RUNNER_TEMP/windows10-disk.zip" "${SNAPSHOT_FILES[@]}")
