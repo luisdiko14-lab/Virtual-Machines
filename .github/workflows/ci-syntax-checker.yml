@@ -82,10 +82,18 @@ jobs:
             echo "No YAML files found."
             exit 0
           fi
+          failures=0
           for file in "${files[@]}"; do
             echo "Checking YAML: $file"
-            ruby -e 'require "yaml"; YAML.parse_file(ARGV.fetch(0))' "$file"
+            if ! ruby -e 'require "yaml"; YAML.parse_file(ARGV.fetch(0))' "$file"; then
+              echo "::error file=$file::YAML syntax validation failed"
+              failures=$((failures + 1))
+            fi
           done
+          if (( failures > 0 )); then
+            echo "::error::$failures YAML file(s) failed syntax validation."
+            exit 1
+          fi
           echo "YAML syntax passed for ${#files[@]} file(s)."
 
       - name: Check Windows 10 workflow and launcher consistency
