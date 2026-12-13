@@ -112,7 +112,7 @@ def validate_bash_run_blocks(workflow: str) -> None:
                     break
                 body.append(line[10:] if line.startswith(" " * 10) else line)
                 cursor += 1
-            blocks.append((start + 1, textwrap.dedent("\\n".join(body)) + "\\n"))
+            blocks.append((start + 1, textwrap.dedent("\n".join(body)) + "\n"))
             index = cursor
         else:
             index += 1
