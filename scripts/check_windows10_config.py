@@ -203,7 +203,10 @@ def validate_generated_disk_xml(workflow: str) -> None:
 def validate_runtime_contracts(workflow: str) -> None:
     """Catch cross-step wiring errors before spending runner time on a VM boot."""
     required = {
-        "KVM check": "[[ -e /dev/kvm ]]",
+        "automatic QEMU accelerator detection": "QEMU_ACCEL=tcg",
+        "KVM capability probe": "-machine pc,accel=kvm -cpu host",
+        "TCG CPU fallback": "QEMU_CPU=max",
+        "persist selected accelerator": '"QEMU_ACCEL=$QEMU_ACCEL" >> "$GITHUB_ENV"',
         "ISO redirect validation": "EFFECTIVE_ISO_HOST",
         "Pro edition selection": 'image_name == "Windows 10 Pro"',
         "WIM/ESD payload check": "sources/install.wim",
@@ -272,8 +275,8 @@ def validate_runtime_contracts(workflow: str) -> None:
         fail("local TPM setup must not depend on optional swtpm_localca certificate-authority permissions")
     if re.search(r"(?i)(?:windows10-secondary\.qcow2|SECONDARY_DISK|512 GiB Windows 11)", workflow):
         fail("Windows 10 must not create, attach, restore, or snapshot the separate Windows 11 disk")
-    if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=kvm" not in workflow:
-        fail("QEMU must attach the USB data disk and use KVM acceleration")
+    if "usb-storage,drive=usbdata,removable=on" not in workflow or "accel=$QEMU_ACCEL" not in workflow:
+        fail("QEMU must attach the USB data disk and use the automatically selected KVM/TCG accelerator")
     if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
         fail("UEFI boot must use OVMF code and persistent NVRAM variables")
     # Verify distro-compatible Secure Boot firmware discovery, Microsoft keys,
