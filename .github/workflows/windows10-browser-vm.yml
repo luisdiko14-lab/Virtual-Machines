@@ -734,8 +734,8 @@ jobs:
               <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
               <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><ProtectYourPC>3</ProtectYourPC></OOBE>
-                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Password><Value></Value><PlainText>true</PlainText></Password><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Name>CloudUser</Name></LocalAccount></LocalAccounts></UserAccounts>
-                <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Password><Value>123</Value><PlainText>true</PlainText></Password><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Name>CloudUser</Name></LocalAccount></LocalAccounts></UserAccounts>
+                <AutoLogon><Password><Value>123</Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
                 $FIRST_LOGON_COMMANDS
               </component>
             </settings>
@@ -818,6 +818,8 @@ jobs:
               raise SystemExit("Missing oobeSystem local CloudUser account.")
           if local_account.findtext("u:Name", default="", namespaces=ns) != "CloudUser":
               raise SystemExit("LocalAccount must use the schema-valid <Name>CloudUser</Name> element.")
+          if local_account.findtext("u:Password/u:Value", default="", namespaces=ns) != "123":
+              raise SystemExit("CloudUser must have the configured default password 123.")
           account_names = [child.tag.rsplit("}", 1)[-1] for child in local_account]
           if account_names != ["Password", "DisplayName", "Group", "Name"]:
               raise SystemExit("Invalid LocalAccount child order; expected Password, DisplayName, Group, Name.")
@@ -826,6 +828,8 @@ jobs:
 
           autologon = shell_setup.find("u:AutoLogon", ns)
           autologon_names = [child.tag.rsplit("}", 1)[-1] for child in autologon]
+          if autologon is None or autologon.findtext("u:Password/u:Value", default="", namespaces=ns) != "123":
+              raise SystemExit("AutoLogon password must match CloudUser's default password 123.")
           if autologon_names != ["Password", "Enabled", "LogonCount", "Username"]:
               raise SystemExit("Invalid AutoLogon child order.")
 
