@@ -756,6 +756,11 @@ jobs:
             [[ -s "$WORK/OVMF_VARS.fd" ]] || { echo "::error::UEFI variable store missing."; exit 1; }
             TPM_STATE="$WORK/tpm-state"
             TPM_SOCKET="/tmp/windows10-swtpm.sock"
+            RESTORED_TPM_STATE="$RUNNER_TEMP/win10-restore/tpm-state"
+            if [[ -d "$RESTORED_TPM_STATE" ]]; then
+              cp -a "$RESTORED_TPM_STATE/." "$TPM_STATE/" 2>/dev/null || true
+              echo "Restored persistent TPM 2.0 state from the saved Windows VM."
+            fi
             mkdir -p "$TPM_STATE"
             if [[ ! -s "$TPM_STATE/tpm2-00.permall" ]]; then
               swtpm_setup --tpm2 --tpmstate "dir=$TPM_STATE" --create-ek-cert --create-platform-cert --lock-nvram
