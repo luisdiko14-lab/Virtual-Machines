@@ -283,7 +283,7 @@ jobs:
           if [[ -e /dev/kvm ]]; then
             sudo chmod 0666 /dev/kvm || true
             if [[ -r /dev/kvm && -w /dev/kvm ]] && \
-              printf '{"execute":"quit"}\\n' | timeout 8 qemu-system-x86_64 \
+              printf '{"execute":"quit"}\n' | timeout 8 qemu-system-x86_64 \
                 -machine pc,accel=kvm -cpu host -S -display none -nodefaults \
                 -no-user-config -monitor none -serial none -parallel none -qmp stdio \
                 >/tmp/win-kvm-probe.log 2>&1; then
