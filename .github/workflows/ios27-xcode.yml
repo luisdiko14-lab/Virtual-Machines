@@ -132,6 +132,29 @@ jobs:
           echo "Simulator $SIMULATOR_DEVICE is booted and ready for Screen Sharing."
           echo "SIMULATOR_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
 
+      - name: Launch interactive iOS Simulator window
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.resources.outputs.simulator_udid }}
+        run: |
+          set -euo pipefail
+          # Open the graphical Simulator app attached to the already-booted device.
+          open -a Simulator --args -CurrentDeviceUDID "$SIMULATOR_UDID"
+          sleep 5
+          if ! pgrep -x Simulator >/dev/null; then
+            echo "::error::The Simulator application did not stay open."
+            exit 1
+          fi
+          {
+            echo
+            echo "### Interactive controls"
+            echo
+            echo "- Click/tap: use a mouse click or touchscreen tap in the phone display."
+            echo "- Swipe/drag: drag across the display to perform supported single-finger gestures."
+            echo "- Keyboard: type into the focused simulator."
+            echo "- Multi-touch gestures and hardware-only features may not be available through a single-pointer browser VNC session."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Configure macOS Screen Sharing without dispatch credentials
         shell: bash
         run: |
