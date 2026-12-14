@@ -24,7 +24,7 @@ concurrency:
 jobs:
   ios27-web-phone:
     name: Start iOS 27 Web Phone
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 360
 
     steps:
@@ -44,10 +44,10 @@ jobs:
           case "$ARCH" in
             x86_64)
               PROFILE="Standard (Intel)"
-              TARGET_RAM_GB=14
-              TARGET_CORES=4
-              MIN_HOST_RAM_GB=14
-              MIN_HOST_CORES=4
+              TARGET_RAM_GB=10
+              TARGET_CORES=3
+              MIN_HOST_RAM_GB=10
+              MIN_HOST_CORES=3
               ;;
             arm64)
               PROFILE="Apple Silicon"
@@ -113,6 +113,7 @@ jobs:
           sudo xcodebuild -license accept
 
       - name: Boot the selected iOS 27 iPhone
+        id: boot_simulator
         shell: bash
         env:
           SIMULATOR_DEVICE: ${{ inputs.device }}
@@ -131,11 +132,12 @@ jobs:
           xcrun simctl bootstatus "$DEVICE_UDID" -b
           echo "Simulator $SIMULATOR_DEVICE is booted and ready for Screen Sharing."
           echo "SIMULATOR_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
+          echo "simulator_udid=$DEVICE_UDID" >> "$GITHUB_OUTPUT"
 
       - name: Launch interactive iOS Simulator window
         shell: bash
         env:
-          SIMULATOR_UDID: ${{ steps.resources.outputs.simulator_udid }}
+          SIMULATOR_UDID: ${{ steps.boot_simulator.outputs.simulator_udid }}
         run: |
           set -euo pipefail
           # Open the graphical Simulator app attached to the already-booted device.
