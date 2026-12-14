@@ -13,15 +13,6 @@ on:
           - iPhone 17
           - iPhone Air
         default: iPhone 18 Pro
-      vnc_username:
-        description: VNC username (noVNC legacy VNC authentication uses the password only)
-        required: true
-        type: string
-        default: runner
-      vnc_password:
-        description: Your VNC password (maximum 8 characters; masked in logs)
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -141,34 +132,16 @@ jobs:
           echo "Simulator $SIMULATOR_DEVICE is booted and ready for Screen Sharing."
           echo "SIMULATOR_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
 
-      - name: Configure macOS Screen Sharing
+      - name: Configure macOS Screen Sharing without dispatch credentials
         shell: bash
-        env:
-          VNC_USERNAME: ${{ inputs.vnc_username }}
-          VNC_PASSWORD: ${{ inputs.vnc_password }}
         run: |
           set -euo pipefail
-          # Mask the supplied value before any command can accidentally print it.
-          echo "::add-mask::$VNC_PASSWORD"
-          if [[ -z "$VNC_USERNAME" ]]; then
-            echo "::error::Enter a VNC username in the workflow dispatch form."
-            exit 1
-          fi
-          if [[ -z "$VNC_PASSWORD" ]]; then
-            echo "::error::Enter a VNC password in the workflow dispatch form."
-            exit 1
-          fi
-          if [[ "${#VNC_PASSWORD}" -gt 8 ]]; then
-            echo "::error::VNC password must be 8 characters or fewer for macOS legacy VNC."
-            exit 1
-          fi
-          # macOS legacy VNC authentication does not transmit a username;
-          # the username input is retained as the requested connection label.
-          echo "VNC username label: $VNC_USERNAME"
           ARD="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
           sudo "$ARD" -activate
-          sudo "$ARD" -configure -access -on -users runner -privs -all
-          sudo "$ARD" -configure -clientopts -setvnclegacy -vnclegacy yes -setvncpw "$VNC_PASSWORD"
+          # Allow all local users and grant all Screen Sharing privileges.
+          sudo "$ARD" -configure -allowAccessFor -allUsers -privs -all
+          # Do not set a legacy VNC password or require permission prompts.
+          sudo "$ARD" -configure -clientopts -setvnclegacy -vnclegacy no -setreqperm -reqperm no
           sudo "$ARD" -restart -agent
 
       - name: Install browser VNC bridge and Cloudflare Tunnel
@@ -239,7 +212,7 @@ jobs:
                 echo
                 echo "**$TUNNEL_URL/vnc.html?autoconnect=1**"
                 echo
-                echo "VNC password: use the password entered when dispatching this workflow. Legacy noVNC VNC authentication uses the password only; the username input is a label."
+                echo "Access is configured for all local users; no VNC username or password is requested by this workflow."
                 echo
                 echo "Keep this workflow running while using the phone. Cancel the run to shut it down."
               } >> "$GITHUB_STEP_SUMMARY"
