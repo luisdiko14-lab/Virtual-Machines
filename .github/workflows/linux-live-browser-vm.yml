@@ -91,7 +91,7 @@ jobs:
           path: /var/cache/apt/archives
           key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/linux-live-browser-vm.yml') }}
           restore-keys: |
-            linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-
+            linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-
             qemu-vnc-apt-${{ runner.os }}-
 
       - name: Install QEMU and browser gateway
@@ -123,7 +123,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /var/cache/apt/archives
-          key: linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-v1
+          key: linux-live-qemu-novnc-${{ runner.os }}-${{ inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-v1
 
       - name: Free runner disk space
         shell: bash
@@ -142,7 +142,7 @@ jobs:
       - name: Cache live ISO
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/linux-live/${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}/system.iso
+          path: ${{ runner.temp }}/linux-live/${{ inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}/system.iso
           key: linux-live-iso-v1-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
 
       - name: Download and validate selected live ISO
@@ -405,6 +405,10 @@ jobs:
             if [[ -z "$URL" ]]; then cat "$TUNNEL_LOG" || true; echo "::error::Cloudflare and tunnl.gg both failed to provide a public URL."; exit 1; fi
             echo "$TUNNEL_PID" >/tmp/linux-live-cloudflared.pid
           fi
+          # Record only the tunnel process that actually supplied the public URL.
+          # Cloudflare success must not require a tunnl.gg PID (and vice versa).
+          [[ -n "$TUNNEL_PROVIDER" && -n "$TUNNEL_PID" ]] || { echo "::error::No active tunnel process was selected."; exit 1; }
+          echo "$TUNNEL_PID" >/tmp/linux-live-active-tunnel.pid
           PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify&show_dot_cursor=true"
           KEYBOARD_URL="$URL/keyboard/"
           echo "PUBLIC_LINUX_LIVE_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
@@ -427,9 +431,13 @@ jobs:
         run: |
           set -euo pipefail
           echo "$DISTRIBUTION live VM is available for $SESSION_MINUTES minutes."
+          for required_pidfile in /tmp/linux-live-qemu.pid /tmp/linux-live-websockify.pid /tmp/linux-live-keyboard-api.pid /tmp/linux-live-active-tunnel.pid; do
+            [[ -s "$required_pidfile" ]] || { echo "::error::Required VM service PID file is missing: $required_pidfile"; exit 1; }
+          done
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/linux-live-qemu.pid /tmp/linux-live-websockify.pid /tmp/linux-live-cloudflared.pid /tmp/linux-live-tunnl-gg.pid /tmp/linux-live-keyboard-api.pid; do
-              kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::VM service stopped: $pidfile"; exit 1; }
+            for pidfile in /tmp/linux-live-qemu.pid /tmp/linux-live-websockify.pid /tmp/linux-live-keyboard-api.pid /tmp/linux-live-active-tunnel.pid; do
+              PID="$(cat "$pidfile")"
+              [[ "$PID" =~ ^[0-9]+$ ]] && kill -0 "$PID" 2>/dev/null || { echo "::error::VM service stopped: $pidfile (PID: ${PID:-missing})"; exit 1; }
             done
             sleep 60
             if (( minute % 5 == 0 )); then
@@ -486,7 +494,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-vm-diagnostics
+          name: ${{ inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}-vm-diagnostics
           path: |
             /tmp/linux-live-qemu.log
             /tmp/linux-live-websockify.log
