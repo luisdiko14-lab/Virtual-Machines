@@ -59,7 +59,7 @@ jobs:
       CPU_CORES: ${{ inputs.cpu_cores || '2' }}
       DISK_GB: ${{ inputs.disk_gb || '32' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
-      VM_ID: ${{ inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}
+      VM_ID: ${{ inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}
       ISO_URL: ${{ inputs.distribution == 'Tiny Core CorePlus' && 'http://tinycorelinux.net/17.x/x86/release/CorePlus-current.iso' || inputs.distribution == 'Tiny Core' && 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/TinyCore-current.iso' || 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/slax-32bit-debian-12.2.0.iso' }}
       SNAPSHOT_BRANCH: ${{ inputs.distribution == 'Tiny Core CorePlus' && 'vm-snapshots-tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'vm-snapshots-tinycore' || 'vm-snapshots-slax' }}
     steps:
@@ -265,11 +265,12 @@ jobs:
           websockify --web="$(dirname "$HTML")" 6081 127.0.0.1:5900 >/tmp/linux-live-websockify.log 2>&1 &
           echo $! >/tmp/linux-live-websockify.pid
           READY=0
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && curl -fsS http://127.0.0.1:6080/keyboard/ >/dev/null; then READY=1; break; fi
-            sleep 1
+          for attempt in $(seq 1 500); do
+            if curl -fsS --max-time 2 http://127.0.0.1:6081/vnc.html >/dev/null; then READY=1; break; fi
+            (( attempt % 30 == 0 )) && echo "Waiting for websockify ($attempt/500)..."
+            sleep 0.333
           done
-          [[ "$READY" == "1" ]] || { cat /tmp/linux-live-websockify.log; echo "::error::noVNC gateway did not become ready."; exit 1; }
+          [[ "$READY" == "1" ]] || { cat /tmp/linux-live-websockify.log; echo "::error::websockify did not become ready after 500 attempts."; exit 1; }
 
       - name: Install full touch keyboard panel
         shell: bash
@@ -325,6 +326,20 @@ jobs:
           NGINX
           sudo nginx -t
           sudo systemctl restart nginx
+          READY=0
+          for attempt in $(seq 1 500); do
+            if curl -fsS --max-time 2 http://127.0.0.1:6080/vnc.html >/dev/null && curl -fsS --max-time 2 http://127.0.0.1:6080/keyboard/ >/dev/null; then READY=1; break; fi
+            if (( attempt % 30 == 0 )); then echo "Gateway not ready ($attempt/500)"; sudo systemctl is-active nginx || true; fi
+            sleep 0.333
+          done
+          if [[ "$READY" != "1" ]]; then
+            sudo nginx -T || true
+            sudo systemctl status nginx --no-pager || true
+            cat /tmp/linux-live-websockify.log /tmp/linux-live-keyboard-api.log 2>/dev/null || true
+            echo "::error::noVNC/nginx gateway did not become ready after 500 attempts."
+            exit 1
+          fi
+          echo "noVNC and keyboard routes are ready."
       - name: Cache Cloudflare Tunnel client
         uses: actions/cache@v4
         with:
@@ -343,42 +358,65 @@ jobs:
           sudo dpkg -i "$CACHE"
           cloudflared --version
 
-      - name: Publish browser VM through Cloudflare Quick Tunnel
+      - name: Publish browser VM through Cloudflare, then tunnl.gg fallback
         shell: bash
         run: |
           set -euo pipefail
           URL=""
           TUNNEL_LOG=""
-          for tunnel_attempt in 1 2 3 4; do
+          TUNNEL_PROVIDER=""
+          for tunnel_attempt in $(seq 1 4); do
             TUNNEL_LOG="/tmp/linux-live-cloudflared-${tunnel_attempt}.log"
-            echo "Starting one Cloudflare Quick Tunnel (attempt $tunnel_attempt/4)."
+            echo "Starting Cloudflare Quick Tunnel (attempt ${tunnel_attempt}/4)."
             cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$TUNNEL_LOG" 2>&1 &
             TUNNEL_PID=$!
             echo "$TUNNEL_PID" >/tmp/linux-live-cloudflared.pid
             for attempt in $(seq 1 45); do
               URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG" | head -1 || true)
-              [[ -n "$URL" ]] && break
+              if [[ -n "$URL" ]] && curl --fail --location --silent --max-time 8 "$URL/vnc.html" -o /dev/null; then TUNNEL_PROVIDER="Cloudflare Quick Tunnel"; break; fi
               if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
               sleep 2
             done
-            [[ -n "$URL" ]] && break
-            cat "$TUNNEL_LOG"
+            [[ -n "$TUNNEL_PROVIDER" ]] && break
+            cat "$TUNNEL_LOG" || true
             kill -INT "$TUNNEL_PID" 2>/dev/null || true
             wait "$TUNNEL_PID" 2>/dev/null || true
-            if (( tunnel_attempt < 4 )); then sleep $((tunnel_attempt*20)); fi
+            URL=""
+            if (( tunnel_attempt < 4 )); then sleep $((tunnel_attempt*10)); fi
           done
-          [[ -n "$URL" ]] || { cat /tmp/linux-live-cloudflared-*.log; echo "::error::Cloudflare did not issue a public URL."; exit 1; }
+          if [[ -z "$TUNNEL_PROVIDER" ]]; then
+            echo "::warning::Cloudflare failed; switching to tunnl.gg SSH reverse tunnel."
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-client
+            mkdir -p "$HOME/.ssh"
+            chmod 700 "$HOME/.ssh"
+            touch "$HOME/.ssh/known_hosts"
+            chmod 600 "$HOME/.ssh/known_hosts"
+            TUNNEL_LOG="/tmp/linux-live-tunnl-gg.log"
+            ssh -n -T -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -R 80:localhost:6080 proxy.tunnl.gg output=json >"$TUNNEL_LOG" 2>&1 &
+            TUNNEL_PID=$!
+            echo "$TUNNEL_PID" >/tmp/linux-live-tunnl-gg.pid
+            for attempt in $(seq 1 90); do
+              URL=$(grep -Eo 'https://[a-zA-Z0-9.-]+\.tunnl\.gg' "$TUNNEL_LOG" | head -1 || true)
+              if [[ -n "$URL" ]]; then TUNNEL_PROVIDER="tunnl.gg"; break; fi
+              if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ -z "$URL" ]]; then cat "$TUNNEL_LOG" || true; echo "::error::Cloudflare and tunnl.gg both failed to provide a public URL."; exit 1; fi
+            echo "$TUNNEL_PID" >/tmp/linux-live-cloudflared.pid
+          fi
           PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify&show_dot_cursor=true"
           KEYBOARD_URL="$URL/keyboard/"
           echo "PUBLIC_LINUX_LIVE_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           READY=0
-          for attempt in $(seq 1 60); do
-            if curl --fail --location --silent --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
-            echo "Public route not ready ($attempt/60); waiting for tunnel DNS."
-            sleep 3
+          for attempt in $(seq 1 500); do
+            if curl --fail --location --silent --max-time 8 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            (( attempt % 30 == 0 )) && echo "Public route not ready ($attempt/500)."
+            sleep 0.333
           done
-          [[ "$READY" == "1" ]] || { cat "$TUNNEL_LOG"; echo "::error::Public VNC route did not become reachable."; exit 1; }
-          echo "::notice title=$DISTRIBUTION browser VM::$PUBLIC_URL"
+          [[ "$READY" == "1" ]] || { cat "$TUNNEL_LOG" || true; echo "::error::Public browser route did not become reachable."; exit 1; }
+          echo "::notice title=$DISTRIBUTION browser VM via $TUNNEL_PROVIDER::$PUBLIC_URL"
+          echo "Tunnel provider: $TUNNEL_PROVIDER"
           echo "Browser desktop: $PUBLIC_URL"
           echo "Touch keyboard (A-Z omitted): $KEYBOARD_URL"
           echo "$KEYBOARD_URL" >> "$GITHUB_STEP_SUMMARY"
@@ -390,7 +428,7 @@ jobs:
           set -euo pipefail
           echo "$DISTRIBUTION live VM is available for $SESSION_MINUTES minutes."
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/linux-live-qemu.pid /tmp/linux-live-websockify.pid /tmp/linux-live-cloudflared.pid /tmp/linux-live-keyboard-api.pid; do
+            for pidfile in /tmp/linux-live-qemu.pid /tmp/linux-live-websockify.pid /tmp/linux-live-cloudflared.pid /tmp/linux-live-tunnl-gg.pid /tmp/linux-live-keyboard-api.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::VM service stopped: $pidfile"; exit 1; }
             done
             sleep 60
@@ -453,5 +491,6 @@ jobs:
             /tmp/linux-live-qemu.log
             /tmp/linux-live-websockify.log
             /tmp/linux-live-cloudflared-*.log
+            /tmp/linux-live-tunnl-gg.log
           if-no-files-found: ignore
           retention-days: 3
