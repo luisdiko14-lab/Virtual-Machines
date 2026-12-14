@@ -173,6 +173,38 @@ def validate_generated_disk_xml(workflow: str) -> None:
             fail("Windows partition 3 must be formatted NTFS and assigned C:")
 
 
+def validate_tunnel_vnc_keyboard_contracts(workflow: str) -> None:
+    """Statically verify the Cloudflare -> noVNC/websockify -> QEMU/VNC path."""
+    contracts = {
+        "Cloudflare client installation": "cloudflared-linux-amd64.deb",
+        "Cloudflare Quick Tunnel command": "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080",
+        "Cloudflare tunnel PID tracking": 'echo "$TUNNEL_PID" >/tmp/win-cloudflared.pid',
+        "Cloudflare trycloudflare URL extraction": r"trycloudflare\\.com",
+        "Cloudflare public URL export": 'echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"',
+        "public keyboard-page route": 'PUBLIC_URL="$URL/keyboard.html"',
+        "public tunnel HTTP readiness check": 'curl -fsSL --max-time 15 "$URL/keyboard.html"',
+        "QEMU process launch": 'qemu-system-x86_64 "${QEMU_ARGS[@]}"',
+        "QEMU PID tracking": 'echo $! >/tmp/win-qemu.pid',
+        "QEMU VNC listener": "-vnc 127.0.0.1:0",
+        "QEMU VNC readiness probe": "'</dev/tcp/127.0.0.1/5900'",
+        "noVNC client discovery": 'find /usr/share -type f -name vnc.html',
+        "websockify bridge to QEMU VNC": 'websockify --web="$NOVNC_ROOT" 6080 127.0.0.1:5900',
+        "websockify PID tracking": 'echo $! >/tmp/win-websockify.pid',
+        "local noVNC HTTP readiness check": "http://127.0.0.1:6080/vnc.html",
+        "custom keyboard page creation": 'cat > "$NOVNC_ROOT/keyboard.html"',
+        "real key-down event": "rfb.sendKey(s,true)",
+        "real key-up event": "rfb.sendKey(s,false)",
+        "keyboard modifier handling": "modifiers",
+    }
+    for label, token in contracts.items():
+        if token not in workflow:
+            fail(f"missing tunnel/VNC/keyboard contract: {label}")
+
+    # The checker is deliberately static: it validates the wiring and key-event
+    # implementation without pretending that a live human keypress was tested.
+    if "setTimeout(" in workflow and "30000" in workflow:
+        pass
+
 def validate_runtime_contracts(workflow: str) -> None:
     """Catch cross-step wiring errors before spending runner time on a VM boot."""
     required = {
@@ -253,6 +285,7 @@ def main() -> None:
     for label, validator in (
         ("generated disk XML", validate_generated_disk_xml),
         ("runtime contracts", validate_runtime_contracts),
+        ("Cloudflare/VNC/keyboard contracts", validate_tunnel_vnc_keyboard_contracts),
     ):
         try:
             validator(workflow)
