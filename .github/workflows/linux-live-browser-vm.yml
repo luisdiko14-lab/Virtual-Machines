@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: "Slax"
-        options: ["Slax", "Tiny Core"]
+        options: ["Slax", "Tiny Core", "Tiny Core CorePlus"]
       boot_mode:
         description: Boot live media or an OS installed to the persistent virtual disk
         type: choice
@@ -59,15 +59,15 @@ jobs:
       CPU_CORES: ${{ inputs.cpu_cores || '2' }}
       DISK_GB: ${{ inputs.disk_gb || '32' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
-      VM_ID: ${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}
-      ISO_URL: ${{ inputs.distribution == 'Tiny Core' && 'http://tinycorelinux.net/17.x/x86/release/CorePlus-current.iso' || 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/slax-32bit-debian-12.2.0.iso' }}
-      SNAPSHOT_BRANCH: ${{ inputs.distribution == 'Tiny Core' && 'vm-snapshots-tinycore' || 'vm-snapshots-slax' }}
+      VM_ID: ${{ inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core CorePlus' && 'tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}
+      ISO_URL: ${{ inputs.distribution == 'Tiny Core CorePlus' && 'http://tinycorelinux.net/17.x/x86/release/CorePlus-current.iso' || inputs.distribution == 'Tiny Core' && 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/TinyCore-current.iso' || 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/slax-32bit-debian-12.2.0.iso' }}
+      SNAPSHOT_BRANCH: ${{ inputs.distribution == 'Tiny Core CorePlus' && 'vm-snapshots-tinycore-coreplus' || inputs.distribution == 'Tiny Core' && 'vm-snapshots-tinycore' || 'vm-snapshots-slax' }}
     steps:
       - name: Validate configuration and runner capacity
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$VM_ID" =~ ^(slax|tinycore)$ ]] || { echo "::error::Unsupported Linux distribution"; exit 1; }
+          [[ "$VM_ID" =~ ^(slax|tinycore|tinycore-coreplus)$ ]] || { echo "::error::Unsupported Linux distribution"; exit 1; }
           [[ "$BOOT_MODE" == "live" || "$BOOT_MODE" == "disk" ]] || { echo "::error::Unsupported boot mode"; exit 1; }
           [[ "$RAM_MB" =~ ^(1024|2048|4096|6144|8192)$ ]] || { echo "::error::Invalid guest memory"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "::error::Invalid guest CPU count"; exit 1; }
