@@ -136,11 +136,24 @@ jobs:
           SIMULATOR_UDID: ${{ steps.boot_simulator.outputs.simulator_udid }}
         run: |
           set -euo pipefail
-          # Open the graphical Simulator app attached to the already-booted device.
-          open -a Simulator --args -CurrentDeviceUDID "$SIMULATOR_UDID"
+          # Resolve Simulator.app from the active Xcode installation. On hosted
+          # runners it may not be registered under the short app name "Simulator".
+          DEVELOPER_DIR="$(xcode-select -p)"
+          SIMULATOR_APP="$DEVELOPER_DIR/Applications/Simulator.app"
+          if [[ ! -d "$SIMULATOR_APP" ]]; then
+            SIMULATOR_APP="$(find /Applications -path '*/Contents/Developer/Applications/Simulator.app' -type d -print -quit 2>/dev/null || true)"
+          fi
+          if [[ -z "$SIMULATOR_APP" || ! -d "$SIMULATOR_APP" ]]; then
+            echo "::error::Simulator.app was not found in the active Xcode installation."
+            echo "Active developer directory: $DEVELOPER_DIR"
+            ls -la "$DEVELOPER_DIR/Applications" || true
+            exit 1
+          fi
+          echo "Launching Simulator from: $SIMULATOR_APP"
+          open "$SIMULATOR_APP" --args -CurrentDeviceUDID "$SIMULATOR_UDID"
           sleep 5
-          if ! pgrep -x Simulator >/dev/null; then
-            echo "::error::The Simulator application did not stay open."
+          if ! pgrep -f '/Simulator.app/Contents/MacOS/Simulator' >/dev/null; then
+            echo "::error::Simulator.app did not stay open."
             exit 1
           fi
           {
