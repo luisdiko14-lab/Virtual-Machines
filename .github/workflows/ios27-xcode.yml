@@ -13,6 +13,15 @@ on:
           - iPhone 17
           - iPhone Air
         default: iPhone 18 Pro
+      vnc_username:
+        description: VNC username (noVNC legacy VNC authentication uses the password only)
+        required: true
+        type: string
+        default: runner
+      vnc_password:
+        description: Your VNC password (maximum 8 characters; masked in logs)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -69,17 +78,27 @@ jobs:
       - name: Configure macOS Screen Sharing
         shell: bash
         env:
-          VNC_PASSWORD: ${{ secrets.IOS_VNC_PASSWORD }}
+          VNC_USERNAME: ${{ inputs.vnc_username }}
+          VNC_PASSWORD: ${{ inputs.vnc_password }}
         run: |
           set -euo pipefail
+          # Mask the supplied value before any command can accidentally print it.
+          echo "::add-mask::$VNC_PASSWORD"
+          if [[ -z "$VNC_USERNAME" ]]; then
+            echo "::error::Enter a VNC username in the workflow dispatch form."
+            exit 1
+          fi
           if [[ -z "$VNC_PASSWORD" ]]; then
-            echo "::error::Add a repository Actions secret named IOS_VNC_PASSWORD (maximum 8 characters for macOS legacy VNC)."
+            echo "::error::Enter a VNC password in the workflow dispatch form."
             exit 1
           fi
           if [[ "${#VNC_PASSWORD}" -gt 8 ]]; then
-            echo "::error::IOS_VNC_PASSWORD must be 8 characters or fewer for macOS VNC."
+            echo "::error::VNC password must be 8 characters or fewer for macOS legacy VNC."
             exit 1
           fi
+          # macOS legacy VNC authentication does not transmit a username;
+          # the username input is retained as the requested connection label.
+          echo "VNC username label: $VNC_USERNAME"
           ARD="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
           sudo "$ARD" -activate
           sudo "$ARD" -configure -access -on -users runner -privs -all
@@ -154,7 +173,7 @@ jobs:
                 echo
                 echo "**$TUNNEL_URL/vnc.html?autoconnect=1**"
                 echo
-                echo "Enter the VNC password configured in the repository secret `IOS_VNC_PASSWORD`."
+                echo "VNC password: use the password entered when dispatching this workflow. Legacy noVNC VNC authentication uses the password only; the username input is a label."
                 echo
                 echo "Keep this workflow running while using the phone. Cancel the run to shut it down."
               } >> "$GITHUB_STEP_SUMMARY"
