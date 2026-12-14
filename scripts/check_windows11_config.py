@@ -183,7 +183,7 @@ def validate_runtime_contracts(workflow: str) -> None:
         "public browser URL": "PUBLIC_WINDOWS_URL",
         "custom PC keyboard page": 'keyboard.html',
         "real noVNC keyboard event API": "rfb.sendKey(s,true)",
-        "keyboard smoke test": "Test generated Windows 11 PC keyboard panel",
+        "keyboard smoke test": "Starting keyboard panel smoke test",
         "keyboard 30-second test watchdog": "timeout --foreground 30s node --check",
         "keyboard tunnel route": 'PUBLIC_URL="$URL/keyboard.html"',
         "keyboard URL in Actions logs": 'echo "PUBLIC_WINDOWS_URL: $PUBLIC_URL"',
