@@ -40,7 +40,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Detect runner architecture and select resource profile
+      - name: Detect runner architecture and enforce minimum resources
         id: resources
         shell: bash
         run: |
@@ -55,11 +55,15 @@ jobs:
               PROFILE="Standard (Intel)"
               TARGET_RAM_GB=14
               TARGET_CORES=4
+              MIN_HOST_RAM_GB=14
+              MIN_HOST_CORES=4
               ;;
             arm64)
               PROFILE="Apple Silicon"
               TARGET_RAM_GB=4
               TARGET_CORES=2
+              MIN_HOST_RAM_GB=8
+              MIN_HOST_CORES=4
               ;;
             *)
               echo "::error::Unsupported runner architecture: $ARCH"
@@ -75,24 +79,30 @@ jobs:
           } >> "$GITHUB_ENV"
 
           {
-            echo "## Runner resource profile"
+            echo "## Runner resource check"
             echo
-            echo "| Item | Detected / selected |"
+            echo "| Item | Value |"
             echo "|---|---:|"
             echo "| Runner type | $PROFILE ($ARCH) |"
-            echo "| Requested RAM profile | ${TARGET_RAM_GB} GB |"
-            echo "| Requested CPU profile | $TARGET_CORES cores |"
-            echo "| Actual host RAM | ${HOST_RAM_GB} GB |"
-            echo "| Actual host CPU | $HOST_CORES cores |"
-            echo
-            echo "Note: these are profile targets and host diagnostics. CoreSimulator runs on the host; macOS does not expose a supported per-simulator RAM/CPU quota through simctl, so this does not cap the simulator process."
+            echo "| Profile target | ${TARGET_RAM_GB} GB / $TARGET_CORES cores |"
+            echo "| Actual host resources | ${HOST_RAM_GB} GB / $HOST_CORES cores |"
+            echo "| Minimum host requirement | ${MIN_HOST_RAM_GB} GB / $MIN_HOST_CORES cores |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "Detected $PROFILE ($ARCH); selected ${TARGET_RAM_GB} GB / ${TARGET_CORES}-core profile."
-          echo "Host reports ${HOST_RAM_GB} GB RAM and $HOST_CORES CPU cores."
-          if (( HOST_CORES < TARGET_CORES || HOST_RAM_GB < TARGET_RAM_GB )); then
-            echo "::warning::The actual GitHub runner is below the selected resource profile; the workflow cannot provision extra host resources."
+          if (( HOST_RAM_GB < MIN_HOST_RAM_GB || HOST_CORES < MIN_HOST_CORES )); then
+            {
+              echo
+              echo "**Result: REJECTED — runner is below the minimum hardware requirement.**"
+              echo
+              echo "The workflow will stop before booting the simulator. Select a larger runner."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Rejected $PROFILE runner: detected ${HOST_RAM_GB} GB RAM and $HOST_CORES cores; minimum required is ${MIN_HOST_RAM_GB} GB RAM and $MIN_HOST_CORES cores."
+            exit 1
           fi
+
+          echo "Runner passed the minimum resource check: $PROFILE."
+          echo "Selected profile target: ${TARGET_RAM_GB} GB / $TARGET_CORES cores."
+          echo "::notice::The selected profile is informational; it does not impose per-simulator RAM or CPU limits."
 
       - name: Verify Xcode 27 and iOS 27 SDK
         shell: bash
