@@ -179,7 +179,7 @@ def validate_tunnel_vnc_keyboard_contracts(workflow: str) -> None:
         "Cloudflare client installation": "cloudflared-linux-amd64.deb",
         "Cloudflare Quick Tunnel command": "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080",
         "Cloudflare tunnel PID tracking": 'echo "$TUNNEL_PID" >/tmp/win-cloudflared.pid',
-        "Cloudflare trycloudflare URL extraction": r"trycloudflare\\.com",
+        "Cloudflare trycloudflare URL extraction": r"trycloudflare\.com",
         "Cloudflare public URL export": 'echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"',
         "public keyboard-page route": 'PUBLIC_URL="$URL/keyboard.html"',
         "public tunnel HTTP readiness check": 'curl -fsSL --max-time 15 "$URL/keyboard.html"',
@@ -200,11 +200,9 @@ def validate_tunnel_vnc_keyboard_contracts(workflow: str) -> None:
         if token not in workflow:
             fail(f"missing tunnel/VNC/keyboard contract: {label}")
 
-    # The checker is deliberately static: it validates the wiring and key-event
-    # implementation without pretending that a live human keypress was tested.
-    if "setTimeout(" in workflow and "30000" in workflow:
-        pass
-
+    # Static source checks cannot observe a real user's physical or touch input.
+    # They verify that key-down/key-up events are wired to the live noVNC RFB client.
+    
 def validate_runtime_contracts(workflow: str) -> None:
     """Catch cross-step wiring errors before spending runner time on a VM boot."""
     required = {
