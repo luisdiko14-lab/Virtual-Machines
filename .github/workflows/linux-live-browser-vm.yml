@@ -60,7 +60,7 @@ jobs:
       DISK_GB: ${{ inputs.disk_gb || '32' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
       VM_ID: ${{ inputs.distribution == 'Tiny Core' && 'tinycore' || 'slax' }}
-      ISO_URL: ${{ inputs.distribution == 'Tiny Core' && 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/TinyCore-current.iso' || 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/slax-32bit-debian-12.2.0.iso' }}
+      ISO_URL: ${{ inputs.distribution == 'Tiny Core' && 'http://tinycorelinux.net/17.x/x86/release/CorePlus-current.iso' || 'https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/slax-32bit-debian-12.2.0.iso' }}
       SNAPSHOT_BRANCH: ${{ inputs.distribution == 'Tiny Core' && 'vm-snapshots-tinycore' || 'vm-snapshots-slax' }}
     steps:
       - name: Validate configuration and runner capacity
@@ -73,7 +73,7 @@ jobs:
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "::error::Invalid guest CPU count"; exit 1; }
           [[ "$DISK_GB" =~ ^(8|16|32|64)$ ]] || { echo "::error::Invalid disk size"; exit 1; }
           [[ "$SESSION_MINUTES" =~ ^(30|60|120|240|300)$ ]] || { echo "::error::Invalid session length"; exit 1; }
-          [[ "$ISO_URL" == https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/* ]] || { echo "::error::ISO URL is outside the configured release."; exit 1; }
+          [[ "$ISO_URL" == https://github.com/luisdiko14-lab/Virtual-Machines/releases/download/v0.1.0-beta/* || "$ISO_URL" == http://tinycorelinux.net/17.x/x86/release/CorePlus-current.iso ]] || { echo "::error::ISO URL is not an approved Slax or Tiny Core image."; exit 1; }
           TOTAL_RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
           (( RAM_MB <= TOTAL_RAM_MB - 4096 )) || { echo "::error::Guest memory leaves less than 4 GiB for the Linux runner."; exit 1; }
           (( CPU_CORES <= $(nproc) )) || { echo "::error::Guest CPU count exceeds runner capacity."; exit 1; }
@@ -244,6 +244,7 @@ jobs:
             -device usb-storage,drive=usbdata,bus=usb.0,removable=on \
             -device usb-tablet,bus=usb.0 -device usb-kbd,bus=usb.0 \
             -netdev user,id=net0 -device e1000,netdev=net0 \
+            -monitor unix:/tmp/linux-live-qemu-monitor.sock,server=on,wait=off \
             -rtc base=utc >/tmp/linux-live-qemu.log 2>&1 &
           echo $! >/tmp/linux-live-qemu.pid
           READY=0
@@ -261,15 +262,69 @@ jobs:
           set -euo pipefail
           HTML=$(find /usr/share -type f -name vnc.html -print -quit)
           [[ -n "$HTML" ]] || { echo "::error::noVNC client missing."; exit 1; }
-          websockify --web="$(dirname "$HTML")" 6080 127.0.0.1:5900 >/tmp/linux-live-websockify.log 2>&1 &
+          websockify --web="$(dirname "$HTML")" 6081 127.0.0.1:5900 >/tmp/linux-live-websockify.log 2>&1 &
           echo $! >/tmp/linux-live-websockify.pid
           READY=0
           for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null; then READY=1; break; fi
+            if curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && curl -fsS http://127.0.0.1:6080/keyboard/ >/dev/null; then READY=1; break; fi
             sleep 1
           done
           [[ "$READY" == "1" ]] || { cat /tmp/linux-live-websockify.log; echo "::error::noVNC gateway did not become ready."; exit 1; }
 
+      - name: Install full touch keyboard panel
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y nginx
+          NOVNC_ROOT="$(find /usr/share -type f -name vnc.html -print -quit | xargs dirname)"
+          sudo mkdir -p "$NOVNC_ROOT/keyboard"
+          sudo tee "$NOVNC_ROOT/keyboard/index.html" >/dev/null <<'HTML'
+          <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>VM Keyboard</title>
+          <style>body{background:#101522;color:white;font:15px system-ui;padding:14px}#k{display:flex;flex-wrap:wrap;gap:8px}button{min-width:58px;height:54px;border-radius:10px;background:#26334b;color:white;border:1px solid #64748b;font-size:15px;touch-action:manipulation}button:active{background:#2870c7}.wide{min-width:110px}</style></head><body>
+          <h2>VM Touch Keyboard</h2><p>Tap to send keys to QEMU. A–Z letters are intentionally omitted.</p><div id="k"></div><p id="s">Ready</p>
+          <script>
+          const rows=[
+          [['Esc','esc'],['Tab','tab'],['Caps Lock','caps_lock'],['Enter','ret'],['Backspace','backspace'],['Insert','insert'],['Delete','delete']],
+          Array.from({length:12},(_,i)=>['F'+(i+1),'f'+(i+1)]),
+          [['`','grave'],...['1','2','3','4','5','6','7','8','9','0'].map(x=>[x,x]),['-','minus'],['=','equal'],['[','bracket_left'],[']','bracket_right'],['\\','backslash']],
+          [[';','semicolon'],["'",'apostrophe'],[',','comma'],['.','dot'],['/','slash'],['Home','home'],['End','end'],['PgUp','pageup'],['PgDn','pagedown']],
+          [['↑','up'],['←','left'],['↓','down'],['→','right'],['Print','print'],['Scroll Lock','scroll_lock'],['Pause','pause']],
+          [['Ctrl','ctrl'],['Alt','alt'],['Shift','shift'],['Meta','meta'],['Space','spc'],['Menu','menu']],
+          [['Num Lock','num_lock'],['Num /','kp_divide'],['Num *','kp_multiply'],['Num -','kp_subtract'],['Num 7','kp_7'],['Num 8','kp_8'],['Num 9','kp_9'],['Num +','kp_add'],['Num 4','kp_4'],['Num 5','kp_5'],['Num 6','kp_6'],['Num 1','kp_1'],['Num 2','kp_2'],['Num 3','kp_3'],['Num Enter','kp_enter'],['Num 0','kp_0'],['Num .','kp_decimal']],
+          [['Ctrl+Alt+Del','ctrl-alt-delete'],['Alt+Tab','alt-tab'],['Ctrl+Esc','ctrl-esc'],['Ctrl+Alt+F1','ctrl-alt-f1'],['Ctrl+Alt+F2','ctrl-alt-f2']]];
+          rows.forEach(row=>{row.forEach(([label,key])=>{let b=document.createElement('button');b.textContent=label;b.onclick=async()=>{try{let r=await fetch('/api/key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key})});let d=await r.json();if(!r.ok)throw Error(d.error);document.querySelector('#s').textContent='Sent '+label}catch(e){document.querySelector('#s').textContent='Error: '+e.message}};document.querySelector('#k').append(b)})});
+          </script></body></html>
+          HTML
+          cat >/tmp/linux-live-keyboard-api.py <<'PY'
+          from http.server import BaseHTTPRequestHandler,HTTPServer
+          import json,socket
+          keys=set('esc tab caps_lock ret backspace insert delete '+ ' '.join('f'+str(i) for i in range(1,13))+' grave 1 2 3 4 5 6 7 8 9 0 minus equal bracket_left bracket_right backslash semicolon apostrophe comma dot slash home end pageup pagedown up down left right print scroll_lock pause ctrl alt shift meta spc menu num_lock kp_divide kp_multiply kp_subtract kp_7 kp_8 kp_9 kp_add kp_4 kp_5 kp_6 kp_1 kp_2 kp_3 kp_enter kp_0 kp_decimal'.split())
+          combos={'ctrl-alt-delete','alt-tab','ctrl-esc','ctrl-alt-f1','ctrl-alt-f2'}
+          class H(BaseHTTPRequestHandler):
+           def do_POST(self):
+            try:
+             if self.path!='/api/key': raise ValueError('Unknown endpoint')
+             key=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0')))).get('key','')
+             if key not in keys and key not in combos: raise ValueError('Unsupported key')
+             with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:
+              s.settimeout(3);s.connect('/tmp/linux-live-qemu-monitor.sock');s.recv(4096);s.sendall(('sendkey '+key+'\n').encode())
+             body=json.dumps({'ok':True}).encode();self.send_response(200)
+            except Exception as e: body=json.dumps({'error':str(e)}).encode();self.send_response(400)
+            self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+           def log_message(self,*a): pass
+          HTTPServer(('127.0.0.1',6082),H).serve_forever()
+          PY
+          python3 /tmp/linux-live-keyboard-api.py >/tmp/linux-live-keyboard-api.log 2>&1 &
+          echo $! >/tmp/linux-live-keyboard-api.pid
+          sudo tee /etc/nginx/conf.d/linux-live-keyboard.conf >/dev/null <<'NGINX'
+          server { listen 6080;
+            location /websockify { proxy_pass http://127.0.0.1:6081; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_read_timeout 3600s; }
+            location /api/ { proxy_pass http://127.0.0.1:6082; }
+            location / { root /usr/share/novnc; try_files $uri $uri/ =404; }
+          }
+          NGINX
+          sudo nginx -t
+          sudo systemctl restart nginx
       - name: Cache Cloudflare Tunnel client
         uses: actions/cache@v4
         with:
@@ -314,6 +369,7 @@ jobs:
           done
           [[ -n "$URL" ]] || { cat /tmp/linux-live-cloudflared-*.log; echo "::error::Cloudflare did not issue a public URL."; exit 1; }
           PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify&show_dot_cursor=true"
+          KEYBOARD_URL="$URL/keyboard/"
           echo "PUBLIC_LINUX_LIVE_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           READY=0
           for attempt in $(seq 1 60); do
@@ -324,6 +380,8 @@ jobs:
           [[ "$READY" == "1" ]] || { cat "$TUNNEL_LOG"; echo "::error::Public VNC route did not become reachable."; exit 1; }
           echo "::notice title=$DISTRIBUTION browser VM::$PUBLIC_URL"
           echo "Browser desktop: $PUBLIC_URL"
+          echo "Touch keyboard (A-Z omitted): $KEYBOARD_URL"
+          echo "$KEYBOARD_URL" >> "$GITHUB_STEP_SUMMARY"
           echo "Anyone with this temporary URL can control the VM. Do not enter personal credentials."
 
       - name: Keep Linux live VM session alive
@@ -332,7 +390,7 @@ jobs:
           set -euo pipefail
           echo "$DISTRIBUTION live VM is available for $SESSION_MINUTES minutes."
           for ((minute=1; minute<=SESSION_MINUTES; minute++)); do
-            for pidfile in /tmp/linux-live-qemu.pid /tmp/linux-live-websockify.pid /tmp/linux-live-cloudflared.pid; do
+            for pidfile in /tmp/linux-live-qemu.pid /tmp/linux-live-websockify.pid /tmp/linux-live-cloudflared.pid /tmp/linux-live-keyboard-api.pid; do
               kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "::error::VM service stopped: $pidfile"; exit 1; }
             done
             sleep 60
