@@ -62,8 +62,10 @@ jobs:
               PROFILE="Apple Silicon"
               TARGET_RAM_GB=4
               TARGET_CORES=2
-              MIN_HOST_RAM_GB=8
-              MIN_HOST_CORES=4
+              # GitHub's hosted Apple Silicon xcode-27 image reports 7 GB / 3 cores.
+              # The simulator profile itself is intentionally limited to 4 GB / 2 cores.
+              MIN_HOST_RAM_GB=7
+              MIN_HOST_CORES=3
               ;;
             *)
               echo "::error::Unsupported runner architecture: $ARCH"
