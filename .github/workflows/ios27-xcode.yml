@@ -1,4 +1,4 @@
-name: iOS 26 - Web iPhone Simulator
+name: iOS 27 - Web iPhone Simulator
 
 on:
   workflow_dispatch:
@@ -8,23 +8,23 @@ on:
         required: true
         type: choice
         options:
-          - iPhone 17 Pro
-          - iPhone 17 Pro Max
+          - iPhone 18 Pro
+          - iPhone 18 Pro Max
           - iPhone 17
           - iPhone Air
-        default: iPhone 17 Pro
+        default: iPhone 18 Pro
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios26-web-phone
+  group: ios27-web-phone
   cancel-in-progress: true
 
 jobs:
-  ios26-web-phone:
-    name: Start iOS 26 Web Phone
-    runs-on: macos-26-intel
+  ios27-web-phone:
+    name: Start iOS 27 Web Phone
+    runs-on: xcode-27
     timeout-minutes: 360
 
     steps:
@@ -42,24 +42,15 @@ jobs:
           HOST_RAM_GB="$((HOST_RAM_BYTES / 1024 / 1024 / 1024))"
 
           case "$ARCH" in
-            x86_64)
-              PROFILE="Standard (Intel)"
-              TARGET_RAM_GB=10
-              TARGET_CORES=3
-              MIN_HOST_RAM_GB=10
-              MIN_HOST_CORES=3
-              ;;
             arm64)
               PROFILE="Apple Silicon"
               TARGET_RAM_GB=4
               TARGET_CORES=2
-              # GitHub's hosted Apple Silicon xcode-27 image reports 7 GB / 3 cores.
-              # The simulator profile itself is intentionally limited to 4 GB / 2 cores.
               MIN_HOST_RAM_GB=7
               MIN_HOST_CORES=3
               ;;
             *)
-              echo "::error::Unsupported runner architecture: $ARCH"
+              echo "::error::This workflow requires the Apple Silicon xcode-27 runner (arm64); detected: $ARCH"
               exit 1
               ;;
           esac
@@ -97,7 +88,7 @@ jobs:
           echo "Selected profile target: ${TARGET_RAM_GB} GB / $TARGET_CORES cores."
           echo "::notice::The selected profile is informational; it does not impose per-simulator RAM or CPU limits."
 
-      - name: Verify Xcode 26 and iOS 26 SDK
+      - name: Verify Xcode 27 and iOS 27 SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -106,13 +97,13 @@ jobs:
           simulator_sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
           echo "iOS SDK: $sdk_version"
           echo "iOS Simulator SDK: $simulator_sdk"
-          [[ "$sdk_version" == 26.* && "$simulator_sdk" == 26.* ]] || {
-            echo "::error::Xcode 26 / iOS 26 SDK is required."
+          [[ "$sdk_version" == 27.* && "$simulator_sdk" == 27.* ]] || {
+            echo "::error::Xcode 27 / iOS 27 SDK is required."
             exit 1
           }
           sudo xcodebuild -license accept
 
-      - name: Boot the selected iOS 26 iPhone
+      - name: Boot the selected iOS 27 iPhone
         id: boot_simulator
         shell: bash
         env:
@@ -120,15 +111,15 @@ jobs:
         run: |
           set -euo pipefail
           xcrun simctl list runtimes
-          RUNTIME_ID="$(xcrun simctl list -j runtimes | jq -r '.runtimes[] | select(.isAvailable == true and (.name | startswith("iOS 26"))) | .identifier' | sort -V | tail -n 1)"
+          RUNTIME_ID="com.apple.CoreSimulator.SimRuntime.iOS-27-0"
           if [[ -z "$RUNTIME_ID" ]]; then
-            echo "::error::No available iOS 26 simulator runtime was found in this Xcode installation."
+            echo "::error::No available iOS 27 simulator runtime was found in this Xcode installation."
             exit 1
           fi
           echo "Selected simulator runtime: $RUNTIME_ID"
           DEVICE_UDID="$(xcrun simctl list -j devices | jq -r --arg runtime "$RUNTIME_ID" --arg name "$SIMULATOR_DEVICE" '.devices[$runtime][]? | select(.name == $name and .isAvailable == true) | .udid' | head -n 1)"
           if [[ -z "$DEVICE_UDID" ]]; then
-            echo "::error::Could not find $SIMULATOR_DEVICE in the installed iOS 26 runtime ($RUNTIME_ID)."
+            echo "::error::Could not find $SIMULATOR_DEVICE in the installed iOS 27 runtime ($RUNTIME_ID)."
             xcrun simctl list devices available
             exit 1
           fi
@@ -207,9 +198,9 @@ jobs:
             exit 1
           fi
 
-          echo "## iOS 26 Web Phone" >> "$GITHUB_STEP_SUMMARY"
+          echo "## iOS 27 Web Phone" >> "$GITHUB_STEP_SUMMARY"
           echo >> "$GITHUB_STEP_SUMMARY"
-          echo "The iOS 26 simulator and local browser bridge are running. Cloudflare public URL is being established; temporary tunnel errors will not stop the simulator." >> "$GITHUB_STEP_SUMMARY"
+          echo "The iOS 27 simulator and local browser bridge are running. Cloudflare public URL is being established; temporary tunnel errors will not stop the simulator." >> "$GITHUB_STEP_SUMMARY"
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "Local noVNC endpoint: http://127.0.0.1:6080/vnc.html?autoconnect=1" >> "$GITHUB_STEP_SUMMARY"
 
@@ -235,7 +226,7 @@ jobs:
             done
 
             if [[ -n "$TUNNEL_URL" ]] && kill -0 "$TUNNEL_PID" 2>/dev/null; then
-              echo "::notice title=iOS 26 Web Phone is live::$TUNNEL_URL/vnc.html?autoconnect=1"
+              echo "::notice title=iOS 27 Web Phone is live::$TUNNEL_URL/vnc.html?autoconnect=1"
               {
                 echo
                 echo "### Browser phone URL (attempt $attempt)"
@@ -256,7 +247,7 @@ jobs:
                 sleep 15
               done
               wait "$TUNNEL_PID" 2>/dev/null || true
-              echo "::warning::Cloudflare Tunnel disconnected; the iOS 26 simulator remains running. Reconnecting..."
+              echo "::warning::Cloudflare Tunnel disconnected; the iOS 27 simulator remains running. Reconnecting..."
             else
               echo "::warning::Cloudflare Quick Tunnel attempt $attempt did not return a URL. The simulator will keep running."
               if [[ -s "$LOG_FILE" ]]; then
