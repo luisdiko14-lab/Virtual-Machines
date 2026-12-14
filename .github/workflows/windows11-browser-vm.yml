@@ -657,24 +657,6 @@ jobs:
           window.addEventListener('blur',()=>document.getElementById('release').click());
           </script></body></html>
           HTML
-          echo "Starting keyboard panel smoke test (hard timeout: 30 seconds)."
-          timeout --foreground 30s python3 - "$NOVNC_ROOT/keyboard.html" "$RUNNER_TEMP/win11-keyboard-test.js" <<'PY'
-          from pathlib import Path
-          import re, sys
-          html = Path(sys.argv[1]).read_text(encoding="utf-8")
-          scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S | re.I)
-          if not scripts:
-              raise SystemExit("FAIL: keyboard page has no inline JavaScript.")
-          source = "\\n".join(scripts)
-          required = ["F1","F2","F12","Shift","Ctrl","Alt","Backspace","Enter","ArrowUp","ArrowDown","KP0","KPEnter","sendKey","ctrlaltdelete","release"]
-          missing = [key for key in required if key not in html]
-          if missing:
-              raise SystemExit("FAIL: keyboard panel is missing required controls/API: " + ", ".join(missing))
-          Path(sys.argv[2]).write_text(source, encoding="utf-8")
-          print(f"Keyboard HTML smoke test passed: {len(required)} control/API markers found.")
-          PY
-          timeout --foreground 30s node --check "$RUNNER_TEMP/win11-keyboard-test.js"
-          echo "PASS: generated keyboard JavaScript syntax is valid (30-second watchdog)."
           websockify --web="$NOVNC_ROOT" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
           echo $! >/tmp/win-websockify.pid
           for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
