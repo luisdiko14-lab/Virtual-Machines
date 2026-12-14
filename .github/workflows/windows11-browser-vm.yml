@@ -486,6 +486,7 @@ jobs:
                   <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
                   <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
                   <RunSynchronousCommand wcm:action="add"><Order>3</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassCPUCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
+                  <RunSynchronousCommand wcm:action="add"><Order>4</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
                 </RunSynchronous>
               </component>
             </settings>
@@ -618,7 +619,45 @@ jobs:
           fi
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
-          websockify --web="$(dirname "$NOVNC_HTML")" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
+          NOVNC_ROOT="$(dirname "$NOVNC_HTML")"
+          # Serve a custom touch-friendly PC keyboard page alongside noVNC.
+          # It uses noVNC's own RFB client and sends real X11 keysyms to QEMU.
+          cat > "$NOVNC_ROOT/keyboard.html" <<'HTML'
+          <!doctype html>
+          <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Windows 11 · PC Keyboard</title>
+          <style>
+          :root{color-scheme:dark;font:14px system-ui;background:#080b12;color:#f4f7ff}*{box-sizing:border-box}body{margin:0;padding:10px;background:linear-gradient(145deg,#101827,#080b12);min-height:100vh}
+          header{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:0 auto 10px;max-width:1400px}h1{font-size:16px;margin:0}.status{font-size:12px;color:#9caec8}
+          #screen{width:100%;height:min(58vh,680px);min-height:240px;background:#000;border:1px solid #34445d;border-radius:12px;overflow:hidden}
+          #screen canvas{width:100%;height:100%;object-fit:contain}.keyboard{max-width:1400px;margin:10px auto;display:grid;gap:5px;touch-action:manipulation;user-select:none}
+          .row{display:flex;gap:4px;justify-content:center}.key{flex:1;min-width:0;min-height:42px;padding:7px 3px;border:1px solid #3b4c67;border-radius:7px;background:linear-gradient(#26344b,#172235);color:#fff;font-weight:600;font-size:12px;box-shadow:0 2px 0 #080d16;touch-action:manipulation}
+          .key.wide{flex:1.55}.key.xwide{flex:2.2}.key.space{flex:5}.key.active,.key:active{background:#2563eb;border-color:#60a5fa}.key small{display:block;color:#9eb2d0;font-size:9px;font-weight:400}
+          .toolbar{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin:8px auto}.toolbar button{border:1px solid #40516b;border-radius:8px;background:#182438;color:#dce8ff;padding:8px 12px}
+          @media(max-width:600px){body{padding:6px}.key{min-height:37px;font-size:10px;padding:5px 1px}.row{gap:3px}#screen{height:42vh;min-height:190px}}
+          </style></head><body>
+          <header><h1>⌨ Windows 11 · Full PC Keyboard</h1><span id="status" class="status">Connecting…</span></header>
+          <div id="screen"></div><div class="toolbar"><button id="ctrlaltdelete">Ctrl + Alt + Delete</button><button id="release">Release all keys</button><a href="./vnc.html?autoconnect=true&resize=scale&path=websockify" style="color:#9ec5ff;padding:8px">Open standard noVNC</a></div>
+          <main class="keyboard" id="keyboard"></main>
+          <script type="module">
+          import RFB from './core/rfb.js';
+          const status=document.getElementById('status'),screen=document.getElementById('screen');
+          let rfb;
+          try{const scheme=location.protocol==='https:'?'wss':'ws';rfb=new RFB(screen,scheme+'://'+location.host+'/websockify');rfb.scaleViewport=true;rfb.resizeSession=true;rfb.addEventListener('connect',()=>status.textContent='Connected · keys send to Windows');rfb.addEventListener('disconnect',()=>status.textContent='Disconnected · refresh to reconnect');rfb.addEventListener('credentialsrequired',()=>status.textContent='VNC credentials required');}
+          catch(e){status.textContent='Connection error: '+e.message;}
+          const K={Esc:0xff1b,Tab:0xff09,Backspace:0xff08,Enter:0xff0d,Shift:0xffe1,Ctrl:0xffe3,Alt:0xffe9,Win:0xffeb,Caps:0xffe5,Space:0x20,Menu:0xff67,Print:0xff61,Scroll:0xff14,Pause:0xff13,Insert:0xff63,Delete:0xffff,Home:0xff50,End:0xff57,PageUp:0xff55,PageDown:0xff56,Up:0xff52,Down:0xff54,Left:0xff51,Right:0xff53,F1:0xffbe,F2:0xffbf,F3:0xffc0,F4:0xffc1,F5:0xffc2,F6:0xffc3,F7:0xffc4,F8:0xffc5,F9:0xffc6,F10:0xffc7,F11:0xffc8,F12:0xffc9};
+          const rows=[['Esc','F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12','Print','Scroll','Pause'],['`','1','2','3','4','5','6','7','8','9','0','-','=','Backspace'],['Tab','q','w','e','r','t','y','u','i','o','p','[',']','\\'],['Caps','a','s','d','f','g','h','j','k','l',';',"'",'Enter'],['Shift','z','x','c','v','b','n','m',',','.','/','Shift'],['Ctrl','Win','Alt','Space','Alt','Menu','Ctrl'],['Insert','Home','PageUp','Delete','End','PageDown','Up'],['Left','Down','Right']];
+          const modifiers=new Set(),held=new Set(),root=document.getElementById('keyboard');
+          function sym(k){if(K[k])return K[k];if(k.length===1)return k.toLowerCase().charCodeAt(0);return null}
+          function down(k){const s=sym(k);if(s&&rfb&&rfb._rfbConnectionState==='connected')rfb.sendKey(s,true)}
+          function up(k){const s=sym(k);if(s&&rfb&&rfb._rfbConnectionState==='connected')rfb.sendKey(s,false)}
+          function tap(k){if(modifiers.has(k)){modifiers.delete(k);up(k);return}for(const m of modifiers)down(m);down(k);up(k);for(const m of [...modifiers].reverse())up(m)}
+          rows.forEach((keys,i)=>{const row=document.createElement('div');row.className='row';keys.forEach(k=>{const b=document.createElement('button');b.className='key';b.textContent=k;b.dataset.key=k;if(['Backspace','Tab','Caps','Enter','Shift','Ctrl','Space'].includes(k))b.classList.add('wide');if(k==='Space')b.classList.add('space');if(k==='Backspace'||k==='Enter')b.classList.add('xwide');b.addEventListener('pointerdown',e=>{e.preventDefault();if(['Shift','Ctrl','Alt','Win'].includes(k)){if(modifiers.has(k)){modifiers.delete(k);up(k);b.classList.remove('active')}else{modifiers.add(k);down(k);b.classList.add('active')}}else tap(k)});row.appendChild(b)});root.appendChild(row)});
+          document.getElementById('ctrlaltdelete').onclick=()=>{['Ctrl','Alt','Delete'].forEach(down);['Delete','Alt','Ctrl'].forEach(up);};
+          document.getElementById('release').onclick=()=>{for(const k of modifiers)up(k);modifiers.clear();document.querySelectorAll('.key.active').forEach(b=>b.classList.remove('active'));};
+          window.addEventListener('blur',()=>document.getElementById('release').click());
+          </script></body></html>
+          HTML
+          websockify --web="$NOVNC_ROOT" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
           echo $! >/tmp/win-websockify.pid
           for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
           curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null
@@ -675,12 +714,12 @@ jobs:
             fi
           done
           [[ -n "$URL" ]] || { echo "::error::Cloudflare Quick Tunnel remained rate-limited after 4 attempts. Wait before rerunning, or configure an account-backed named tunnel."; exit 1; }
-          PUBLIC_URL="$URL/vnc.html?autoconnect=true&resize=scale&path=websockify"
+          PUBLIC_URL="$URL/keyboard.html"
           echo "PUBLIC_WINDOWS_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
           echo "Waiting for public tunnel DNS/HTTP..."
           READY=0
           for attempt in $(seq 1 60); do
-            if curl -fsSL --max-time 15 "$URL/vnc.html" -o /dev/null; then READY=1; break; fi
+            if curl -fsSL --max-time 15 "$URL/keyboard.html" -o /dev/null; then READY=1; break; fi
             echo "Tunnel route not ready (attempt $attempt/60)"
             sleep 3
           done
