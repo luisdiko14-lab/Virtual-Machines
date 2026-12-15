@@ -255,9 +255,9 @@ jobs:
                 echo "**$TUNNEL_URL/vnc.html?autoconnect=1**"
                 echo
                 echo "VNC login: password only (leave username blank)."
-echo "VNC password: 12345678"
-echo
- echo "::warning::This fixed password is weak. Anyone who obtains the public tunnel URL and password may access the simulator; use only for temporary testing."
+                echo "VNC password: 12345678"
+                echo
+                echo "> Security warning: this fixed password is weak. Anyone with the public tunnel URL and password may access the simulator. Use only for temporary testing."
                 echo
                 echo "Keep this workflow running while using the phone. Cancel the run to shut it down."
               } >> "$GITHUB_STEP_SUMMARY"
