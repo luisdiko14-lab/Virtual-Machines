@@ -172,17 +172,19 @@ jobs:
             echo "- Multi-touch gestures and hardware-only features may not be available through a single-pointer browser VNC session."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Configure macOS Screen Sharing without dispatch credentials
+      - name: Configure password-only VNC access (no macOS username)
         shell: bash
         run: |
           set -euo pipefail
           ARD="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
           sudo "$ARD" -activate
-          # Allow all local users and grant all Screen Sharing privileges.
+          # Use legacy VNC authentication so the browser asks for a VNC password,
+          # not a macOS account username/password.
           sudo "$ARD" -configure -allowAccessFor -allUsers -privs -all
-          # Do not set a legacy VNC password or require permission prompts.
-          sudo "$ARD" -configure -clientopts -setvnclegacy -vnclegacy no -setreqperm -reqperm no
+          sudo "$ARD" -configure -clientopts -setvnclegacy -vnclegacy yes -setvncpw '12345678' -setreqperm -reqperm no
           sudo "$ARD" -restart -agent
+          echo "VNC authentication configured: password-only (no username)."
+          echo "::notice title=VNC access::Password-only VNC is enabled; the password is listed in the Actions summary."
 
       - name: Install browser VNC bridge and Cloudflare Tunnel
         shell: bash
@@ -252,7 +254,10 @@ jobs:
                 echo
                 echo "**$TUNNEL_URL/vnc.html?autoconnect=1**"
                 echo
-                echo "Access is configured for all local users; no VNC username or password is requested by this workflow."
+                echo "VNC login: password only (leave username blank)."
+echo "VNC password: 12345678"
+echo
+ echo "::warning::This fixed password is weak. Anyone who obtains the public tunnel URL and password may access the simulator; use only for temporary testing."
                 echo
                 echo "Keep this workflow running while using the phone. Cancel the run to shut it down."
               } >> "$GITHUB_STEP_SUMMARY"
