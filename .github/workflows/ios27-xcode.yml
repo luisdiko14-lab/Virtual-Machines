@@ -24,7 +24,7 @@ concurrency:
 jobs:
   ios27-web-phone:
     name: Start iOS 27 Web Phone
-    runs-on: xcode-27
+    runs-on: macos-latest-large
     timeout-minutes: 360
 
     steps:
