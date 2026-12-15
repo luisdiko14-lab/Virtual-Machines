@@ -12,7 +12,7 @@ on:
           - iPhone 18 Pro Max
           - iPhone 17
           - iPhone Air
-        default: iPhone 18 Pro
+        default: iPhone 18 Pro Max
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   ios27-web-phone:
     name: Start iOS 27 Web Phone
-    runs-on: macos-latest-large
+    runs-on: macos-latest
     timeout-minutes: 360
 
     steps:
