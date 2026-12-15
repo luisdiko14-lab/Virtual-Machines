@@ -110,17 +110,23 @@ jobs:
           SIMULATOR_DEVICE: ${{ inputs.device }}
         run: |
           set -euo pipefail
-          xcrun simctl list runtimes
-          RUNTIME_ID="com.apple.CoreSimulator.SimRuntime.iOS-26-0"
+          RUNTIMES_JSON="$(xcrun simctl list -j runtimes)"
+          echo "$RUNTIMES_JSON" | jq -r '.runtimes[] | select(.name | startswith("iOS 26")) | select(.isAvailable == true) | "\(.name) — \(.identifier)"'
+          # Pick the newest installed iOS 26 runtime. Do not assume the runtime
+          # identifier ends in 26-0; hosted images may ship 26.2, 26.4, 26.5, etc.
+          RUNTIME_ID="$(echo "$RUNTIMES_JSON" | jq -r '[.runtimes[] | select(.name | startswith("iOS 26")) | select(.isAvailable == true)] | sort_by(.version | split(".") | map(tonumber)) | last | .identifier // empty')"
           if [[ -z "$RUNTIME_ID" ]]; then
             echo "::error::No available iOS 26 simulator runtime was found in this Xcode installation."
+            xcrun simctl list runtimes
             exit 1
           fi
-          echo "Selected simulator runtime: $RUNTIME_ID"
-          DEVICE_UDID="$(xcrun simctl list -j devices | jq -r --arg runtime "$RUNTIME_ID" --arg name "$SIMULATOR_DEVICE" '.devices[$runtime][]? | select(.name == $name and .isAvailable == true) | .udid' | head -n 1)"
+          echo "Selected newest installed simulator runtime: $RUNTIME_ID"
+          DEVICES_JSON="$(xcrun simctl list -j devices)"
+          DEVICE_UDID="$(echo "$DEVICES_JSON" | jq -r --arg runtime "$RUNTIME_ID" --arg name "$SIMULATOR_DEVICE" '.devices[$runtime][]? | select(.name == $name and .isAvailable == true) | .udid' | head -n 1)"
           if [[ -z "$DEVICE_UDID" ]]; then
-            echo "::error::Could not find $SIMULATOR_DEVICE in the installed iOS 26 runtime ($RUNTIME_ID)."
-            xcrun simctl list devices available
+            echo "::error::Could not find $SIMULATOR_DEVICE in the newest installed iOS 26 runtime ($RUNTIME_ID)."
+            echo "Available iOS 26 devices:"
+            echo "$DEVICES_JSON" | jq -r '.devices | to_entries[] | select(.key | contains("iOS-26")) | .key as $runtime | .value[] | select(.isAvailable == true) | "\($runtime): \(.name)"'
             exit 1
           fi
           echo "Booting $SIMULATOR_DEVICE ($DEVICE_UDID)"
