@@ -140,9 +140,162 @@ jobs:
           path: ${{ runner.temp }}/win10/windows10.iso
           key: windows10-iso-v2-${{ runner.os }}-${{ steps.iso_key.outputs.iso_cache_key }}
 
+  restore-windows10-snapshot:
+    name: Restore Windows 10 snapshot
+    needs: free-runner-space
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      restored: ${{ needs.restore-windows10-snapshot.outputs.restored }}
+    env:
+      DISK_GB: ${{ inputs.disk_gb || '1024' }}
+      FRESH_INSTALL: ${{ inputs.fresh_install || 'false' }}
+    steps:
+      - name: Install snapshot validation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils
+
+      - name: Restore Windows 10 ZIP snapshot from Git
+        id: restore
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$FRESH_INSTALL" == "true" ]]; then
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            echo "Fresh install selected; skipping saved Windows disks and artifacts."
+            exit 0
+          fi
+
+          # Scan recent successful runs until a compatible C: + 1 PB E: snapshot is found.
+          # Download with the workflow token, validate both QCOW2 disks, then delete
+          # only the consumed artifact. Older layouts are skipped without deleting them.
+          PREVIOUS_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows10-browser-vm.yml/runs?status=completed&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" || true)"
+          FOUND_COMPATIBLE_ARTIFACT=false
+          for PREVIOUS_RUN in $PREVIOUS_RUNS; do
+            [[ -n "$PREVIOUS_RUN" ]] || continue
+            ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN/artifacts" --jq '.artifacts[] | select(.name == "windows10-vm-state" and .expired == false) | .id' | head -n 1 || true)"
+            [[ -n "$ARTIFACT_ID" ]] || continue
+
+            echo "Checking VM state artifact $ARTIFACT_ID from successful run $PREVIOUS_RUN."
+            rm -f "$RUNNER_TEMP/windows10-previous-artifact.zip"
+            if ! curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+              -o "$RUNNER_TEMP/windows10-previous-artifact.zip" || ! unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"; then
+              echo "::warning::Artifact $ARTIFACT_ID could not be downloaded or failed outer ZIP validation; checking an older run."
+              continue
+            fi
+
+            rm -rf "$RUNNER_TEMP/win10-restore"
+            mkdir -p "$RUNNER_TEMP/win10-restore"
+            if ! unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"; then
+              echo "::warning::Could not extract outer artifact $ARTIFACT_ID; checking an older run."
+              rm -rf "$RUNNER_TEMP/win10-restore"
+              continue
+            fi
+
+            # upload-artifact wraps the submitted windows10-disk.zip in another ZIP.
+            # Extract that inner archive to get the QCOW2 files.
+            INNER_ARCHIVE="$RUNNER_TEMP/win10-restore/windows10-disk.zip"
+            if [[ ! -s "$INNER_ARCHIVE" ]] || ! unzip -tq "$INNER_ARCHIVE" || ! unzip -oq "$INNER_ARCHIVE" -d "$RUNNER_TEMP/win10-restore"; then
+              echo "::warning::Artifact $ARTIFACT_ID did not contain a valid inner VM snapshot ZIP; checking an older run."
+              rm -rf "$RUNNER_TEMP/win10-restore"
+              continue
+            fi
+            rm -f "$INNER_ARCHIVE"
+
+            SYSTEM_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
+            USB_DISK="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
+            if [[ ! -s "$SYSTEM_DISK" || ! -s "$USB_DISK" ]] || ! qemu-img check "$SYSTEM_DISK" || ! qemu-img check "$USB_DISK"; then
+              echo "::warning::Artifact $ARTIFACT_ID does not contain two valid QCOW2 disks; checking an older run."
+              rm -rf "$RUNNER_TEMP/win10-restore"
+              continue
+            fi
+
+            SYSTEM_BYTES="$(qemu-img info --output=json "$SYSTEM_DISK" | jq -r '."virtual-size"')"
+            USB_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
+            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+            REQUESTED_USB_BYTES=1000000000000000
+            if [[ "$SYSTEM_BYTES" != "$REQUESTED_BYTES" || "$USB_BYTES" != "$REQUESTED_USB_BYTES" ]]; then
+              echo "Skipping incompatible artifact $ARTIFACT_ID: C:=$SYSTEM_BYTES bytes (wanted $REQUESTED_BYTES), E:=$USB_BYTES bytes (wanted $REQUESTED_USB_BYTES)."
+              rm -rf "$RUNNER_TEMP/win10-restore"
+              continue
+            fi
+
+            touch "$RUNNER_TEMP/windows10-snapshot-restored"
+            echo "restored=true" >> "$GITHUB_OUTPUT"
+            echo "Restored matching Windows C: and persistent 1 PB USB E: disks from run $PREVIOUS_RUN."
+            FOUND_COMPATIBLE_ARTIFACT=true
+            echo "Retaining public VM state artifact $ARTIFACT_ID so it remains available for download."
+            break
+          done
+
+          if [[ "$FOUND_COMPATIBLE_ARTIFACT" == "true" ]]; then
+            exit 0
+          fi
+          echo "No compatible recent Actions artifact found; checking the persistent Git snapshot branch."
+          STORE="$RUNNER_TEMP/windows10-snapshot-store"
+          mkdir -p "$STORE"
+          git -C "$STORE" init -q
+          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windows10; then
+            git -C "$STORE" checkout -q -B vm-snapshots-windows10 FETCH_HEAD
+            if compgen -G "$STORE/windows10-disk.zip.part-*" >/dev/null; then
+              mkdir -p "$RUNNER_TEMP/win10-restore"
+              cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
+              unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
+              if [[ ! -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" || ! -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]]; then
+                echo "Saved Git snapshot is missing the system disk or 1 PB USB disk; starting clean."
+                rm -rf "$RUNNER_TEMP/win10-restore"
+                echo "restored=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              qemu-img check "$RUNNER_TEMP/win10-restore/windows10.qcow2"
+              qemu-img check "$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
+              SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
+              USB_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" | jq -r '."virtual-size"')"
+              REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
+              REQUESTED_USB_BYTES=1000000000000000
+              if [[ "$SYSTEM_BYTES" != "$REQUESTED_BYTES" || "$USB_BYTES" != "$REQUESTED_USB_BYTES" ]]; then
+                echo "Saved disk layout does not match: C: $SYSTEM_BYTES bytes (wanted $REQUESTED_BYTES); E: $USB_BYTES bytes (wanted $REQUESTED_USB_BYTES). Starting clean."
+                rm -rf "$RUNNER_TEMP/win10-restore"
+                echo "restored=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              touch "$RUNNER_TEMP/windows10-snapshot-restored"
+              echo "restored=true" >> "$GITHUB_OUTPUT"
+              echo "Restored previous Windows 10 virtual disk from Git."
+            else
+              echo "restored=false" >> "$GITHUB_OUTPUT"
+              echo "Snapshot branch has no Windows disk archive."
+            fi
+          else
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            echo "No previous Windows snapshot yet; first run will create one."
+          fi
+
+      - name: Upload restored Windows snapshot for VM job
+        if: steps.restore.outputs.restored == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-restored-snapshot
+          path: |
+            ${{ runner.temp }}/win10-restore/windows10.qcow2
+            ${{ runner.temp }}/win10-restore/windows10-data.qcow2
+            ${{ runner.temp }}/win10-restore/OVMF_VARS.fd
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   windows10:
     name: Windows 10 Pro · Cloud desktop
-    needs: [free-runner-space, download-windows10-iso]
+    needs: [free-runner-space, download-windows10-iso, restore-windows10-snapshot]
     if: success()
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -336,127 +489,22 @@ jobs:
           restore-keys: |
             windows10-22h2-english-x64-iso-v1
 
-      - name: Restore Windows 10 ZIP snapshot from Git
-        id: restore
+      - name: Download restored Windows 10 snapshot
+        if: needs.restore-windows10-snapshot.outputs.restored == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows10-restored-snapshot
+          path: ${{ runner.temp }}/win10-restore
+
+      - name: Mark Windows snapshot as restored
+        if: needs.restore-windows10-snapshot.outputs.restored == 'true'
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ "$FRESH_INSTALL" == "true" ]]; then
-            echo "restored=false" >> "$GITHUB_OUTPUT"
-            echo "Fresh install selected; skipping saved Windows disks and artifacts."
-            exit 0
-          fi
-
-          # Scan recent successful runs until a compatible C: + 1 PB E: snapshot is found.
-          # Download with the workflow token, validate both QCOW2 disks, then delete
-          # only the consumed artifact. Older layouts are skipped without deleting them.
-          PREVIOUS_RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows10-browser-vm.yml/runs?status=completed&per_page=20" --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID and .conclusion == \"success\") | .id" || true)"
-          FOUND_COMPATIBLE_ARTIFACT=false
-          for PREVIOUS_RUN in $PREVIOUS_RUNS; do
-            [[ -n "$PREVIOUS_RUN" ]] || continue
-            ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN/artifacts" --jq '.artifacts[] | select(.name == "windows10-vm-state" and .expired == false) | .id' | head -n 1 || true)"
-            [[ -n "$ARTIFACT_ID" ]] || continue
-
-            echo "Checking VM state artifact $ARTIFACT_ID from successful run $PREVIOUS_RUN."
-            rm -f "$RUNNER_TEMP/windows10-previous-artifact.zip"
-            if ! curl --fail --location --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
-              -o "$RUNNER_TEMP/windows10-previous-artifact.zip" || ! unzip -tq "$RUNNER_TEMP/windows10-previous-artifact.zip"; then
-              echo "::warning::Artifact $ARTIFACT_ID could not be downloaded or failed outer ZIP validation; checking an older run."
-              continue
-            fi
-
-            rm -rf "$RUNNER_TEMP/win10-restore"
-            mkdir -p "$RUNNER_TEMP/win10-restore"
-            if ! unzip -oq "$RUNNER_TEMP/windows10-previous-artifact.zip" -d "$RUNNER_TEMP/win10-restore"; then
-              echo "::warning::Could not extract outer artifact $ARTIFACT_ID; checking an older run."
-              rm -rf "$RUNNER_TEMP/win10-restore"
-              continue
-            fi
-
-            # upload-artifact wraps the submitted windows10-disk.zip in another ZIP.
-            # Extract that inner archive to get the QCOW2 files.
-            INNER_ARCHIVE="$RUNNER_TEMP/win10-restore/windows10-disk.zip"
-            if [[ ! -s "$INNER_ARCHIVE" ]] || ! unzip -tq "$INNER_ARCHIVE" || ! unzip -oq "$INNER_ARCHIVE" -d "$RUNNER_TEMP/win10-restore"; then
-              echo "::warning::Artifact $ARTIFACT_ID did not contain a valid inner VM snapshot ZIP; checking an older run."
-              rm -rf "$RUNNER_TEMP/win10-restore"
-              continue
-            fi
-            rm -f "$INNER_ARCHIVE"
-
-            SYSTEM_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
-            USB_DISK="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
-            if [[ ! -s "$SYSTEM_DISK" || ! -s "$USB_DISK" ]] || ! qemu-img check "$SYSTEM_DISK" || ! qemu-img check "$USB_DISK"; then
-              echo "::warning::Artifact $ARTIFACT_ID does not contain two valid QCOW2 disks; checking an older run."
-              rm -rf "$RUNNER_TEMP/win10-restore"
-              continue
-            fi
-
-            SYSTEM_BYTES="$(qemu-img info --output=json "$SYSTEM_DISK" | jq -r '."virtual-size"')"
-            USB_BYTES="$(qemu-img info --output=json "$USB_DISK" | jq -r '."virtual-size"')"
-            REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
-            REQUESTED_USB_BYTES=1000000000000000
-            if [[ "$SYSTEM_BYTES" != "$REQUESTED_BYTES" || "$USB_BYTES" != "$REQUESTED_USB_BYTES" ]]; then
-              echo "Skipping incompatible artifact $ARTIFACT_ID: C:=$SYSTEM_BYTES bytes (wanted $REQUESTED_BYTES), E:=$USB_BYTES bytes (wanted $REQUESTED_USB_BYTES)."
-              rm -rf "$RUNNER_TEMP/win10-restore"
-              continue
-            fi
-
-            touch "$RUNNER_TEMP/windows10-snapshot-restored"
-            echo "restored=true" >> "$GITHUB_OUTPUT"
-            echo "Restored matching Windows C: and persistent 1 PB USB E: disks from run $PREVIOUS_RUN."
-            FOUND_COMPATIBLE_ARTIFACT=true
-            echo "Retaining public VM state artifact $ARTIFACT_ID so it remains available for download."
-            break
-          done
-
-          if [[ "$FOUND_COMPATIBLE_ARTIFACT" == "true" ]]; then
-            exit 0
-          fi
-          echo "No compatible recent Actions artifact found; checking the persistent Git snapshot branch."
-          STORE="$RUNNER_TEMP/windows10-snapshot-store"
-          mkdir -p "$STORE"
-          git -C "$STORE" init -q
-          git -C "$STORE" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git -C "$STORE" fetch --depth=1 origin vm-snapshots-windows10; then
-            git -C "$STORE" checkout -q -B vm-snapshots-windows10 FETCH_HEAD
-            if compgen -G "$STORE/windows10-disk.zip.part-*" >/dev/null; then
-              mkdir -p "$RUNNER_TEMP/win10-restore"
-              cat "$STORE"/windows10-disk.zip.part-* > "$RUNNER_TEMP/windows10-disk.zip"
-              unzip -q "$RUNNER_TEMP/windows10-disk.zip" -d "$RUNNER_TEMP/win10-restore"
-              if [[ ! -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" || ! -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]]; then
-                echo "Saved Git snapshot is missing the system disk or 1 PB USB disk; starting clean."
-                rm -rf "$RUNNER_TEMP/win10-restore"
-                echo "restored=false" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              qemu-img check "$RUNNER_TEMP/win10-restore/windows10.qcow2"
-              qemu-img check "$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
-              SYSTEM_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10.qcow2" | jq -r '."virtual-size"')"
-              USB_BYTES="$(qemu-img info --output=json "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" | jq -r '."virtual-size"')"
-              REQUESTED_BYTES=$((DISK_GB * 1024 * 1024 * 1024))
-              REQUESTED_USB_BYTES=1000000000000000
-              if [[ "$SYSTEM_BYTES" != "$REQUESTED_BYTES" || "$USB_BYTES" != "$REQUESTED_USB_BYTES" ]]; then
-                echo "Saved disk layout does not match: C: $SYSTEM_BYTES bytes (wanted $REQUESTED_BYTES); E: $USB_BYTES bytes (wanted $REQUESTED_USB_BYTES). Starting clean."
-                rm -rf "$RUNNER_TEMP/win10-restore"
-                echo "restored=false" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              touch "$RUNNER_TEMP/windows10-snapshot-restored"
-              echo "restored=true" >> "$GITHUB_OUTPUT"
-              echo "Restored previous Windows 10 virtual disk from Git."
-            else
-              echo "restored=false" >> "$GITHUB_OUTPUT"
-              echo "Snapshot branch has no Windows disk archive."
-            fi
-          else
-            echo "restored=false" >> "$GITHUB_OUTPUT"
-            echo "No previous Windows snapshot yet; first run will create one."
-          fi
+          [[ -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" ]] || { echo "::error::Restored Windows system disk artifact is missing."; exit 1; }
+          [[ -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]] || { echo "::error::Restored Windows USB disk artifact is missing."; exit 1; }
+          touch "$RUNNER_TEMP/windows10-snapshot-restored"
+          echo "Both validated Windows snapshot disks are ready in the VM job."
 
       - name: Create sparse 1 PB virtual USB disk
         shell: bash
