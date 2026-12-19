@@ -13,19 +13,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  syntax:
-    name: Python, JavaScript, YAML and HTML
+  node-setup:
+    name: Set up Node.js 26
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 26.15.1
+      - name: Verify Node.js
+        run: node --version
 
+  npm-yarn:
+    name: Install and verify npm 12 and Yarn
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
       - name: Install latest npm 12 and Yarn
         shell: bash
         run: |
@@ -34,14 +42,29 @@ jobs:
           npm install -g corepack@latest
           sudo corepack enable
           corepack prepare yarn@stable --activate
+          npm --version
+          yarn --version
 
+  tidy-install:
+    name: Install HTML Tidy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
       - name: Install HTML syntax checker
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y tidy --silent
+          tidy --version
 
+  python:
+    name: Check every Python file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
       - name: Check every Python file
         shell: bash
         run: |
@@ -67,6 +90,17 @@ jobs:
           print(f'Python syntax passed for {len(files)} file(s).')
           PY
 
+  javascript:
+    name: Check every JavaScript file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
       - name: Check every JavaScript file
         shell: bash
         run: |
@@ -83,6 +117,13 @@ jobs:
           done
           echo "JavaScript syntax passed for ${#files[@]} file(s)."
 
+  yaml:
+    name: Check every YAML file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
       - name: Check every YAML file
         shell: bash
         run: |
@@ -107,6 +148,19 @@ jobs:
           fi
           echo "YAML syntax passed for ${#files[@]} file(s)."
 
+  html:
+    name: Check every HTML file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install HTML syntax checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y tidy --silent
       - name: Check every HTML file
         shell: bash
         run: |
