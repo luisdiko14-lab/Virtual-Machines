@@ -1,0 +1,51 @@
+name: Pull Request Syntax Checker
+
+on:
+  pull_request:
+    types: [opened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-syntax-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  syntax:
+    name: Check files changed in this pull request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pull request
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: List files changed in this pull request
+        id: changed
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Added, copied, modified and renamed files only; deleted files have nothing to check.
+          git diff --name-only -z --diff-filter=ACMR "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed-files.z"
+          COUNT="$(tr -cd '\0' < "$RUNNER_TEMP/changed-files.z" | wc -c)"
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "$COUNT file(s) added or changed in this pull request:"
+          tr '\0' '\n' < "$RUNNER_TEMP/changed-files.z"
+
+      - name: Install syntax checking tools
+        if: ${{ steps.changed.outputs.count != '0' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tidy python3-yaml
+
+      - name: Check syntax of changed files
+        if: ${{ steps.changed.outputs.count != '0' }}
+        shell: bash
+        run: python3 scripts/check_pr_syntax.py < "$RUNNER_TEMP/changed-files.z"
