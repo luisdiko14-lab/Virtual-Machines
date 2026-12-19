@@ -502,6 +502,13 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
+          echo "Installing the Cloudflare tunnel binary before the ISO/snapshot wait."
+          CLOUDFLARED="$RUNNER_TEMP/cloudflared"
+          curl --fail --location --retry 4 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 240 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$CLOUDFLARED"
+          chmod +x "$CLOUDFLARED"
+          "$CLOUDFLARED" --version
 
       - name: Wait for ISO and restored snapshot artifacts from parallel jobs
         shell: bash
@@ -1078,11 +1085,7 @@ jobs:
           sudo sed -i "s/__AUDIO_ENABLED__/$AUDIO_ENABLED/g; s/__PREFER_FULLSCREEN__/$FULLSCREEN/g" "$NOVNC_WEB_DIR/index.html"
           echo "Starting the Cloudflare Quick Tunnel."
           CLOUDFLARED="$RUNNER_TEMP/cloudflared"
-          if ! curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 180 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$CLOUDFLARED"; then
-            echo "::error::Could not download cloudflared."
-            exit 1
-          fi
-          chmod +x "$CLOUDFLARED"
+          [[ -x "$CLOUDFLARED" ]] || { echo "::error::Cloudflare tunnel binary was not installed during dependency preparation."; exit 1; }
           TUNNEL_READY=0
           PUBLIC_URL=''
           for tunnel_attempt in 1 2 3; do
