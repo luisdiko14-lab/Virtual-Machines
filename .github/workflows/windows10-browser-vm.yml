@@ -85,7 +85,6 @@ jobs:
 
   download-windows10-iso:
     name: Restore or download Windows 10 ISO
-    needs: free-runner-space
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
@@ -142,7 +141,6 @@ jobs:
 
   restore-windows10-snapshot:
     name: Restore Windows 10 snapshot
-    needs: free-runner-space
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
