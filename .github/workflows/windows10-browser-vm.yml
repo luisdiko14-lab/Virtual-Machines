@@ -292,10 +292,11 @@ jobs:
         shell: bash
         env:
           RESTORED: ${{ steps.restore.outputs.restored || 'false' }}
+          RESTORE_OUTCOME: ${{ steps.restore.outcome }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/windows10-restore-status"
-          printf '%s\n' "${RESTORED:-false}" > "$RUNNER_TEMP/windows10-restore-status/restored.txt"
+          printf '%s\n%s\n' "${RESTORED:-false}" "${RESTORE_OUTCOME:-failure}" > "$RUNNER_TEMP/windows10-restore-status/restored.txt"
 
       - name: Upload snapshot restore status
         if: always()
@@ -548,7 +549,15 @@ jobs:
             [[ -s "$ISO_DIR/windows10.iso" ]] && [[ "$(stat -c%s "$ISO_DIR/windows10.iso")" -gt 3000000000 ]] && ISO_READY=true
             [[ -s "$STATUS_DIR/restored.txt" ]] && STATUS_READY=true
             RESTORED=false
-            if [[ "$STATUS_READY" == "true" ]]; then RESTORED="$(tr -d '\r\n ' < "$STATUS_DIR/restored.txt")"; fi
+            RESTORE_OUTCOME=unknown
+            if [[ "$STATUS_READY" == "true" ]]; then
+              RESTORED="$(sed -n '1p' "$STATUS_DIR/restored.txt" | tr -d '\r\n ')"
+              RESTORE_OUTCOME="$(sed -n '2p' "$STATUS_DIR/restored.txt" | tr -d '\r\n ')"
+              if [[ "$RESTORE_OUTCOME" != "success" ]]; then
+                echo "::error::Snapshot restore step ended with outcome: $RESTORE_OUTCOME"
+                exit 1
+              fi
+            fi
 
             if [[ "$RESTORED" == "true" && -n "$SNAPSHOT_ID" && ! -s "$SNAPSHOT_DIR/windows10.qcow2" ]]; then
               echo "Downloading restored VM disk artifact $SNAPSHOT_ID."
