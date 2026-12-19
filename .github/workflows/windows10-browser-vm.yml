@@ -139,6 +139,15 @@ jobs:
           path: ${{ runner.temp }}/win10/windows10.iso
           key: windows10-iso-v2-${{ runner.os }}-${{ steps.iso_key.outputs.iso_cache_key }}
 
+      - name: Publish Windows 10 ISO for the cloud desktop job
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-iso-ready
+          path: ${{ runner.temp }}/win10/windows10.iso
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   restore-windows10-snapshot:
     name: Restore Windows 10 snapshot
     runs-on: ubuntu-24.04
@@ -278,6 +287,25 @@ jobs:
             echo "No previous Windows snapshot yet; first run will create one."
           fi
 
+      - name: Publish snapshot restore status for the cloud desktop job
+        if: always()
+        shell: bash
+        env:
+          RESTORED: ${{ steps.restore.outputs.restored || 'false' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/windows10-restore-status"
+          printf '%s\n' "${RESTORED:-false}" > "$RUNNER_TEMP/windows10-restore-status/restored.txt"
+
+      - name: Upload snapshot restore status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows10-restore-status
+          path: ${{ runner.temp }}/windows10-restore-status/restored.txt
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload restored Windows snapshot for VM job
         if: steps.restore.outputs.restored == 'true'
         uses: actions/upload-artifact@v4
@@ -293,8 +321,6 @@ jobs:
 
   windows10:
     name: Windows 10 Pro · Cloud desktop
-    needs: [free-runner-space, download-windows10-iso, restore-windows10-snapshot]
-    if: success()
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -305,7 +331,6 @@ jobs:
       FRESH_INSTALL: ${{ inputs.fresh_install || 'false' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '240' }}
       ISO_URL: ${{ inputs.windows_iso_url }}
-      ISO_CACHE_KEY: ${{ needs.download-windows10-iso.outputs.iso_cache_key }}
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
       FULLSCREEN: ${{ inputs.fullscreen }}
     steps:
@@ -478,77 +503,77 @@ jobs:
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
 
-      - name: Restore cached Windows 10 installation ISO
-        id: windows10_iso_cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/win10/windows10.iso
-          key: windows10-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
-          restore-keys: |
-            windows10-22h2-english-x64-iso-v1
-
-      - name: Download restored Windows 10 snapshot
-        if: needs.restore-windows10-snapshot.outputs.restored == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: windows10-restored-snapshot
-          path: ${{ runner.temp }}/win10-restore
-
-      - name: Auto-detect Windows ISO and restored snapshot files
+      - name: Wait for ISO and restored snapshot artifacts from parallel jobs
         shell: bash
         env:
-          SNAPSHOT_RESTORED: ${{ needs.restore-windows10-snapshot.outputs.restored }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ISO_FILE="$RUNNER_TEMP/win10/windows10.iso"
-          SYSTEM_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
-          USB_DISK="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
-          echo "Checking every 10 seconds for the Windows ISO and restored snapshot ZIP contents (50-minute maximum)."
-          MAX_WAIT_SECONDS=3000
+          API="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts"
+          ISO_DIR="$RUNNER_TEMP/win10"
+          SNAPSHOT_DIR="$RUNNER_TEMP/win10-restore"
+          STATUS_DIR="$RUNNER_TEMP/windows10-restore-status"
+          mkdir -p "$ISO_DIR" "$SNAPSHOT_DIR" "$STATUS_DIR"
+          echo "Cloud desktop dependencies are installed. Waiting for parallel ISO and snapshot jobs."
+          echo "Checking every 10 seconds for up to 50 minutes."
           START_SECONDS=$SECONDS
-          attempt=0
+          MAX_WAIT_SECONDS=3000
           while true; do
-            attempt=$((attempt + 1))
-            ISO_READY=false
-            SNAPSHOT_READY=false
-            if [[ -s "$ISO_FILE" ]] && [[ "$(stat -c%s "$ISO_FILE")" -gt 3000000000 ]]; then
-              ISO_READY=true
+            ARTIFACTS="$(curl --fail --silent --show-error --location -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$API?per_page=100")"
+            ISO_ID="$(jq -r '.artifacts[]? | select(.name == "windows10-iso-ready" and .expired == false) | .id' <<<"$ARTIFACTS" | head -n1)"
+            STATUS_ID="$(jq -r '.artifacts[]? | select(.name == "windows10-restore-status" and .expired == false) | .id' <<<"$ARTIFACTS" | head -n1)"
+            SNAPSHOT_ID="$(jq -r '.artifacts[]? | select(.name == "windows10-restored-snapshot" and .expired == false) | .id' <<<"$ARTIFACTS" | head -n1)"
+
+            if [[ -n "$ISO_ID" && ! -s "$ISO_DIR/windows10.iso" ]]; then
+              echo "Downloading published Windows ISO artifact $ISO_ID."
+              curl --fail --silent --show-error --location -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ISO_ID/zip" -o "$RUNNER_TEMP/windows10-iso-artifact.zip"
+              unzip -oq "$RUNNER_TEMP/windows10-iso-artifact.zip" -d "$ISO_DIR"
             fi
-            if [[ "$SNAPSHOT_RESTORED" == "true" ]]; then
-              if [[ -s "$SYSTEM_DISK" && -s "$USB_DISK" ]]; then
-                SNAPSHOT_READY=true
-              fi
-            else
+            if [[ -n "$STATUS_ID" && ! -s "$STATUS_DIR/restored.txt" ]]; then
+              echo "Downloading snapshot restore status artifact $STATUS_ID."
+              curl --fail --silent --show-error --location -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$STATUS_ID/zip" -o "$RUNNER_TEMP/windows10-status-artifact.zip"
+              unzip -oq "$RUNNER_TEMP/windows10-status-artifact.zip" -d "$STATUS_DIR"
+            fi
+
+            ISO_READY=false
+            STATUS_READY=false
+            SNAPSHOT_READY=false
+            [[ -s "$ISO_DIR/windows10.iso" ]] && [[ "$(stat -c%s "$ISO_DIR/windows10.iso")" -gt 3000000000 ]] && ISO_READY=true
+            [[ -s "$STATUS_DIR/restored.txt" ]] && STATUS_READY=true
+            RESTORED=false
+            if [[ "$STATUS_READY" == "true" ]]; then RESTORED="$(tr -d '\r\n ' < "$STATUS_DIR/restored.txt")"; fi
+
+            if [[ "$RESTORED" == "true" && -n "$SNAPSHOT_ID" && ! -s "$SNAPSHOT_DIR/windows10.qcow2" ]]; then
+              echo "Downloading restored VM disk artifact $SNAPSHOT_ID."
+              curl --fail --silent --show-error --location -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$SNAPSHOT_ID/zip" -o "$RUNNER_TEMP/windows10-snapshot-artifact.zip"
+              unzip -oq "$RUNNER_TEMP/windows10-snapshot-artifact.zip" -d "$SNAPSHOT_DIR"
+            fi
+            if [[ "$RESTORED" == "true" ]]; then
+              [[ -s "$SNAPSHOT_DIR/windows10.qcow2" && -s "$SNAPSHOT_DIR/windows10-data.qcow2" ]] && SNAPSHOT_READY=true
+            elif [[ "$STATUS_READY" == "true" && "$RESTORED" == "false" ]]; then
               SNAPSHOT_READY=true
             fi
+
             ELAPSED_SECONDS=$((SECONDS - START_SECONDS))
-            echo "Auto-detect check $attempt (elapsed ${ELAPSED_SECONDS}s / ${MAX_WAIT_SECONDS}s): ISO=$ISO_READY; restored snapshot files=$SNAPSHOT_READY"
-            if [[ "$ISO_READY" == "true" && "$SNAPSHOT_READY" == "true" ]]; then
-              echo "Windows ISO and required restored snapshot files are ready."
+            echo "Wait status after ${ELAPSED_SECONDS}s: ISO=$ISO_READY; restore-status=$STATUS_READY; restored=$RESTORED; snapshot-files=$SNAPSHOT_READY"
+            if [[ "$ISO_READY" == "true" && "$STATUS_READY" == "true" && "$SNAPSHOT_READY" == "true" ]]; then
+              if [[ "$RESTORED" == "true" ]]; then
+                touch "$RUNNER_TEMP/windows10-snapshot-restored"
+                echo "ISO and restored C:/E: snapshot disks are ready."
+              else
+                echo "ISO is ready; restore job found no compatible snapshot or fresh install was selected."
+              fi
               exit 0
             fi
-            ELAPSED_SECONDS=$((SECONDS - START_SECONDS))
             if (( ELAPSED_SECONDS >= MAX_WAIT_SECONDS )); then
-              break
+              echo "::error::Timed out after 50 minutes waiting for ISO and snapshot job artifacts."
+              [[ "$ISO_READY" == "true" ]] || echo "::error::Windows ISO artifact is not ready or invalid."
+              [[ "$STATUS_READY" == "true" ]] || echo "::error::Snapshot restore status artifact is missing."
+              [[ "$SNAPSHOT_READY" == "true" ]] || echo "::error::Restored snapshot files are missing."
+              exit 1
             fi
             sleep 10
           done
-          echo "::error::Reached the 50-minute maximum wait (10-second polling intervals) waiting for the Windows ISO and/or restored snapshot files."
-          [[ "$ISO_READY" == "true" ]] || echo "::error::Windows ISO is missing or smaller than 3 GB: $ISO_FILE"
-          if [[ "$SNAPSHOT_RESTORED" == "true" && "$SNAPSHOT_READY" != "true" ]]; then
-            echo "::error::Restored snapshot ZIP contents are missing: $SYSTEM_DISK and/or $USB_DISK"
-          fi
-          exit 1
-
-      - name: Mark Windows snapshot as restored
-        if: needs.restore-windows10-snapshot.outputs.restored == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ -s "$RUNNER_TEMP/win10-restore/windows10.qcow2" ]] || { echo "::error::Restored Windows system disk artifact is missing."; exit 1; }
-          [[ -s "$RUNNER_TEMP/win10-restore/windows10-data.qcow2" ]] || { echo "::error::Restored Windows USB disk artifact is missing."; exit 1; }
-          touch "$RUNNER_TEMP/windows10-snapshot-restored"
-          echo "Both validated Windows snapshot disks are ready in the VM job."
 
       - name: Create sparse 1 PB virtual USB disk
         shell: bash
@@ -581,7 +606,6 @@ jobs:
           du -h "$USB_DISK"
 
       - name: Inspect cached Windows 10 ISO and prepare audio
-        if: needs.restore-windows10-snapshot.outputs.restored != 'true'
         shell: bash
         run: |
           set -euo pipefail
