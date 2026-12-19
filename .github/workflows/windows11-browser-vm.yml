@@ -665,6 +665,43 @@ jobs:
           rm -f "$WORK/windows11.iso"
           echo "QEMU Windows VM and noVNC gateway are ready. ISO file handle remains open by QEMU."
 
+      - name: Auto-open Windows Setup command prompt (Shift+F10)
+        if: ${{ steps.restore.outputs.restored != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Waiting 45 seconds for fresh Windows Setup to initialize..."
+          sleep 45
+          DETECTED=0
+          # Detect the Windows Setup / WinPE screen before injecting keyboard input.
+          for attempt in $(seq 1 36); do
+            kill -0 "$(cat /tmp/win-qemu.pid)" 2>/dev/null || { echo "::error::Windows VM stopped before Setup keyboard automation."; exit 1; }
+            rm -f /tmp/win11-setup-detect.ppm /tmp/win11-setup-detect.txt
+            if [[ -S /tmp/win-monitor.sock ]]; then
+              printf 'screendump /tmp/win11-setup-detect.ppm\\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock >/dev/null 2>&1 || true
+            fi
+            if [[ -s /tmp/win11-setup-detect.ppm ]]; then
+              tesseract /tmp/win11-setup-detect.ppm stdout 2>/dev/null > /tmp/win11-setup-detect.txt || true
+              if grep -Eiq 'Windows Setup|Install Windows|Select.*language|Where do you want to install|Setup is starting|Getting ready|Let.s connect you to a network|Let.s name your device' /tmp/win11-setup-detect.txt; then
+                DETECTED=1
+                echo "Windows Setup screen detected by OCR (check $attempt/36)."
+                break
+              fi
+            fi
+            echo "Windows Setup not detected yet ($attempt/36); checking again in 5 seconds."
+            sleep 5
+          done
+          if [[ "$DETECTED" != "1" ]]; then
+            echo "::warning::Windows Setup screen was not confidently detected; skipping automatic Shift+F10 rather than sending keys to an unknown screen."
+            exit 0
+          fi
+          echo "Sending Shift+F10 to open the Windows Setup command prompt."
+          printf 'sendkey shift-f10\\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock
+          sleep 10
+          echo "Sending Shift+F10 a second time as a reliability retry."
+          printf 'sendkey shift-f10\\n' | socat -T 8 - UNIX-CONNECT:/tmp/win-monitor.sock
+          echo "Automatic Shift+F10 sequence completed."
+
       - name: Cache Cloudflare tunnel client
         uses: actions/cache@v4
         with:
