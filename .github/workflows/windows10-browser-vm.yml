@@ -83,9 +83,68 @@ jobs:
           FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
           [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
+  download-windows10-iso:
+    name: Restore or download Windows 10 ISO
+    needs: free-runner-space
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      iso_cache_key: ${{ steps.iso_key.outputs.iso_cache_key }}
+    env:
+      ISO_URL: ${{ inputs.windows_iso_url }}
+      ISO_CACHE_KEY: ${{ needs.download-windows10-iso.outputs.iso_cache_key }}
+    steps:
+      - name: Identify Windows 10 ISO cache key
+        id: iso_key
+        shell: bash
+        run: |
+          set -euo pipefail
+          ISO_CACHE_SOURCE="$(python3 - "$ISO_URL" <<'PY'
+          import sys
+          from urllib.parse import urlsplit
+          parsed = urlsplit(sys.argv[1])
+          print(f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}")
+          PY
+          )"
+          ISO_KEY="$(printf '%s' "$ISO_CACHE_SOURCE" | sha256sum | cut -d' ' -f1)"
+          echo "iso_cache_key=$ISO_KEY" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/win10"
+
+      - name: Restore cached Windows 10 installation ISO
+        id: windows10_iso_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/win10/windows10.iso
+          key: windows10-iso-v2-${{ runner.os }}-${{ steps.iso_key.outputs.iso_cache_key }}
+          restore-keys: |
+            windows10-22h2-english-x64-iso-v1
+
+      - name: Download Windows 10 ISO when cache is missing
+        if: steps.windows10_iso_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ISO_FILE="$RUNNER_TEMP/win10/windows10.iso"
+          echo "No matching Windows 10 ISO cache entry; downloading from Microsoft."
+          rm -f "$ISO_FILE"
+          EFFECTIVE_ISO_URL="$(curl --fail --location --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 2400 --write-out '%{url_effective}' "$ISO_URL" -o "$ISO_FILE")"
+          EFFECTIVE_ISO_HOST="$(python3 -c 'import sys,urllib.parse; print((urllib.parse.urlparse(sys.argv[1]).hostname or "").lower())' "$EFFECTIVE_ISO_URL")"
+          [[ "$EFFECTIVE_ISO_HOST" == "microsoft.com" || "$EFFECTIVE_ISO_HOST" == *.microsoft.com ]] || { echo "::error::Microsoft ISO download redirected outside a microsoft.com domain."; exit 1; }
+          SIZE="$(stat -c%s "$ISO_FILE")"
+          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 10 ISO."; file "$ISO_FILE"; exit 1; }
+          echo "Downloaded and size-checked Windows 10 ISO ($SIZE bytes) from $EFFECTIVE_ISO_HOST."
+
+      - name: Save Windows 10 ISO cache
+        if: steps.windows10_iso_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/win10/windows10.iso
+          key: windows10-iso-v2-${{ runner.os }}-${{ steps.iso_key.outputs.iso_cache_key }}
+
   windows10:
     name: Windows 10 Pro · Cloud desktop
-    if: always()
+    needs: [free-runner-space, download-windows10-iso]
+    if: success()
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -268,23 +327,6 @@ jobs:
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
 
-      - name: Identify Windows 10 ISO cache key
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Ignore expiring Microsoft query tokens; hash the stable URL host and path.
-          ISO_CACHE_SOURCE="$(python3 - "$ISO_URL" <<'PY'
-          import sys
-          from urllib.parse import urlsplit
-
-          parsed = urlsplit(sys.argv[1])
-          print(f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}")
-          PY
-          )"
-          ISO_KEY="$(printf '%s' "$ISO_CACHE_SOURCE" | sha256sum | cut -d' ' -f1)"
-          echo "ISO_CACHE_KEY=$ISO_KEY" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/win10"
-
       - name: Restore cached Windows 10 installation ISO
         id: windows10_iso_cache
         uses: actions/cache/restore@v4
@@ -446,15 +488,16 @@ jobs:
           ls -lh "$USB_DISK"
           du -h "$USB_DISK"
 
-      - name: Download and inspect official Windows 10 ISO
+      - name: Inspect cached Windows 10 ISO and prepare audio
         if: steps.restore.outputs.restored != 'true'
         shell: bash
         run: |
           set -euo pipefail
           WORK="$RUNNER_TEMP/win10"
+          [[ -s "$WORK/windows10.iso" ]] || { echo "::error::The separate ISO download job did not provide windows10.iso."; exit 1; }
+          [[ "$(stat -c%s "$WORK/windows10.iso")" -gt 3000000000 ]] || { echo "::error::Cached Windows 10 ISO is incomplete."; exit 1; }
           [[ "$RAM_MB" =~ ^[0-9]+$ ]] || { echo "::error::Invalid effective VM RAM value: [$RAM_MB]"; exit 1; }
           [[ "$RAM_MB" -ge 4096 ]] || { echo "::error::VM RAM is below the supported minimum."; exit 1; }
-          # Headless PulseAudio sink provides a host audio backend for the guest HDA device.
           pulseaudio --start --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log
           pactl info >/dev/null
           if ! pactl list short sinks | awk '$2 == "vm_audio" { found=1 } END { exit !found }'; then
@@ -462,19 +505,6 @@ jobs:
           fi
           pactl set-default-sink vm_audio
           export PULSE_SINK=vm_audio
-          mkdir -p "$WORK"
-          if [[ -s "$WORK/windows10.iso" ]] && [[ "$(stat -c%s "$WORK/windows10.iso")" -gt 3000000000 ]]; then
-            echo "Using the cached Windows 10 ISO; skipping the multi-gigabyte download."
-          else
-            echo "No valid cached Windows 10 ISO found; downloading from Microsoft."
-            rm -f "$WORK/windows10.iso"
-            EFFECTIVE_ISO_URL="$(curl --fail --location --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 1800 --write-out '%{url_effective}' "$ISO_URL" -o "$WORK/windows10.iso")"
-            EFFECTIVE_ISO_HOST="$(python3 -c 'import sys,urllib.parse; print((urllib.parse.urlparse(sys.argv[1]).hostname or "").lower())' "$EFFECTIVE_ISO_URL")"
-            [[ "$EFFECTIVE_ISO_HOST" == "microsoft.com" || "$EFFECTIVE_ISO_HOST" == *.microsoft.com ]] || { echo "::error::Microsoft ISO download redirected outside a microsoft.com domain."; exit 1; }
-            echo "Verified final ISO download host: $EFFECTIVE_ISO_HOST"
-          fi
-          SIZE=$(stat -c%s "$WORK/windows10.iso")
-          [[ "$SIZE" -gt 3000000000 ]] || { echo "::error::Downloaded file is too small to be a Windows 10 ISO. Check the direct Microsoft download link."; file "$WORK/windows10.iso"; exit 1; }
           sudo mkdir -p /mnt/win10iso
           sudo mount -o loop,ro "$WORK/windows10.iso" /mnt/win10iso
           IMAGE_FILE=""
@@ -508,13 +538,6 @@ jobs:
           echo "IMAGE_FILE=$IMAGE_FILE" >> "$GITHUB_ENV"
           echo "IMAGE_INDEX=$IMAGE_INDEX" >> "$GITHUB_ENV"
           echo "Windows 10 Pro image index: $IMAGE_INDEX"
-
-      - name: Save verified Windows 10 ISO cache
-        if: ${{ steps.windows10_iso_cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/win10/windows10.iso
-          key: windows10-iso-v2-${{ runner.os }}-${{ env.ISO_CACHE_KEY }}
 
       - name: Create VM disk and unattended Windows setup media
         shell: bash
