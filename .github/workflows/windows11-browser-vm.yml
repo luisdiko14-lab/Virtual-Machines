@@ -620,9 +620,15 @@ jobs:
           NOVNC_HTML="$(find /usr/share -type f -name vnc.html -print -quit)"
           [[ -n "$NOVNC_HTML" ]] || { echo "::error::noVNC web client not found."; exit 1; }
           NOVNC_ROOT="$(dirname "$NOVNC_HTML")"
+          # Package-owned /usr/share files are not writable by the runner user.
+          # Copy the complete noVNC web tree to a private writable directory and
+          # add the custom keyboard page there, preserving core/, app/, and assets.
+          NOVNC_WEB_ROOT="$RUNNER_TEMP/win11/novnc-web"
+          mkdir -p "$NOVNC_WEB_ROOT"
+          cp -a "$NOVNC_ROOT/." "$NOVNC_WEB_ROOT/"
           # Serve a custom touch-friendly PC keyboard page alongside noVNC.
           # It uses noVNC's own RFB client and sends real X11 keysyms to QEMU.
-          cat > "$NOVNC_ROOT/keyboard.html" <<'HTML'
+          cat > "$NOVNC_WEB_ROOT/keyboard.html" <<'HTML'
           <!doctype html>
           <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Windows 11 · PC Keyboard</title>
           <style>
@@ -657,7 +663,7 @@ jobs:
           window.addEventListener('blur',()=>document.getElementById('release').click());
           </script></body></html>
           HTML
-          websockify --web="$NOVNC_ROOT" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
+          websockify --web="$NOVNC_WEB_ROOT" 6080 127.0.0.1:5900 >/tmp/win-websockify.log 2>&1 &
           echo $! >/tmp/win-websockify.pid
           for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 1; done
           curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null
