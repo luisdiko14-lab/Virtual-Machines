@@ -236,7 +236,7 @@ jobs:
           installed=0
           for attempt in 1 2 3 4 5; do
             echo "Installing QEMU and browser gateway (attempt $attempt/5)..."
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg; then
+            if sudo DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends zip unzip qemu-system-x86 qemu-system-gui qemu-system-modules-spice qemu-utils ovmf wimtools genisoimage novnc websockify nginx curl socat tesseract-ocr gnupg pulseaudio pulseaudio-utils ffmpeg; then
               installed=1
               break
             fi
@@ -841,16 +841,21 @@ jobs:
             QEMU_ARGS+=(-netdev user,id=net2,net=10.0.4.0/24,dhcpstart=10.0.4.15 -device "${EXT_NIC_MODEL},netdev=net2")
           fi
 
-          # Primary display: QXL (VGA-compatible, reliable VNC/noVNC output).
-          # Secondary display adapter: VirtIO-GPU PCI, when this QEMU build provides it.
-          # Keep QXL as the boot/display fallback so a missing VirtIO device or driver
-          # cannot prevent Windows Setup or the saved VM from displaying.
-          QEMU_ARGS+=(-vga qxl)
+          # Prefer QXL when its VGA device module is present. Ubuntu splits QXL/SPICE
+          # support into qemu-system-modules-spice; standard VGA is a safe boot fallback.
+          if grep -qE '(^|[[:space:]])qxl-vga([[:space:]]|$)' <<< "$QEMU_DEVICE_HELP"; then
+            QEMU_ARGS+=(-vga qxl)
+            PRIMARY_GPU="QXL"
+          else
+            QEMU_ARGS+=(-vga std)
+            PRIMARY_GPU="Standard VGA"
+            echo "::warning::QXL is unavailable in this QEMU build; using standard VGA so Windows Setup can continue."
+          fi
           if qemu-system-x86_64 -device virtio-gpu-pci,help >/dev/null 2>&1; then
             QEMU_ARGS+=(-device virtio-gpu-pci,id=secondary_virtio_gpu)
-            echo "::notice::QXL primary graphics and secondary VirtIO-GPU PCI adapter are both enabled."
+            echo "::notice::$PRIMARY_GPU primary graphics and secondary VirtIO-GPU PCI adapter are enabled."
           else
-            echo "::warning::This QEMU build does not provide virtio-gpu-pci; continuing with primary QXL graphics."
+            echo "::warning::This QEMU build does not provide virtio-gpu-pci; continuing with $PRIMARY_GPU graphics."
           fi
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           # Keep the guest paused until the public browser URL is verified and published.
