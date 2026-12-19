@@ -92,7 +92,6 @@ jobs:
       iso_cache_key: ${{ steps.iso_key.outputs.iso_cache_key }}
     env:
       ISO_URL: ${{ inputs.windows_iso_url }}
-      ISO_CACHE_KEY: ${{ needs.download-windows10-iso.outputs.iso_cache_key }}
     steps:
       - name: Identify Windows 10 ISO cache key
         id: iso_key
@@ -155,6 +154,7 @@ jobs:
       FRESH_INSTALL: ${{ inputs.fresh_install || 'false' }}
       SESSION_MINUTES: ${{ inputs.session_minutes || '240' }}
       ISO_URL: ${{ inputs.windows_iso_url }}
+      ISO_CACHE_KEY: ${{ needs.download-windows10-iso.outputs.iso_cache_key }}
       TOUCH_CONTROLS: ${{ inputs.touch_controls }}
       FULLSCREEN: ${{ inputs.fullscreen }}
     steps:
