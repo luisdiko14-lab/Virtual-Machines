@@ -128,6 +128,19 @@ jobs:
           echo "Using SDK manager: $SDKMANAGER"
           "$SDKMANAGER" --version
 
+      - name: Restore cached Android 16 SDK and emulator image
+        id: android_sdk_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/system-images/android-36
+            ${{ env.ANDROID_SDK_ROOT }}/platforms/android-36
+            ${{ env.ANDROID_SDK_ROOT }}/emulator
+            ${{ env.ANDROID_SDK_ROOT }}/platform-tools
+          key: android-16-sdk-${{ inputs.google_variant || 'play_store' }}-x86_64
+          restore-keys: |
+            android-16-sdk-
+
       - name: Install Android 16 SDK and emulator image
         shell: bash
         env:
@@ -158,6 +171,17 @@ jobs:
           adb version
           emulator -version
           
+      - name: Save Android 16 SDK and emulator image cache
+        if: ${{ steps.android_sdk_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.ANDROID_SDK_ROOT }}/system-images/android-36
+            ${{ env.ANDROID_SDK_ROOT }}/platforms/android-36
+            ${{ env.ANDROID_SDK_ROOT }}/emulator
+            ${{ env.ANDROID_SDK_ROOT }}/platform-tools
+          key: android-16-sdk-${{ inputs.google_variant || 'play_store' }}-x86_64
+
       - name: Create and configure Android 16 virtual device
         shell: bash
         env:
