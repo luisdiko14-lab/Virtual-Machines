@@ -503,9 +503,12 @@ jobs:
           ISO_FILE="$RUNNER_TEMP/win10/windows10.iso"
           SYSTEM_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
           USB_DISK="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
-          echo "Checking every 10 seconds for the Windows ISO and restored snapshot ZIP contents."
-          MAX_ATTEMPTS=100000
-          for ((attempt=1; attempt<=MAX_ATTEMPTS; attempt++)); do
+          echo "Checking every 10 seconds for the Windows ISO and restored snapshot ZIP contents (50-minute maximum)."
+          MAX_WAIT_SECONDS=3000
+          START_SECONDS=$SECONDS
+          attempt=0
+          while true; do
+            attempt=$((attempt + 1))
             ISO_READY=false
             SNAPSHOT_READY=false
             if [[ -s "$ISO_FILE" ]] && [[ "$(stat -c%s "$ISO_FILE")" -gt 3000000000 ]]; then
@@ -518,14 +521,19 @@ jobs:
             else
               SNAPSHOT_READY=true
             fi
-            echo "Auto-detect $attempt/$MAX_ATTEMPTS: ISO=$ISO_READY; restored snapshot files=$SNAPSHOT_READY"
+            ELAPSED_SECONDS=$((SECONDS - START_SECONDS))
+            echo "Auto-detect check $attempt (elapsed ${ELAPSED_SECONDS}s / ${MAX_WAIT_SECONDS}s): ISO=$ISO_READY; restored snapshot files=$SNAPSHOT_READY"
             if [[ "$ISO_READY" == "true" && "$SNAPSHOT_READY" == "true" ]]; then
               echo "Windows ISO and required restored snapshot files are ready."
               exit 0
             fi
-            if (( attempt < MAX_ATTEMPTS )); then sleep 10; fi
+            ELAPSED_SECONDS=$((SECONDS - START_SECONDS))
+            if (( ELAPSED_SECONDS >= MAX_WAIT_SECONDS )); then
+              break
+            fi
+            sleep 10
           done
-          echo "::error::Reached the maximum of $MAX_ATTEMPTS checks (10-second intervals) waiting for the Windows ISO and/or restored snapshot files."
+          echo "::error::Reached the 50-minute maximum wait (10-second polling intervals) waiting for the Windows ISO and/or restored snapshot files."
           [[ "$ISO_READY" == "true" ]] || echo "::error::Windows ISO is missing or smaller than 3 GB: $ISO_FILE"
           if [[ "$SNAPSHOT_RESTORED" == "true" && "$SNAPSHOT_READY" != "true" ]]; then
             echo "::error::Restored snapshot ZIP contents are missing: $SYSTEM_DISK and/or $USB_DISK"
