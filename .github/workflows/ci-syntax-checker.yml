@@ -24,12 +24,14 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Install HTML syntax checker
         run: |
           sudo apt-get update
-          sudo apt-get install -y tidy
+          sudo apt-get install -y tidy --silent
+          npm install node@latest --silent
+          npm install npm@latest --silent
 
       - name: Check every Python file
         shell: bash
