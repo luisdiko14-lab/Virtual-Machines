@@ -494,6 +494,43 @@ jobs:
           name: windows10-restored-snapshot
           path: ${{ runner.temp }}/win10-restore
 
+      - name: Auto-detect Windows ISO and restored snapshot files
+        shell: bash
+        env:
+          SNAPSHOT_RESTORED: ${{ needs.restore-windows10-snapshot.outputs.restored }}
+        run: |
+          set -euo pipefail
+          ISO_FILE="$RUNNER_TEMP/win10/windows10.iso"
+          SYSTEM_DISK="$RUNNER_TEMP/win10-restore/windows10.qcow2"
+          USB_DISK="$RUNNER_TEMP/win10-restore/windows10-data.qcow2"
+          echo "Checking every 10 seconds for the Windows ISO and restored snapshot ZIP contents."
+          for attempt in $(seq 1 60); do
+            ISO_READY=false
+            SNAPSHOT_READY=false
+            if [[ -s "$ISO_FILE" ]] && [[ "$(stat -c%s "$ISO_FILE")" -gt 3000000000 ]]; then
+              ISO_READY=true
+            fi
+            if [[ "$SNAPSHOT_RESTORED" == "true" ]]; then
+              if [[ -s "$SYSTEM_DISK" && -s "$USB_DISK" ]]; then
+                SNAPSHOT_READY=true
+              fi
+            else
+              SNAPSHOT_READY=true
+            fi
+            echo "Auto-detect $attempt/60: ISO=$ISO_READY; restored snapshot files=$SNAPSHOT_READY"
+            if [[ "$ISO_READY" == "true" && "$SNAPSHOT_READY" == "true" ]]; then
+              echo "Windows ISO and required restored snapshot files are ready."
+              exit 0
+            fi
+            if (( attempt < 60 )); then sleep 10; fi
+          done
+          echo "::error::Timed out after 10 minutes waiting for the Windows ISO and/or restored snapshot files."
+          [[ "$ISO_READY" == "true" ]] || echo "::error::Windows ISO is missing or smaller than 3 GB: $ISO_FILE"
+          if [[ "$SNAPSHOT_RESTORED" == "true" && "$SNAPSHOT_READY" != "true" ]]; then
+            echo "::error::Restored snapshot ZIP contents are missing: $SYSTEM_DISK and/or $USB_DISK"
+          fi
+          exit 1
+
       - name: Mark Windows snapshot as restored
         if: needs.restore-windows10-snapshot.outputs.restored == 'true'
         shell: bash
