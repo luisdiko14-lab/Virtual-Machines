@@ -12,6 +12,46 @@ function Write-Status([string]$Message) {
 try {
     Write-Status 'Windows VM bootstrap started.'
 
+    # Collect what Windows itself enumerates; this distinguishes attached QEMU
+    # adapters from drivers that Windows successfully loaded for those adapters.
+    function Write-GpuInventory {
+        $reportPath = 'C:\ProgramData\GPU-Configuration.txt'
+        $desktopPath = 'C:\Users\Public\Desktop\GPU-Configuration.txt'
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $lines.Add("Windows GPU configuration - $(Get-Date -Format s)")
+        $lines.Add("Computer: $env:COMPUTERNAME")
+        $lines.Add('')
+        $lines.Add('=== Win32_VideoController ===')
+        try {
+            $controllers = @(Get-CimInstance Win32_VideoController -ErrorAction Stop)
+            if ($controllers.Count -eq 0) { $lines.Add('No video controllers returned by WMI.') }
+            foreach ($gpu in $controllers) {
+                $lines.Add(($gpu | Select-Object Name,AdapterCompatibility,VideoProcessor,DriverVersion,DriverDate,PNPDeviceID,Status,CurrentHorizontalResolution,CurrentVerticalResolution | Format-List | Out-String).Trim())
+            }
+        } catch { $lines.Add("WMI video-controller query failed: $($_.Exception.Message)") }
+        $lines.Add('')
+        $lines.Add('=== PnP Display-class devices ===')
+        try {
+            $displayDevices = @(Get-PnpDevice -Class Display -ErrorAction Stop)
+            if ($displayDevices.Count -eq 0) { $lines.Add('No Display-class PnP devices returned.') }
+            foreach ($device in $displayDevices) {
+                $lines.Add(($device | Select-Object Status,Class,FriendlyName,InstanceId,Problem | Format-List | Out-String).Trim())
+            }
+        } catch { $lines.Add("PnP display query failed: $($_.Exception.Message)") }
+        $lines.Add('')
+        $lines.Add('Note: an adapter listed as Microsoft Basic Display Adapter or with a problem code is detected but may not have its vendor driver installed.')
+        $body = $lines -join [Environment]::NewLine
+        Set-Content -LiteralPath $reportPath -Value $body -Encoding UTF8
+        New-Item -ItemType Directory -Path (Split-Path $desktopPath) -Force | Out-Null
+        Set-Content -LiteralPath $desktopPath -Value $body -Encoding UTF8
+        Write-Status "GPU inventory saved to $reportPath and the Public Desktop."
+        Write-Output $body
+    }
+
+    # Allow Plug and Play and display drivers to finish enumerating after boot.
+    Start-Sleep -Seconds 20
+    Write-GpuInventory
+
     # Wait for the guest NIC and DNS before attempting application downloads.
     $curlExe = "$env:SystemRoot\System32\curl.exe"
     $networkReady = $false
@@ -156,6 +196,7 @@ try {
     if (-not $pythonOk) { throw 'Python 3.15 could not be verified after installation.' }
 
     New-Item -ItemType File -Path 'C:\ProgramData\Python315.done' -Force | Out-Null
+    Write-GpuInventory
     Write-Status 'Python 3.15 installed and verified.'
     Write-Status 'Windows VM bootstrap finished.'
 }
