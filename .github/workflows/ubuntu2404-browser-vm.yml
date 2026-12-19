@@ -79,7 +79,7 @@ jobs:
       - name: Cache QEMU and VNC packages
         uses: actions/cache@v4
         with:
-          path: /var/cache/apt/archives
+          path: /var/cache/apt/archives/*.deb
           key: qemu-vnc-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/ubuntu2404-browser-vm.yml') }}
           restore-keys: |
             qemu-vnc-apt-${{ runner.os }}-
