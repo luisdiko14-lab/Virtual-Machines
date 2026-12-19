@@ -803,17 +803,17 @@ jobs:
             UEFI_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_FD" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd" -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide")
             if [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
               echo "Booting restored 1 TiB GPT/UEFI Windows installation."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -boot order=c,menu=on  "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             else
               echo "Booting Windows Setup in UEFI mode for the 1 TiB C: disk."
-              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+              QEMU_ARGS=("${UEFI_ARGS[@]}" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on  "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
             fi
           elif [[ -f "$RUNNER_TEMP/windows10-snapshot-restored" ]]; then
             echo "Booting the restored Windows installation directly from its virtual disk."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -boot order=c,menu=on  "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           else
             echo "Booting Windows Setup from the installation ISO."
-            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on -device VGA,vgamem_mb=256 "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
+            QEMU_ARGS=(-name Windows10Cloud -machine pc,accel=kvm -cpu host -smp "$CPU_CORES" -m "$RAM_MB" -drive "file=$WORK/windows10.qcow2,format=qcow2,if=ide" -drive "file=$WORK/windows10.iso,media=cdrom,readonly=on" -drive "file=$WORK/answer.iso,media=cdrom,readonly=on" -boot order=c,once=d,menu=on  "${AUDIO_ARGS[@]}" -display none -vnc 127.0.0.1:0 -monitor unix:/tmp/win-monitor.sock,server,nowait -device qemu-xhci -netdev user,id=net0 -device e1000,netdev=net0 -rtc base=utc)
           fi
           if [[ -s "$WORK/windows10-data.qcow2" ]]; then
             QEMU_ARGS+=(-drive "if=none,id=usbdata,file=$WORK/windows10-data.qcow2,format=qcow2" -device usb-storage,drive=usbdata,removable=on)
@@ -838,6 +838,18 @@ jobs:
           fi
           if [[ -n "$EXT_NIC_MODEL" ]]; then
             QEMU_ARGS+=(-netdev user,id=net2,net=10.0.4.0/24,dhcpstart=10.0.4.15 -device "${EXT_NIC_MODEL},netdev=net2")
+          fi
+
+          # Primary display: QXL (VGA-compatible, reliable VNC/noVNC output).
+          # Secondary display adapter: VirtIO-GPU PCI, when this QEMU build provides it.
+          # Keep QXL as the boot/display fallback so a missing VirtIO device or driver
+          # cannot prevent Windows Setup or the saved VM from displaying.
+          QEMU_ARGS+=(-vga qxl)
+          if qemu-system-x86_64 -device virtio-gpu-pci,help >/dev/null 2>&1; then
+            QEMU_ARGS+=(-device virtio-gpu-pci,id=secondary_virtio_gpu)
+            echo "::notice::QXL primary graphics and secondary VirtIO-GPU PCI adapter are both enabled."
+          else
+            echo "::warning::This QEMU build does not provide virtio-gpu-pci; continuing with primary QXL graphics."
           fi
           if [[ "$TOUCH_CONTROLS" == "true" ]]; then QEMU_ARGS+=(-device usb-tablet); fi
           # Keep the guest paused until the public browser URL is verified and published.
