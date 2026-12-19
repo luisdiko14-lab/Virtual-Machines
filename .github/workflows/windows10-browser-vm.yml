@@ -69,6 +69,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  free-runner-space:
+    name: Free runner disk space
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Free runner disk space for Windows image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
+          df -h /
+          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
+          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
+
   windows10:
     name: Windows 10 Pro · Cloud desktop
     if: always()
@@ -253,15 +267,6 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           qemu-system-x86_64 --version
           ls -lh /dev/kvm
-
-      - name: Free runner disk space for Windows image
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL
-          df -h /
-          FREE_KB=$(df --output=avail -k / | tail -1 | tr -d ' ')
-          [[ "$FREE_KB" -gt 18000000 ]] || { echo "::error::Not enough free runner disk space for the Windows ISO and guest OS."; exit 1; }
 
       - name: Identify Windows 10 ISO cache key
         shell: bash
