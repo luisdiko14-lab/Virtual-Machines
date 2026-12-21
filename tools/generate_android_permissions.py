@@ -58,24 +58,23 @@ ALLOWED = {
  "android.permission.RECEIVE_BOOT_COMPLETED",
 }
 raw = os.environ.get("OPTIONAL_PERMISSIONS", "")
-selected = sorted({x.strip() for x in re.split(r"[,;\\n]+", raw) if x.strip()})
+selected = sorted({x.strip() for x in re.split(r"[,;]" + chr(10), raw) if x.strip()})
 unknown = sorted(set(selected) - ALLOWED)
 if unknown:
     raise SystemExit("Unsupported permission(s): " + ", ".join(unknown))
 if "android.permission.VIBRATE" in selected:
-    raise SystemExit("VIBRATE is a required NES-Cloud permission; remove it from the optional list.")
+    raise SystemExit("VIBRATE is required by NES-Cloud; remove it from the optional list.")
 manifest = Path("NES-Cloud/android/app/src/main/AndroidManifest.xml")
 content = manifest.read_text(encoding="utf-8")
-lines = "".join(f' <uses-permission android:name="{p}"/>\\n' for p in selected)
-marker = ' <uses-permission android:name="android.permission.VIBRATE"/>\\n'
+newline = chr(10)
+lines = "".join(' <uses-permission android:name="' + p + '"/>' + newline for p in selected)
+marker = ' <uses-permission android:name="android.permission.VIBRATE"/>' + newline
 if marker not in content:
     raise SystemExit("Required VIBRATE permission declaration was not found.")
 content = content.replace(marker, marker + lines, 1)
 manifest.write_text(content, encoding="utf-8")
 Path("dist").mkdir(exist_ok=True)
-Path("dist/SELECTED_PERMISSIONS.txt").write_text(
-    "Required (always included): android.permission.VIBRATE\\n" +
-    ("Optional selected:\\n" + "\\n".join(selected) if selected else "Optional selected: none") + "\\n",
-    encoding="utf-8",
-)
-print(f"Added {len(selected)} optional permission declaration(s).")
+summary = "Required (always included): android.permission.VIBRATE" + newline
+summary += ("Optional selected:" + newline + newline.join(selected)) if selected else "Optional selected: none"
+Path("dist/SELECTED_PERMISSIONS.txt").write_text(summary + newline, encoding="utf-8")
+print("Added " + str(len(selected)) + " optional permission declaration(s).")
