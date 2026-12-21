@@ -30,6 +30,9 @@ ROM archives and their previous-version recovery copy are split into ordered 80 
 
 ## ROM and save behavior
 
+The Play screen accepts individual `.nes` cartridges and ZIP archives containing up to 32 `.nes` files. ZIP imports are validated in memory (no filesystem extraction), reject encrypted or damaged entries, enforce per-ROM and total expanded-size limits, normalize filenames, and save the entire validated batch atomically to the guest archive. A single upload is limited to 64 MiB; each ROM is limited to 32 MiB and ZIP contents to 128 MiB expanded total. Imported games are added to the library and the first imported game is opened automatically.
+
+
 The download API permits HTTP and HTTPS on standard ports only, follows at most eight redirects, resolves and pins public IP addresses for every hop, blocks private/reserved addresses, and caps each ROM at 32 MiB. It accepts complete iNES/NES 2.0 headers and records SHA-256 metadata. Each guest is limited to 128 MiB and the shared archive to 256 MiB, enforced under the archive write lock. Files are stored as data, never executed by the server. Guest IDs are random and signed in secure, same-site cookies; ROMs, saves, and preferences are isolated by guest ID.
 
 The player supports keyboard, gamepad, and touch controls; pause, stop, restart, fullscreen, browser audio, WebGL2 rendering with a truthful software/Canvas fallback, JSNES save states, and 8 KiB battery-backed RAM. Automatic checkpoints run every 90 seconds when enabled. The save-export action downloads the guest's save states and preferences without bundling ROMs.
