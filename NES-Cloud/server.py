@@ -23,7 +23,7 @@ from components import dashboard_stats, render_navigation
 from config import Settings
 from emulator.controller import controller_config
 from emulator.nes_engine import detect_runtime_resources, engine_status, resource_tier
-from emulator.rom_loader import RomDownloadError, fetch_rom, safe_filename, validate_ines
+from emulator.rom_loader import RomDownloadError, extract_roms_from_zip, fetch_rom, safe_filename, validate_ines
 from emulator.save_manager import ArchiveError, SaveManager
 
 LOGGER = logging.getLogger("nes_cloud")
@@ -81,7 +81,7 @@ def create_app(settings: Settings | None = None, test_config: dict | None = None
         SESSION_COOKIE_SECURE=settings.cookie_secure,
         SESSION_COOKIE_SAMESITE="Lax",
         PERMANENT_SESSION_LIFETIME=timedelta(minutes=settings.public_session_minutes),
-        MAX_CONTENT_LENGTH=max(settings.max_save_bytes + 128 * 1024, 20 * 1024 * 1024),
+        MAX_CONTENT_LENGTH=max(settings.max_save_bytes + 128 * 1024, 64 * 1024 * 1024),
     )
     if test_config:
         app.config.update(test_config)
@@ -249,6 +249,36 @@ def create_app(settings: Settings | None = None, test_config: dict | None = None
                 abort(404)
             result = {key: value for key, value in job.items() if key not in {"owner", "updatedAt"}}
         return jsonify(result)
+
+    @app.post("/api/import/zip")
+    def import_zip():
+        blocked = rate_limit("zip-import", 10, 3600)
+        if blocked:
+            return blocked
+        upload = request.files.get("file")
+        if upload is None or not upload.filename:
+            return jsonify(error="Choose a ZIP file containing .nes games."), 400
+        if not upload.filename.lower().endswith(".zip"):
+            return jsonify(error="Please upload a .zip archive."), 400
+        archive_data = upload.stream.read(64 * 1024 * 1024 + 1)
+        try:
+            entries = extract_roms_from_zip(archive_data, settings.max_rom_bytes)
+            now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            batch = []
+            for filename, data, rom_info in entries:
+                metadata = {
+                    "createdAt": now,
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    **rom_info,
+                }
+                batch.append((filename, data, metadata))
+            imported = saves.save_rom_batch(_session_user(), batch)
+            LOGGER.info("ZIP import complete games=%d guest=%s", len(imported), _session_user())
+            return jsonify(ok=True, imported=imported, count=len(imported)), 201
+        except RomDownloadError as exc:
+            return jsonify(error=str(exc)), 400
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 413
 
     @app.get("/api/roms/<rom_id>")
     def rom_bytes(rom_id: str):
