@@ -8,3 +8,9 @@
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
 .premium-badge{padding:5px 8px;border:1px solid rgba(229,194,123,.36);border-radius:20px;background:rgba(229,194,123,.1);color:#eed49b;font:8px var(--mono);letter-spacing:.5px}
 #screenFrame{aspect-ratio:4/3}#screenFrame>canvas{object-fit:fill}
+/* ZIP cartridge import */
+.zip-import-form{margin-top:18px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08)}
+.zip-upload-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.zip-upload-row input{min-width:0;flex:1;color:var(--muted);font:10px var(--mono)}
+.zip-upload-row input::file-selector-button{margin-right:9px;padding:9px 11px;border:1px solid rgba(255,255,255,.12);border-radius:9px;background:rgba(255,255,255,.06);color:var(--text);font:10px var(--mono);cursor:pointer}
+.zip-upload-row .button{white-space:nowrap}
