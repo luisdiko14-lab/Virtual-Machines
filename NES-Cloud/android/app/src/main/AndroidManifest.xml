@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="${appLabel}"
         android:icon="@drawable/ic_nes_cloud"
         android:roundIcon="@drawable/ic_nes_cloud"
