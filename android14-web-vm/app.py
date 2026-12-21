@@ -124,7 +124,7 @@ def find_sdk_root() -> str:
 def detect_environment() -> dict:
     deps_ok = all(shutil.which(cmd) is not None for cmd in ("qemu-system-x86_64", "Xvfb", "x11vnc", "websockify"))
     sdk_root = find_sdk_root()
-    sys_img = os.path.join(sdk_root, "system-images", "android-34", "google_apis", "x86_64")
+    sys_img = os.path.join(sdk_root, "system-images", "android-34", "google_apis_playstore", "x86_64")
     sdk_ok = os.path.isdir(sys_img) and (shutil.which("emulator") is not None or os.path.isfile(os.path.join(sdk_root, "emulator", "emulator")))
     with STATE_LOCK:
         if deps_ok:
@@ -283,7 +283,7 @@ def task_install_sdk() -> None:
                 set_progress(mapped, f"Installing Android 14 SDK... ({pct}%)")
 
         rc = run_streamed(
-            f'"{sdkmanager}" --install "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;google_apis;x86_64"',
+            f'"{sdkmanager}" --install "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;google_apis_playstore;x86_64"',
             env=env,
             on_line=on_sdk_line,
         )
@@ -375,7 +375,7 @@ fi
 set -euo pipefail
 mkdir -p "$ANDROID_AVD_HOME"
 AVD_DIR="$ANDROID_AVD_HOME/VM_Android14_API34.avd"
-printf 'no\\n' | avdmanager create avd --name VM_Android14_API34 --package "system-images;android-34;google_apis;x86_64" --device pixel_2 --path "$AVD_DIR" --force
+printf 'no\\n' | avdmanager create avd --name VM_Android14_API34 --package "system-images;android-34;google_apis_playstore;x86_64" --device pixel_2 --path "$AVD_DIR" --force
 AVD_CONFIG="$AVD_DIR/config.ini"
 cat >> "$AVD_CONFIG" <<EOF
 hw.ramSize={ram_mb}
