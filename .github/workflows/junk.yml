@@ -59,12 +59,11 @@ jobs:
             git add -- "$file"
             git -c core.compression=0 commit -m "Add file_${i}.js (worker ${WORKER})" --no-verify
 
-            # Other workers may push at the same time. Rebase and retry
-            # if the remote main branch advances before this push lands.
+            # Pull the latest main branch for every individual commit.
+            # This keeps each worker current before attempting its push.
             pushed=false
             for attempt in {1..10}; do
-              git fetch origin main
-              git rebase origin/main
+              git pull --rebase origin main
               if git -c core.compression=0 push origin HEAD:main --no-verify; then
                 pushed=true
                 break
