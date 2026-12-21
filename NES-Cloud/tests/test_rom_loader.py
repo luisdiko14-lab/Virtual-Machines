@@ -1,6 +1,8 @@
+import io
 import unittest
+import zipfile
 
-from emulator.rom_loader import RomDownloadError, _resolve_public, safe_filename, validate_ines
+from emulator.rom_loader import RomDownloadError, _resolve_public, extract_roms_from_zip, safe_filename, validate_ines
 
 
 def homebrew_nrom() -> bytes:
@@ -43,6 +45,32 @@ class RomLoaderTests(unittest.TestCase):
         for address in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "::1"):
             with self.subTest(address=address), self.assertRaises(RomDownloadError):
                 _resolve_public(address, 443)
+
+    def test_zip_import_extracts_and_validates_nested_roms_without_writing_paths(self):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("../../My Game.nes", homebrew_nrom())
+            archive.writestr("notes/readme.txt", "ignored")
+        games = extract_roms_from_zip(output.getvalue())
+        self.assertEqual(len(games), 1)
+        self.assertEqual(games[0][0], "My-Game.nes")
+        self.assertEqual(games[0][2]["mapper"], 0)
+
+    def test_zip_import_rejects_invalid_archive_and_empty_game_set(self):
+        with self.assertRaises(RomDownloadError):
+            extract_roms_from_zip(b"not a zip")
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("readme.txt", "no cartridge")
+        with self.assertRaises(RomDownloadError):
+            extract_roms_from_zip(output.getvalue())
+
+    def test_zip_import_rejects_truncated_rom(self):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("broken.nes", homebrew_nrom()[:-20])
+        with self.assertRaises(RomDownloadError):
+            extract_roms_from_zip(output.getvalue())
 
     def test_safe_filename_is_ascii_and_nes_extension(self):
         self.assertEqual(safe_filename("../../Cool Game?.nes"), "Cool-Game-.nes")
