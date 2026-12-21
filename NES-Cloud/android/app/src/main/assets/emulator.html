@@ -29,6 +29,7 @@ body{display:grid;place-items:center}
       const save = saveJson ? JSON.parse(saveJson) : null;
       await player.start(bytes, save, 0.55);
       window.activePlayer = player;
+      try { AndroidHost.onStarted(); } catch (_) {}
       return true;
     } catch (error) { report(error.message || error); throw error; }
   };
