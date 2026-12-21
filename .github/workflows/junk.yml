@@ -14,18 +14,28 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Configure git as github-actions[bot]
+      - name: Configure git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          sudo apt update
 
-      - name: Create, commit, and push 100 files fast
+      - name: Create and commit 100 files, then push once
+        env:
+          TARGET_BRANCH: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
+
           mkdir -p junk
+
+          # Generate the identical file content only once.
+          awk 'BEGIN { for (j=0; j<10001; j++) print "console.log(\"hehe\")" }' > /tmp/junk-template.js
+
+          # Keep one commit per file, but avoid 100 separate network pushes.
           for i in {1..100}; do
-            awk 'BEGIN { for (j=0; j<10001; j++) print "console.log(\"hehe\")" }' > "junk/file_$i.js"
-            git add "junk/file_$i.js"
+            cp /tmp/junk-template.js "junk/file_$i.js"
+            git add -- "junk/file_$i.js"
             git commit -m "Add file_$i.js" --no-verify
-            git push --no-verify
           done
+
+          # Push only the checked-out branch; never use --all or --mirror.
+          git push --no-verify origin "HEAD:${TARGET_BRANCH}"
