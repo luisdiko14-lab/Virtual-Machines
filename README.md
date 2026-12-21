@@ -187,3 +187,8 @@ The `VirtualMachines` WPF application remains available as an optional local And
 Cloudflare Quick Tunnels are public by design. Anyone who has the random `trycloudflare.com` URL can access and control the active desktop. The URL changes each session and stops working when the workflow ends. Do not enter personal accounts, passwords, payment details or other sensitive information into a public VM session.
 
 Android is a trademark of Google LLC. Windows is a trademark of Microsoft Corporation. This independent project is not affiliated with Google or Microsoft.
+
+
+## NES Cloud Android
+
+NES Cloud includes a Kotlin + Java Android app under `NES-Cloud/android`. It runs the bundled JSNES emulator locally on the device, imports user-provided `.nes`/ZIP games, and stores save states locally. Build a configurable APK from **Actions → NES Cloud Android APK Builder → Run workflow**; the APK and SHA-256 checksum are uploaded as artifacts.
