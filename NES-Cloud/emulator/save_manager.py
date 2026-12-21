@@ -195,6 +195,21 @@ class SaveManager:
             f"{prefix}roms/{rom_id}.json": json.dumps(record, separators=(",", ":")).encode(),
         }, user_id)
 
+    def save_rom_batch(self, user_id: str, roms: list[tuple[str, bytes, dict[str, object]]]) -> list[dict[str, object]]:
+        """Persist a validated batch in one atomic archive mutation."""
+        prefix = self._user_prefix(user_id)
+        changes: dict[str, bytes] = {}
+        records: list[dict[str, object]] = []
+        for filename, data, metadata in roms:
+            rom_id = uuid.uuid4().hex
+            record = dict(metadata, id=rom_id, filename=filename, title=filename[:-4] or "Untitled NES game", bytes=len(data))
+            changes[f"{prefix}roms/{rom_id}.nes"] = data
+            changes[f"{prefix}roms/{rom_id}.json"] = json.dumps(record, separators=(",", ":")).encode()
+            records.append(record)
+        if changes:
+            self._mutate(changes, user_id)
+        return records
+
     def get_rom(self, user_id: str, rom_id: str) -> bytes | None:
         if not ROM_ID.fullmatch(rom_id):
             return None
