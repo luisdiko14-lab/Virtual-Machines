@@ -141,7 +141,7 @@ public final class LocalLibrary {
     private static boolean validId(String id) { return id != null && id.matches("[a-f0-9]{32}"); }
     private static boolean isZip(byte[] b) { return b.length >= 4 && b[0] == 'P' && b[1] == 'K' && (b[2] == 3 || b[2] == 5 || b[2] == 7); }
     private static boolean isValidRom(byte[] rom) {
-        if (rom == null || rom.length < 16 || rom[0] != 'N' || rom[1] != 'E' || rom[2] != 'S' || rom[3] != 0x1a) return false;
+        if (rom == null || rom.length > MAX_ROM_BYTES || rom.length < 16 || rom[0] != 'N' || rom[1] != 'E' || rom[2] != 'S' || rom[3] != 0x1a) return false;
         int prg = rom[4] & 0xff, chr = rom[5] & 0xff;
         if (prg == 0) return false;
         long expected = 16L + prg * 16384L + chr * 8192L;
