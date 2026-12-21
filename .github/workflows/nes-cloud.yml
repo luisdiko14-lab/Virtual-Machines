@@ -254,13 +254,13 @@ jobs:
           fi
 
           PUBLIC_READY=0
-          for attempt in $(seq 1 60); do
+          for attempt in $(seq 1 10000); do
             if curl --fail --location --silent --max-time 15 "$PUBLIC_URL/api/health" -o /dev/null; then
               PUBLIC_READY=1
               break
             fi
             echo "Public route not ready ($attempt/60); waiting for tunnel DNS and edge propagation."
-            sleep 3
+            sleep 0.10
           done
           [[ "$PUBLIC_READY" == "1" ]] || { cat "$TUNNEL_LOG"; echo "::error::Public NES Cloud health route did not become reachable."; exit 1; }
           echo "::notice title=NES Cloud is ready::$PUBLIC_URL"
