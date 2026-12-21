@@ -52,7 +52,7 @@ class ServerTests(unittest.TestCase):
 
     def test_zip_import_adds_validated_rom_to_guest_library(self):
         image = bytearray(16 + 16 * 1024 + 8 * 1024)
-        image[:16] = b"NES\\x1a" + bytes((1, 1, 0, 0)) + bytes(8)
+        image[:16] = b"NES\x1a" + bytes((1, 1, 0, 0)) + bytes(8)
         image[16:19] = bytes((0x4C, 0x00, 0x80))
         image[16 + 0x3FFA:16 + 0x4000] = bytes((0, 128, 0, 128, 0, 128))
         archive = io.BytesIO()
@@ -71,7 +71,7 @@ class ServerTests(unittest.TestCase):
 
     def test_direct_nes_upload_adds_single_game(self):
         image = bytearray(16 + 16 * 1024 + 8 * 1024)
-        image[:16] = b"NES\\x1a" + bytes((1, 1, 0, 0)) + bytes(8)
+        image[:16] = b"NES\x1a" + bytes((1, 1, 0, 0)) + bytes(8)
         image[16:19] = bytes((0x4C, 0x00, 0x80))
         image[16 + 0x3FFA:16 + 0x4000] = bytes((0, 128, 0, 128, 0, 128))
         response = self.client.post(
