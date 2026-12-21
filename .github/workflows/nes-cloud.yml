@@ -191,12 +191,25 @@ jobs:
           }
           trap cleanup EXIT INT TERM
 
-          ulimit -Sv $((6 * 1024 * 1024))
-          cpu_list="$(taskset -pc $$ | sed 's/.*: //')"
-          first_cpu="${cpu_list%%[-,]*}"
-          [[ "$first_cpu" =~ ^[0-9]+$ ]] || { echo "::error::Could not determine a runner CPU for the default one-core allocation."; exit 1; }
-          echo "Starting web service with a 6 GiB virtual-memory limit and CPU affinity to runner core $first_cpu. The emulator itself runs in each visitor's browser."
-          taskset -c "$first_cpu" python main.py >"$SERVER_LOG" 2>&1 &
+          ulimit -Sv $((12 * 1024 * 1024))
+          cpu_list="$(awk '/Cpus_allowed_list/ {print $2}' /proc/self/status)"
+          runner_cpus="$(python - "$cpu_list" <<'PY'
+          import sys
+          selected = []
+          for part in sys.argv[1].split(","):
+              bounds = part.split("-", 1)
+              start = int(bounds[0])
+              end = int(bounds[1]) if len(bounds) == 2 else start
+              for cpu in range(start, end + 1):
+                  if cpu not in selected:
+                      selected.append(cpu)
+          if not selected:
+              raise SystemExit("No runner CPUs are available to NES Cloud.")
+          print(",".join(map(str, selected[:3])))
+          PY
+          )"
+          echo "Starting web service with up to a 12 GiB virtual-memory limit and CPU affinity to runner cores $runner_cpus. The default guest tier remains 6 GiB/1 core; Premium requests 12 GiB/3 cores. The emulator itself runs in each visitor's browser."
+          taskset -c "$runner_cpus" python main.py >"$SERVER_LOG" 2>&1 &
           SERVER_PID=$!
 
           READY=0
