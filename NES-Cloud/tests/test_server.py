@@ -44,7 +44,10 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(failed.status_code, 401)
         passed = self.client.post("/api/premium/verify", json={"password": "test-only-premium-value"})
         self.assertEqual(passed.status_code, 200)
-        self.assertTrue(self.client.get("/api/hardware").json["allocation"]["tier"] == "premium")
+        hardware = self.client.get("/api/hardware").json
+        self.assertEqual(hardware["allocation"]["tier"], "premium")
+        self.assertEqual(hardware["premiumAllocation"]["requestedRamGiB"], 12)
+        self.assertEqual(hardware["premiumAllocation"]["requestedCores"], 3)
 
     def test_download_url_submission_requires_a_url(self):
         response = self.client.post("/api/downloads", json={"url": ""})
@@ -108,6 +111,27 @@ class ServerTests(unittest.TestCase):
         response = self.client.put("/api/preferences", json={"volume": 0.5}, headers={"Origin": "https://attacker.invalid"})
         self.assertEqual(response.status_code, 403)
 
+
+    def test_save_state_round_trip_is_persisted_for_guest(self):
+        image = bytearray(16 + 16 * 1024 + 8 * 1024)
+        image[:16] = b"NES\x1a" + bytes((1, 1, 0, 0)) + bytes(8)
+        response = self.client.post(
+            "/api/import/zip",
+            data={"file": (io.BytesIO(bytes(image)), "save-test.nes")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201, response.json)
+        rom_id = response.json["imported"][0]["id"]
+        saved = self.client.put(
+            f"/api/saves/{rom_id}",
+            json={"state": {"frame": 123, "cpu": {"cycles": 99}}, "sram": "AQI=", "kind": "manual"},
+        )
+        self.assertEqual(saved.status_code, 200, saved.json)
+        loaded = self.client.get(f"/api/saves/{rom_id}")
+        self.assertEqual(loaded.status_code, 200)
+        self.assertEqual(loaded.json["save"]["state"]["frame"], 123)
+        self.assertEqual(loaded.json["save"]["sram"], "AQI=")
+        self.assertEqual(loaded.json["save"]["kind"], "manual")
 
 if __name__ == "__main__":
     unittest.main()
