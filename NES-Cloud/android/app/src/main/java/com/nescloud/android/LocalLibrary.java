@@ -81,7 +81,7 @@ public final class LocalLibrary {
             }
             games.add(new Game(id, title, file.length()));
         }
-        Collections.sort(games, Comparator.comparing(g -> g.title.toLowerCase(Locale.ROOT)));
+        Collections.sort(games, Comparator.comparing((Game g) -> g.title.toLowerCase(Locale.ROOT)));
         return games;
     }
 
