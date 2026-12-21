@@ -27,7 +27,7 @@ def main() -> None:
         "Starting %s %s on %s:%s archive=%s",
         engine["name"], engine["version"], settings.host, settings.port, settings.archive_path,
     )
-    serve(app, host=settings.host, port=settings.port, threads=8, channel_timeout=60, max_request_body_size=20 * 1024 * 1024)
+    serve(app, host=settings.host, port=settings.port, threads=8, channel_timeout=60, max_request_body_size=65 * 1024 * 1024)
 
 
 if __name__ == "__main__":
