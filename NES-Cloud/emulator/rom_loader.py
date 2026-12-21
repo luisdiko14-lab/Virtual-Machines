@@ -222,7 +222,7 @@ def extract_roms_from_zip(
                 raise RomDownloadError("The ZIP expands beyond the 128 MiB total import limit.")
             try:
                 payload = archive.read(item)
-            except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+            except (OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile) as exc:
                 raise RomDownloadError("A game in the ZIP is damaged or cannot be extracted.") from exc
             if len(payload) != item.file_size:
                 raise RomDownloadError("A game in the ZIP has an invalid extracted size.")
