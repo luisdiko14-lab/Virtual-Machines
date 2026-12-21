@@ -183,7 +183,7 @@
       return;
     }
     if (file.size > 64 * 1024 * 1024) {
-      errorBox.textContent = "ZIP uploads are limited to 64 MiB.";
+      errorBox.textContent = "File uploads are limited to 64 MiB.";
       errorBox.hidden = false;
       return;
     }
@@ -196,7 +196,7 @@
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || `ZIP import failed (${response.status}).`);
       await refreshGames();
-      toast(`${result.count} game${result.count === 1 ? "" : "s"} extracted and added to your library.`, "good");
+      toast(`${result.count} game${result.count === 1 ? "" : "s"} imported and added to your library.`, "good");
       input.value = "";
       if (result.imported?.length) {
         const first = result.imported[0];
