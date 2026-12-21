@@ -69,6 +69,20 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(len(games), 1)
         self.assertEqual(games[0]["filename"], "homebrew.nes")
 
+    def test_direct_nes_upload_adds_single_game(self):
+        image = bytearray(16 + 16 * 1024 + 8 * 1024)
+        image[:16] = b"NES\\x1a" + bytes((1, 1, 0, 0)) + bytes(8)
+        image[16:19] = bytes((0x4C, 0x00, 0x80))
+        image[16 + 0x3FFA:16 + 0x4000] = bytes((0, 128, 0, 128, 0, 128))
+        response = self.client.post(
+            "/api/import/zip",
+            data={"file": (io.BytesIO(bytes(image)), "one-game.nes")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(response.json["count"], 1)
+        self.assertEqual(response.json["imported"][0]["filename"], "one-game.nes")
+
     def test_zip_import_rejects_non_zip_upload(self):
         response = self.client.post(
             "/api/import/zip",
