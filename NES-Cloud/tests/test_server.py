@@ -1,4 +1,6 @@
+import io
 import tempfile
+import zipfile
 import time
 import unittest
 from pathlib import Path
@@ -46,6 +48,33 @@ class ServerTests(unittest.TestCase):
 
     def test_download_url_submission_requires_a_url(self):
         response = self.client.post("/api/downloads", json={"url": ""})
+        self.assertEqual(response.status_code, 400)
+
+    def test_zip_import_adds_validated_rom_to_guest_library(self):
+        image = bytearray(16 + 16 * 1024 + 8 * 1024)
+        image[:16] = b"NES\\x1a" + bytes((1, 1, 0, 0)) + bytes(8)
+        image[16:19] = bytes((0x4C, 0x00, 0x80))
+        image[16 + 0x3FFA:16 + 0x4000] = bytes((0, 128, 0, 128, 0, 128))
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr("folder/homebrew.nes", bytes(image))
+        response = self.client.post(
+            "/api/import/zip",
+            data={"file": (io.BytesIO(archive.getvalue()), "games.zip")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(response.json["count"], 1)
+        games = self.client.get("/api/roms").json["games"]
+        self.assertEqual(len(games), 1)
+        self.assertEqual(games[0]["filename"], "homebrew.nes")
+
+    def test_zip_import_rejects_non_zip_upload(self):
+        response = self.client.post(
+            "/api/import/zip",
+            data={"file": (io.BytesIO(b"bad"), "games.rar")},
+            content_type="multipart/form-data",
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_rom_downloader_rejects_loopback_hosts(self):
