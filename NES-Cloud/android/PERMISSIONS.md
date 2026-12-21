@@ -5,7 +5,7 @@ The APK workflow accepts a comma-separated selection in its **Optional Android p
 Required and always enabled:
 - [x] `android.permission.VIBRATE` — touch-controller haptics.
 
-Optional choices (all unchecked by default):
+Optional choices (49 unchecked by default; WRITE_EXTERNAL_STORAGE is preselected for legacy screenshot compatibility):
 - [ ] `android.permission.CAMERA`
 - [ ] `android.permission.RECORD_AUDIO`
 - [ ] `android.permission.READ_CONTACTS`
