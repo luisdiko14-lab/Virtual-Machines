@@ -38,3 +38,9 @@ The download API permits HTTP and HTTPS on standard ports only, follows at most 
 The player supports keyboard, gamepad, and touch controls; pause, stop, restart, fullscreen, browser audio, WebGL2 rendering with a truthful software/Canvas fallback, JSNES save states, and 8 KiB battery-backed RAM. Automatic checkpoints run every 90 seconds when enabled. The save-export action downloads the guest's save states and preferences without bundling ROMs.
 
 The smoke test builds an original minimal NROM homebrew cartridge in memory, boots it through JSNES, checks 256×240 frame output, sends controller input, and round-trips a save state. The engine was also exercised with `falling.nes` from [xram64/falling-nes](https://github.com/xram64/falling-nes), whose repository declares MIT; that ROM was downloaded only to temporary test storage and is not included here. No commercial ROMs are included.
+
+## Android APK builder
+
+The Android app lives in `android/` and combines a Kotlin native app with a Java local ROM/save library. The JSNES emulator engine is bundled into the APK at build time and runs locally on the Android device; there is no remote emulator, game streaming, or backend dependency.
+
+Open **Actions → NES Cloud Android APK Builder → Run workflow** to build an APK. Dispatch settings include app display name, version name/code, debug or release APK, minimum Android API, auto-save enablement and interval, and whether to run emulator smoke tests. The workflow uploads the APK and its SHA-256 checksum as a 30-day artifact. The release build is signed with the CI debug key for sideload testing; use a private release keystore for Play Store publication.
