@@ -46,7 +46,7 @@ on:
         default: true
         type: boolean
       optional_permissions:
-        description: "Optional Android permissions, comma-separated. See NES-Cloud/android/PERMISSIONS.md for all 50 supported names. Leave blank for least privilege."
+        description: "Optional Android permissions, comma-separated. See NES-Cloud/android/PERMISSIONS.md for supported names. Leave blank for least privilege."
         required: false
         default: "android.permission.WRITE_EXTERNAL_STORAGE,android.permission.INTERNET,android.permission.ACCESS_NETWORK_STATE,android.permission.ACCESS_WIFI_STATE"
         type: string
@@ -56,7 +56,7 @@ on:
         default: true
         type: boolean
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: nes-cloud-android-${{ github.ref }}
   cancel-in-progress: false
@@ -133,9 +133,27 @@ jobs:
           test -s "$APK" || { echo "::error::APK output missing."; exit 1; }
           cp "$APK" "dist/NES-Cloud-$VERSION_NAME-$BUILD_TYPE-$RUN_NUMBER.apk"
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+          cp NES-Cloud/android/PERMISSIONS.md dist/ANDROID-PERMISSIONS.md
       - uses: actions/upload-artifact@v4
         with:
           name: NES-Cloud-Android-${{ inputs.version_name }}-${{ inputs.build_type }}
           path: dist/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: inputs.build_type == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nes-cloud-v${{ inputs.version_name }}-run${{ github.run_number }}
+          name: NES Cloud Android v${{ inputs.version_name }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+            dist/ANDROID-PERMISSIONS.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
