@@ -1,271 +1,86 @@
 package com.nescloud.android
-
-import android.app.Activity
-import android.app.AlertDialog
-import android.content.Intent
+import android.app.*
+import android.content.*
 import android.graphics.Color
-import android.graphics.Typeface
 import android.net.Uri
-import android.os.Bundle
-import android.view.Gravity
-import android.view.MotionEvent
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
+import android.os.*
+import android.provider.MediaStore
+import android.view.*
+import android.webkit.*
+import android.widget.*
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.util.Locale
 
 class MainActivity : Activity() {
-    private lateinit var library: LocalLibrary
-    private lateinit var web: WebView
-    private lateinit var status: TextView
-    private var currentGameId: String? = null
-    private var webReady = false
-    private val importRequest = 501
-
-    private val mint = Color.rgb(185, 244, 208)
-    private val bg = Color.rgb(15, 21, 20)
-    private val panel = Color.rgb(29, 39, 36)
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        library = LocalLibrary(this)
-        buildInterface()
-    }
-
-    private fun buildInterface() {
-        val scroll = ScrollView(this).apply { setBackgroundColor(bg); isFillViewport = true }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(22))
-            setBackgroundColor(bg)
-        }
-        scroll.addView(root)
-        val brand = TextView(this).apply {
-            text = "NES CLOUD"
-            textSize = 25f
-            setTextColor(mint)
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        }
-        root.addView(brand)
-        root.addView(TextView(this).apply {
-            text = "Someone Cool  •  100% on-device emulation"
-            textSize = 12f; setTextColor(Color.LTGRAY)
-            setPadding(0, dp(3), 0, dp(14))
-        })
-        status = TextView(this).apply {
-            text = "READY  ·  Import a .nes game or ZIP archive"
-            textSize = 12f; setTextColor(mint); setPadding(0, dp(8), 0, dp(8))
-        }
-        root.addView(status)
-
-        web = WebView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = false
-            settings.allowFileAccess = true
-            settings.allowContentAccess = false
-            settings.javaScriptCanOpenWindowsAutomatically = false
-            settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = WebChromeClient()
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    webReady = true
-                    status.text = "READY  ·  Emulator loaded locally"
-                    currentGameId?.let { startGame(it) }
-                }
-            }
-            addJavascriptInterface(NativeBridge(), "AndroidHost")
-            loadUrl("file:///android_asset/emulator.html")
-        }
-        root.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(270)).apply {
-            bottomMargin = dp(12)
-        })
-
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        actions.addView(action("IMPORT ROM") { chooseRom() }, weighted())
-        actions.addView(action("LIBRARY") { showLibrary() }, weighted())
-        actions.addView(action("SAVE") { saveNow() }, weighted())
-        root.addView(actions)
-
-        val transport = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        transport.addView(action("PAUSE") { runJs("window.pauseGame()") }, weighted())
-        transport.addView(action("LOAD SAVE") { loadSave() }, weighted())
-        transport.addView(action("RESTART") { runJs("window.restartGame()") }, weighted())
-        root.addView(transport.apply { setPadding(0, dp(8), 0, dp(10)) })
-
-        val padRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val dpad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-        dpad.addView(holdButton("▲", "UP"))
-        val horizontal = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        horizontal.addView(holdButton("◀", "LEFT"), weighted())
-        horizontal.addView(action("●") {}, weighted())
-        horizontal.addView(holdButton("▶", "RIGHT"), weighted())
-        dpad.addView(horizontal)
-        dpad.addView(holdButton("▼", "DOWN"))
-        padRow.addView(dpad, LinearLayout.LayoutParams(0, dp(132), 1f))
-        val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-        val selectStart = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        selectStart.addView(holdButton("SELECT", "SELECT"))
-        selectStart.addView(holdButton("START", "START"))
-        center.addView(selectStart)
-        val face = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        face.addView(holdButton("B", "B"))
-        face.addView(holdButton("A", "A"))
-        center.addView(face)
-        padRow.addView(center, LinearLayout.LayoutParams(0, dp(132), 1f))
-        root.addView(padRow)
-
-        root.addView(TextView(this).apply {
-            text = "LOCAL LIBRARY  ·  LOCAL SAVE STATES  ·  NO ACCOUNT REQUIRED"
-            textSize = 9f; setTextColor(Color.GRAY); gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
-        })
-        setContentView(scroll)
-    }
-
-    private fun action(label: String, callback: () -> Unit): Button = Button(this).apply {
-        text = label
-        textSize = 10f
-        isAllCaps = false
-        setTextColor(mint)
-        setBackgroundColor(panel)
-        setOnClickListener { callback() }
-    }
-
-    private fun holdButton(label: String, key: String): Button = action(label) {}.apply {
-        setOnTouchListener { view, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> { press(key, true); view.isPressed = true; true }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { press(key, false); view.isPressed = false; true }
-                else -> true
-            }
-        }
-    }
-
-    private fun weighted() = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
-        marginStart = dp(3); marginEnd = dp(3)
-    }
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    private fun runJs(code: String) { if (webReady) web.evaluateJavascript(code, null) }
-    private fun press(key: String, down: Boolean) = runJs("window.pressButton(${JSONObject.quote(key)}, $down)")
-
-    private fun chooseRom() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/octet-stream", "application/x-nes-rom"))
-        }
-        startActivityForResult(intent, importRequest)
-    }
-
-    @Deprecated("Use Activity Result API")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != importRequest || resultCode != RESULT_OK) return
-        val uri: Uri = data?.data ?: return
-        val name = uri.lastPathSegment ?: "game.nes"
-        try {
-            val imported = contentResolver.openInputStream(uri)?.use { library.importStream(it, name) }
-                ?: throw IllegalStateException("Could not read the selected file.")
-            Toast.makeText(this, "Imported ${imported.size} game(s)", Toast.LENGTH_LONG).show()
-            status.text = "LIBRARY  ·  ${imported.size} game(s) imported"
-            showLibrary()
-        } catch (error: Exception) {
-            Toast.makeText(this, error.message ?: "Import failed", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun showLibrary() {
-        val games = library.listGames()
-        if (games.isEmpty()) {
-            AlertDialog.Builder(this).setTitle("Your library is empty")
-                .setMessage("Import a .nes file or a ZIP archive containing .nes games.")
-                .setPositiveButton("Import") { _, _ -> chooseRom() }.setNegativeButton("Close", null).show()
-            return
-        }
-        val labels = games.map { "${it.title}  ·  ${it.bytes / 1024} KB" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Choose a game").setItems(labels) { _, which ->
-            currentGameId = games[which].id
-            startGame(games[which].id)
-        }.setNegativeButton("Close", null).show()
-    }
-
-    private fun startGame(id: String) {
-        if (!webReady) { currentGameId = id; return }
-        try {
-            val rom = library.getRomBase64(id)
-            val save = library.getSaveJson(id)
-            val script = "window.loadGame(${JSONObject.quote(rom)}, ${JSONObject.quote(save)});"
-            web.evaluateJavascript(script) { result ->
-                status.text = if (result == "true") "PLAYING  ·  ${library.listGames().find { it.id == id }?.title ?: "NES game"}" else "LOADING  ·  Local emulator"
-            }
-            currentGameId = id
-        } catch (error: Exception) {
-            Toast.makeText(this, error.message ?: "Could not start game", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun saveNow() {
-        if (currentGameId == null) { toast("Start a game first."); return }
-        web.evaluateJavascript("window.exportSave()") { value ->
-            try {
-                val json = JSONTokener(value).nextValue() as? String ?: throw IllegalStateException("No active game state.")
-                library.saveState(currentGameId!!, json)
-                toast("Game saved on this device.")
-            } catch (error: Exception) { toast(error.message ?: "Save failed.") }
-        }
-    }
-
-    private fun loadSave() {
-        val id = currentGameId ?: run { toast("Choose a game first."); return }
-        val save = library.getSaveJson(id)
-        if (save.isEmpty()) { toast("No save exists for this game yet."); return }
-        web.evaluateJavascript("window.loadGame(${JSONObject.quote(library.getRomBase64(id))}, ${JSONObject.quote(save)});", null)
-        toast("Save loaded.")
-    }
-
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-
-    inner class NativeBridge {
-        @JavascriptInterface fun persistSave(json: String) {
-            val id = currentGameId ?: return
-            try { library.saveState(id, json) } catch (_: Exception) { }
-        }
-        @JavascriptInterface fun onStarted() {
-            runOnUiThread { status.text = "PLAYING  ·  On-device NES emulator" }
-        }
-        @JavascriptInterface fun autoSaveEnabled(): Boolean = BuildConfig.AUTO_SAVE_ENABLED
-        @JavascriptInterface fun autoSaveInterval(): Int = BuildConfig.AUTO_SAVE_SECONDS
-        @JavascriptInterface fun onError(message: String) {
-            runOnUiThread { status.text = "EMULATOR ERROR  ·  $message" }
-        }
-    }
-
-    override fun onPause() {
-        runJs("window.persistNow()")
-        super.onPause()
-        web.onPause()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (::web.isInitialized) web.onResume()
-    }
-
-    override fun onDestroy() {
-        if (::web.isInitialized) {
-            runJs("window.stopGame()")
-            web.removeJavascriptInterface("AndroidHost")
-            web.destroy()
-        }
-        super.onDestroy()
-    }
+ private lateinit var library: LocalLibrary
+ private lateinit var web: WebView
+ private lateinit var status: TextView
+ private lateinit var gameTitle: TextView
+ private var currentGameId:String?=null
+ private var webReady=false
+ private var haptics=true
+ private var scale=1f
+ private val prefs by lazy { getSharedPreferences("nes-cloud",MODE_PRIVATE) }
+ private val purple=Color.rgb(199,91,255); private val cyan=Color.rgb(65,235,255)
+ private val bg=Color.rgb(7,5,16); private val panel=Color.rgb(28,17,45)
+ private val importRom=501; private val exportBackup=502; private val importBackup=503; private val shotPermission=504
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);library=LocalLibrary(this);haptics=prefs.getBoolean("haptics",true);scale=prefs.getFloat("scale",1f);window.statusBarColor=bg;window.navigationBarColor=bg;buildUi()}
+ private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+ private fun weight()=LinearLayout.LayoutParams(0,dp(40),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))}
+ private fun button(label:String,action:()->Unit)=Button(this).apply{text=label;textSize=10f;isAllCaps=false;setTextColor(cyan);setBackgroundTintList(android.content.res.ColorStateList.valueOf(panel));stateListAnimator=null;setOnClickListener{vibrate();action()}}
+ private fun vibrate(){if(!haptics)return;try{if(Build.VERSION.SDK_INT>=31)getSystemService(VibratorManager::class.java)?.defaultVibrator?.vibrate(VibrationEffect.createOneShot(12,45)) else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as? Vibrator)?.vibrate(12)}catch(_:Exception){}}
+ private fun buildUi(){
+  val root=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(8),dp(12),dp(8));setBackgroundColor(bg)}
+  val header=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+  header.addView(TextView(this).apply{text="N E S  /  C L O U D";textSize=22f;setTextColor(purple);setTypeface(null,android.graphics.Typeface.BOLD)},LinearLayout.LayoutParams(0,dp(42),1f))
+  header.addView(button("⚙"){settings()},LinearLayout.LayoutParams(dp(52),dp(42)));root.addView(header)
+  root.addView(TextView(this).apply{text="CYBER ARCADE  •  NEON PURPLE  •  SOMEONE COOL";textSize=9f;setTextColor(cyan);letterSpacing=.12f})
+  status=TextView(this).apply{text="SYSTEM READY / IMPORT A ROM";textSize=10f;setTextColor(cyan);setPadding(dp(8),dp(8),dp(8),dp(8));setBackgroundColor(panel)};root.addView(status)
+  gameTitle=TextView(this).apply{text="NO GAME SELECTED";gravity=Gravity.CENTER;textSize=11f;setTextColor(Color.WHITE);setPadding(0,dp(6),0,dp(4))};root.addView(gameTitle)
+  web=WebView(this).apply{setBackgroundColor(Color.BLACK);settings.javaScriptEnabled=true;settings.domStorageEnabled=false;settings.allowFileAccess=true;settings.allowContentAccess=false;settings.mediaPlaybackRequiresUserGesture=false;webChromeClient=WebChromeClient();webViewClient=object:WebViewClient(){override fun onPageFinished(v:WebView?,u:String?){webReady=true;status.text="ENGINE ONLINE / LOCAL JSNES";currentGameId?.let{startGame(it)}}};addJavascriptInterface(Bridge(),"AndroidHost");loadUrl("file:///android_asset/emulator.html")}
+  root.addView(web,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(5);bottomMargin=dp(7)})
+  val a=LinearLayout(this);a.addView(button("IMPORT"){chooseRom()},weight());a.addView(button("LIBRARY"){showLibrary()},weight());a.addView(button("SLOT"){chooseSlot()},weight());a.addView(button("SHOT"){screenshot()},weight());root.addView(a)
+  val b=LinearLayout(this);b.addView(button("PAUSE"){js("window.pauseGame()")},weight());b.addView(button("SAVE"){save()},weight());b.addView(button("LOAD"){loadSave()},weight());b.addView(button("RESTART"){js("window.restartGame()")},weight());root.addView(b)
+  root.addView(controller(),LinearLayout.LayoutParams(-1,dp((148*scale).toInt())))
+  root.addView(TextView(this).apply{text="FIVE SAVE SLOTS  •  LOCAL AUTO-SAVE  •  BLUETOOTH HID";textSize=9f;setTextColor(purple);gravity=Gravity.CENTER})
+  setContentView(root)
+ }
+ private fun controller():View{
+  val row=LinearLayout(this).apply{gravity=Gravity.CENTER};val d=LinearLayout(this).apply{orientation=1;gravity=Gravity.CENTER}
+  d.addView(hold("▲","UP"));val m=LinearLayout(this).apply{gravity=Gravity.CENTER};m.addView(hold("◀","LEFT"),controllerWeight());m.addView(button("✦"){},controllerWeight());m.addView(hold("▶","RIGHT"),controllerWeight());d.addView(m);d.addView(hold("▼","DOWN"));row.addView(d,LinearLayout.LayoutParams(0,-1,1f))
+  val r=LinearLayout(this).apply{orientation=1;gravity=Gravity.CENTER};val s=LinearLayout(this).apply{gravity=Gravity.CENTER};s.addView(hold("SELECT","SELECT"),controllerWeight());s.addView(hold("START","START"),controllerWeight());r.addView(s);val f=LinearLayout(this).apply{gravity=Gravity.CENTER};f.addView(hold("B","B"),controllerWeight());f.addView(hold("A","A"),controllerWeight());r.addView(f);row.addView(r,LinearLayout.LayoutParams(0,-1,1f));return row
+ }
+ private fun controllerWeight()=LinearLayout.LayoutParams(0,dp(46),1f).apply{setMargins(dp(3),dp(3),dp(3),dp(3))}
+ private fun hold(label:String,key:String)=button(label){}.apply{setOnTouchListener{v,e->when(e.action){MotionEvent.ACTION_DOWN->{press(key,true);vibrate();v.isPressed=true;true};MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{press(key,false);v.isPressed=false;true};else->true}}}
+ private fun js(s:String){if(webReady)web.evaluateJavascript(s,null)}
+ private fun js(s:String,cb:(String)->Unit){if(webReady)web.evaluateJavascript(s,cb)}
+ private fun press(k:String,down:Boolean)=js("window.pressButton("+JSONObject.quote(k)+", "+down+")")
+ private fun chooseRom(){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/zip","application/octet-stream","application/x-nes-rom")),importRom)}
+ @Deprecated("Use Activity Result API")
+ override fun onActivityResult(req:Int,res:Int,data:Intent?){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data?.data==null)return;val uri=data.data!!;try{when(req){importRom->{val items=contentResolver.openInputStream(uri)?.use{library.importStream(it,uri.lastPathSegment?:"game.nes")}?:error("Cannot read file");toast("Imported "+items.size+" games");showLibrary()};exportBackup->contentResolver.openOutputStream(uri)?.use{library.exportBackup(it)}?:error("Export failed");importBackup->contentResolver.openInputStream(uri)?.use{library.importBackup(it)}?:error("Import failed")}}catch(e:Exception){toast(e.message?:"File operation failed")}}
+ private fun showLibrary(){
+  val games=library.listGames();if(games.isEmpty()){AlertDialog.Builder(this).setTitle("Arcade vault empty").setMessage("Import .nes or ZIP files.").setPositiveButton("Import"){_,_->chooseRom()}.show();return}
+  val search=EditText(this).apply{hint="Search games…";setSingleLine();setTextColor(Color.WHITE)};val filtered=games.toMutableList();val list=ListView(this)
+  fun refresh(){list.adapter=ArrayAdapter(this,android.R.layout.simple_list_item_1,filtered.map{it.title+" • "+(it.bytes/1024)+" KB"})};refresh()
+  val box=LinearLayout(this).apply{orientation=1;addView(search);addView(list,LinearLayout.LayoutParams(-1,dp(300)))}
+  val dialog=AlertDialog.Builder(this).setTitle("YOUR GAME VAULT").setView(box).setNegativeButton("Close",null).create()
+  list.setOnItemClickListener{_,_,i,_->currentGameId=filtered[i].id;gameTitle.text=filtered[i].title.uppercase(Locale.ROOT);startGame(filtered[i].id);dialog.dismiss()}
+  search.addTextChangedListener(object:android.text.TextWatcher{override fun beforeTextChanged(s:CharSequence?,st:Int,c:Int,a:Int){};override fun onTextChanged(s:CharSequence?,st:Int,b:Int,c:Int){filtered.clear();filtered.addAll(games.filter{it.title.contains(s.toString(),true)});refresh()};override fun afterTextChanged(s:android.text.Editable?){}})
+  dialog.show()
+ }
+ private fun startGame(id:String){if(!webReady){currentGameId=id;return};try{currentGameId=id;val g=library.listGames().find{it.id==id};gameTitle.text=(g?.title?:"NES GAME").uppercase(Locale.ROOT);js("window.loadGame("+JSONObject.quote(library.getRomBase64(id))+", "+JSONObject.quote(library.getSaveJson(id,prefs.getInt("slot",1)))+")"){status.text="PLAYING / "+(g?.title?:"NES GAME")}}catch(e:Exception){toast(e.message?:"Start failed")}}
+ private fun save(){val id=currentGameId?:run{toast("Start a game first");return};js("window.exportSave()"){raw->try{val json=JSONTokener(raw).nextValue() as? String?:error("No save state");val slot=prefs.getInt("slot",1);library.saveState(id,slot,json);toast("Saved slot "+slot)}catch(e:Exception){toast(e.message?:"Save failed")}}}
+ private fun loadSave(){val id=currentGameId?:run{toast("Start a game first");return};val slot=prefs.getInt("slot",1);val s=library.getSaveJson(id,slot);if(s.isEmpty()){toast("Slot "+slot+" is empty");return};js("window.loadState("+JSONObject.quote(s)+")");toast("Loaded slot "+slot)}
+ private fun chooseSlot(){AlertDialog.Builder(this).setTitle("SELECT SAVE SLOT").setItems((1..5).map{"SAVE SLOT "+it}.toTypedArray()){_,i->prefs.edit().putInt("slot",i+1).apply();toast("Active slot "+(i+1))}.show()}
+ private fun settings(){val labels=arrayOf("Haptics: "+if(haptics)"ON" else "OFF","Controller size: "+(scale*100).toInt()+"%","Audio: toggle mute","Export backup to file/cloud","Import backup","Immersive fullscreen");AlertDialog.Builder(this).setTitle("NEON CONFIGURATION").setItems(labels){_,i->when(i){0->{haptics=!haptics;prefs.edit().putBoolean("haptics",haptics).apply()};1->{scale=if(scale>=1.2f).8f else scale+.2f;prefs.edit().putFloat("scale",scale).apply();buildUi()};2->js("window.toggleMute()");3->startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"NES-Cloud-backup.zip"),exportBackup);4->startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip"),importBackup);5->{@Suppress("DEPRECATION") window.decorView.systemUiVisibility=if(window.decorView.systemUiVisibility==0)View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else View.SYSTEM_UI_FLAG_VISIBLE}}}.show()}
+ private fun screenshot(){if(Build.VERSION.SDK_INT<=28&&checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),shotPermission);return};saveScreenshot()}
+ private fun saveScreenshot(){js("window.captureFrame()"){raw->try{val encoded=JSONTokener(raw).nextValue() as? String?:error("No game frame");val bytes=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT);val v=android.content.ContentValues().apply{put(MediaStore.Images.Media.DISPLAY_NAME,"NES-Cloud-"+System.currentTimeMillis()+".png");put(MediaStore.Images.Media.MIME_TYPE,"image/png");if(Build.VERSION.SDK_INT>=29)put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/NES-Cloud")};val u=contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,v)?:error("Cannot create screenshot");contentResolver.openOutputStream(u)?.use{it.write(bytes)}?:error("Cannot save screenshot");toast("Screenshot saved")}catch(e:Exception){toast(e.message?:"Screenshot failed")}}}
+ override fun onRequestPermissionsResult(r:Int,p:Array<out String>,g:IntArray){super.onRequestPermissionsResult(r,p,g);if(r==shotPermission&&g.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED)saveScreenshot()}
+ override fun dispatchKeyEvent(e:KeyEvent):Boolean{val k=when(e.keyCode){KeyEvent.KEYCODE_DPAD_UP->"UP";KeyEvent.KEYCODE_DPAD_DOWN->"DOWN";KeyEvent.KEYCODE_DPAD_LEFT->"LEFT";KeyEvent.KEYCODE_DPAD_RIGHT->"RIGHT";KeyEvent.KEYCODE_BUTTON_A,KeyEvent.KEYCODE_Z->"A";KeyEvent.KEYCODE_BUTTON_B,KeyEvent.KEYCODE_X->"B";KeyEvent.KEYCODE_BUTTON_START,KeyEvent.KEYCODE_ENTER->"START";KeyEvent.KEYCODE_BUTTON_SELECT->"SELECT";else->null};if(k!=null&&(e.action==KeyEvent.ACTION_DOWN||e.action==KeyEvent.ACTION_UP)){press(k,e.action==KeyEvent.ACTION_DOWN);return true};return super.dispatchKeyEvent(e)}
+ inner class Bridge{@JavascriptInterface fun persistSave(j:String){currentGameId?.let{try{library.saveState(it,prefs.getInt("slot",1),j)}catch(_:Exception){}}};@JavascriptInterface fun onStarted(){runOnUiThread{status.text="PLAYING / ON-DEVICE NES ENGINE"}};@JavascriptInterface fun autoSaveEnabled()=BuildConfig.AUTO_SAVE_ENABLED;@JavascriptInterface fun autoSaveInterval()=BuildConfig.AUTO_SAVE_SECONDS;@JavascriptInterface fun onError(m:String){runOnUiThread{status.text="ENGINE ERROR / "+m}}}
+ private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
+ override fun onPause(){if(::web.isInitialized){js("window.persistNow()");web.onPause()};super.onPause()}
+ override fun onResume(){super.onResume();if(::web.isInitialized)web.onResume()}
+ override fun onDestroy(){if(::web.isInitialized){js("window.stopGame()");web.removeJavascriptInterface("AndroidHost");web.destroy()};super.onDestroy()}
 }
