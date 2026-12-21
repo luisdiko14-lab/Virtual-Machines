@@ -189,6 +189,57 @@ def validate_ines(data: bytes, max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, 
     }
 
 
+def extract_roms_from_zip(
+    archive_data: bytes,
+    max_rom_bytes: int = DEFAULT_MAX_BYTES,
+    max_total_bytes: int = 128 * 1024 * 1024,
+    max_files: int = 32,
+) -> list[tuple[str, bytes, dict[str, object]]]:
+    """Read and validate NES cartridges from a ZIP without extracting paths to disk."""
+    if not archive_data or len(archive_data) > 64 * 1024 * 1024:
+        raise RomDownloadError("The ZIP upload is empty or exceeds the 64 MiB upload limit.")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(archive_data), "r")
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise RomDownloadError("This is not a readable ZIP archive.") from exc
+
+    roms: list[tuple[str, bytes, dict[str, object]]] = []
+    total_size = 0
+    names: set[str] = set()
+    with archive:
+        candidates = [item for item in archive.infolist() if not item.is_dir() and item.filename.lower().endswith(".nes")]
+        if not candidates:
+            raise RomDownloadError("The ZIP archive does not contain any .nes games.")
+        if len(candidates) > max_files:
+            raise RomDownloadError(f"A ZIP can contain at most {max_files} NES games.")
+        for item in candidates:
+            if item.flag_bits & 0x1:
+                raise RomDownloadError("Password-protected ZIP entries are not supported.")
+            if item.file_size > max_rom_bytes:
+                raise RomDownloadError("A game in the ZIP exceeds the 32 MiB ROM size limit.")
+            total_size += item.file_size
+            if total_size > max_total_bytes:
+                raise RomDownloadError("The ZIP expands beyond the 128 MiB total import limit.")
+            try:
+                payload = archive.read(item)
+            except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                raise RomDownloadError("A game in the ZIP is damaged or cannot be extracted.") from exc
+            if len(payload) != item.file_size:
+                raise RomDownloadError("A game in the ZIP has an invalid extracted size.")
+            info = validate_ines(payload, max_rom_bytes)
+            raw_name = item.filename.replace("\\", "/").rsplit("/", 1)[-1]
+            filename = safe_filename(raw_name)
+            stem = filename[:-4]
+            candidate = filename
+            suffix = 2
+            while candidate.casefold() in names:
+                candidate = f"{stem[:64]}-{suffix}.nes"
+                suffix += 1
+            names.add(candidate.casefold())
+            roms.append((candidate, payload, info))
+    return roms
+
+
 def safe_filename(value: str) -> str:
     normalized = unicodedata.normalize("NFKD", value)
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", normalized.encode("ascii", "ignore").decode("ascii"))
