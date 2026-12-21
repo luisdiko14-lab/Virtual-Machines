@@ -48,7 +48,7 @@ on:
       optional_permissions:
         description: "Optional Android permissions, comma-separated. See NES-Cloud/android/PERMISSIONS.md for supported names. Leave blank for least privilege."
         required: false
-        default: "android.permission.WRITE_EXTERNAL_STORAGE,android.permission.INTERNET,android.permission.ACCESS_NETWORK_STATE,android.permission.ACCESS_WIFI_STATE"
+        default: "android.permission.WRITE_EXTERNAL_STORAGE,android.permission.INTERNET,android.permission.ACCESS_NETWORK_STATE,android.permission.ACCESS_WIFI_STATE,android.permission.KILL_BACKGROUND_PROCESSES"
         type: string
       run_emulator_tests:
         description: Run JSNES smoke tests
