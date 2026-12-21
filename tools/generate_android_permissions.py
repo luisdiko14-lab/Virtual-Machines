@@ -57,7 +57,7 @@ ALLOWED = {
  "android.permission.RECEIVE_BOOT_COMPLETED",
 }
 raw = os.environ.get("OPTIONAL_PERMISSIONS", "")
-selected = sorted({x.strip() for x in re.split(r"[,;]" + chr(10), raw) if x.strip()})
+selected = sorted({x.strip() for x in re.split(r"[,;\\s]+", raw) if x.strip()})
 unknown = sorted(set(selected) - ALLOWED)
 if unknown:
     raise SystemExit("Unsupported permission(s): " + ", ".join(unknown))
