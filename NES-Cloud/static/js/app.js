@@ -177,8 +177,8 @@
     errorBox.hidden = true;
     const file = input.files?.[0];
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".zip")) {
-      errorBox.textContent = "Choose a .zip archive.";
+    if (!/\.(zip|nes)$/i.test(file.name)) {
+      errorBox.textContent = "Choose a .nes cartridge or .zip archive.";
       errorBox.hidden = false;
       return;
     }
@@ -209,7 +209,7 @@
       toast(error.message, "error");
     } finally {
       button.disabled = false;
-      button.textContent = "Unzip & add";
+      button.textContent = "Import games";
     }
   });
 
