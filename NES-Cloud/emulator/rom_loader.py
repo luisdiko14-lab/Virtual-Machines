@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import io, zipfile
 import ipaddress
 import re
 import socket
