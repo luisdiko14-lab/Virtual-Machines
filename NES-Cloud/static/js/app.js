@@ -457,8 +457,8 @@
       byId("engineStatus").textContent = result.engine.ready ? `JSNES ${result.engine.version}` : "ENGINE MISSING";
       byId("defaultAllocation").textContent = `${result.defaultAllocation.requestedRamGiB} GiB · ${result.defaultAllocation.requestedCores} core`;
       byId("premiumAvailability").textContent = result.premiumAllocation.available
-        ? `${result.premiumAllocation.hostRamAvailableGiB} GiB · ${result.premiumAllocation.hostCoresAvailable} cores`
-        : "Unavailable on this runner";
+        ? "12 GiB · 3 cores available"
+        : "Needs 12 GiB + 3 cores";
       if (!result.premiumConfigured) byId("premiumOpen").title = "Premium is not configured on this server";
       if (result.allocation.tier === "premium") {
         document.body.classList.add("premium-unlocked");
