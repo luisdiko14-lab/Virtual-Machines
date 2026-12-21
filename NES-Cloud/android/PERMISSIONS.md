@@ -67,3 +67,38 @@ Optional choices (46 unchecked by default; WRITE_EXTERNAL_STORAGE, INTERNET, ACC
 - ROM import and backup use Android's document picker, so broad storage access is not needed.
 - No permission is silently granted by this workflow. Users still control grants in Android.
 - Some permissions are deprecated, restricted, unavailable to ordinary apps, or ignored on newer Android versions. Android may reject or ignore them depending on target SDK and device.
+
+## Extra optional permissions
+
+These additional names are now accepted by the workflow. Most are unnecessary for an offline emulator; Android may require a special Settings screen, a matching foreground-service type, or privileged/system signing. Adding a declaration does not grant access.
+
+- [ ] `android.permission.CHANGE_NETWORK_STATE` — Change network connectivity; ordinary apps cannot freely toggle mobile data.
+- [ ] `android.permission.CHANGE_WIFI_MULTICAST_STATE` — Receive Wi-Fi multicast traffic.
+- [ ] `android.permission.ACCESS_LOCATION_EXTRA_COMMANDS` — Access extra location-provider commands; legacy/specialized.
+- [ ] `android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` — Request exemption from battery optimizations; requires a user-facing reason and system approval.
+- [ ] `android.permission.PACKAGE_USAGE_STATS` — Usage access through Android Settings; privacy-sensitive.
+- [ ] `android.permission.QUERY_ALL_PACKAGES` — Broad installed-app visibility; Google Play restricts use cases.
+- [ ] `android.permission.WRITE_SETTINGS` — Modify system settings; requires special user approval in Settings.
+- [ ] `android.permission.ACCESS_NOTIFICATION_POLICY` — Control Do Not Disturb policy; requires user-granted notification-policy access.
+- [ ] `android.permission.KILL_BACKGROUND_PROCESSES` — Stop other apps' background processes; Android may limit effectiveness.
+- [ ] `android.permission.DISABLE_KEYGUARD` — Legacy keyguard control; generally ineffective/restricted on modern Android.
+- [ ] `android.permission.SET_WALLPAPER` — Set device wallpaper.
+- [ ] `android.permission.SET_WALLPAPER_HINTS` — Send wallpaper size hints.
+- [ ] `android.permission.READ_SYNC_SETTINGS` — Read account sync settings.
+- [ ] `android.permission.WRITE_SYNC_SETTINGS` — Change account sync settings.
+- [ ] `android.permission.READ_SYNC_STATS` — Read account synchronization statistics.
+- [ ] `android.permission.AUTHENTICATE_ACCOUNTS` — Account authenticator integration; not for ordinary game features.
+- [ ] `android.permission.MANAGE_ACCOUNTS` — Manage accounts; restricted/deprecated on modern Android.
+- [ ] `android.permission.USE_CREDENTIALS` — Use account credentials; legacy and restricted.
+- [ ] `android.permission.REQUEST_DELETE_PACKAGES` — Request user approval to uninstall packages.
+- [ ] `android.permission.SET_ALARM` — Set alarms in supported alarm apps.
+- [ ] `android.permission.USE_EXACT_ALARM` — Schedule exact alarms; restricted to qualifying use cases.
+- [ ] `android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK` — Foreground service type for actual ongoing media playback.
+- [ ] `android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE` — Foreground service type for an ongoing connected-device task.
+- [ ] `android.permission.FOREGROUND_SERVICE_LOCATION` — Foreground service type for ongoing location use.
+- [ ] `android.permission.FOREGROUND_SERVICE_CAMERA` — Foreground service type for ongoing camera use.
+- [ ] `android.permission.FOREGROUND_SERVICE_MICROPHONE` — Foreground service type for ongoing microphone use.
+- [ ] `android.permission.FOREGROUND_SERVICE_HEALTH` — Foreground service type for ongoing health-related work.
+- [ ] `android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING` — Foreground service type for ongoing remote messaging.
+- [ ] `android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED` — Restricted system-exempted service type; not for ordinary apps.
+- [ ] `android.permission.BLUETOOTH_ADVERTISE` — Advertise the device over Bluetooth LE.
