@@ -1,59 +1,11 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:">
-<title>NES Cloud Emulator</title>
-<style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#080c0b;overflow:hidden}
-body{display:grid;place-items:center}
-#screen{width:min(100vw,calc(100vh * 256 / 240));height:min(100vh,calc(100vw * 240 / 256));aspect-ratio:256/240;image-rendering:pixelated}
-</style>
-</head>
-<body>
-<canvas id="screen" width="256" height="240" aria-label="NES game screen"></canvas>
-<script src="jsnes.bundle.js"></script>
-<script src="emulator.js"></script>
-<script>
-(() => {
-  const canvas = document.getElementById("screen");
-  let player = null;
-  const report = message => { try { AndroidHost.onError(String(message)); } catch (_) {} };
-  window.loadGame = async (romBase64, saveJson) => {
-    try {
-      if (!window.jsnes || !window.NESPlayer) throw new Error("The local NES engine did not load.");
-      if (player) player.stop();
-      player = new window.NESPlayer(canvas, { onAudioBlocked: () => {}, onStatus: () => {} });
-      const bytes = Uint8Array.from(atob(romBase64), c => c.charCodeAt(0));
-      const save = saveJson ? JSON.parse(saveJson) : null;
-      await player.start(bytes, save, 0.55);
-      window.activePlayer = player;
-      try { AndroidHost.onStarted(); } catch (_) {}
-      return true;
-    } catch (error) { report(error.message || error); throw error; }
-  };
-  window.pressButton = (name, down) => {
-    if (!player || !player.nes) return;
-    const map = {
-      A: window.jsnes.Controller.BUTTON_A, B: window.jsnes.Controller.BUTTON_B,
-      SELECT: window.jsnes.Controller.BUTTON_SELECT, START: window.jsnes.Controller.BUTTON_START,
-      UP: window.jsnes.Controller.BUTTON_UP, DOWN: window.jsnes.Controller.BUTTON_DOWN,
-      LEFT: window.jsnes.Controller.BUTTON_LEFT, RIGHT: window.jsnes.Controller.BUTTON_RIGHT
-    };
-    if (!(name in map)) return;
-    player.nes[down ? "buttonDown" : "buttonUp"](1, map[name]);
-  };
-  window.pauseGame = () => player ? player.pause() : false;
-  window.restartGame = async () => { if (player) await player.restart(); };
-  window.exportSave = () => player ? JSON.stringify(player.saveState()) : "";
-  window.stopGame = () => { if (player) player.stop(); player = null; window.activePlayer = null; };
-  window.addEventListener("pagehide", () => { try { if (player) AndroidHost.persistSave(window.exportSave()); } catch (_) {} });
-  window.persistNow = () => { try { if (player && player.nes) AndroidHost.persistSave(window.exportSave()); } catch (_) {} };
-  const autoSaveEnabled = (() => { try { return AndroidHost.autoSaveEnabled(); } catch (_) { return true; } })();
-  const autoSaveSeconds = (() => { try { return AndroidHost.autoSaveInterval(); } catch (_) { return 30; } })();
-  if (autoSaveEnabled) window.setInterval(window.persistNow, Math.max(15, autoSaveSeconds) * 1000);
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"><title>NES Cloud Cyber Arcade</title><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#05030d;overflow:hidden}body{display:grid;place-items:center;background:radial-gradient(ellipse at 50% 45%,#281044 0%,#090615 60%,#030208 100%)}#screen{width:min(100vw,calc(100vh * 256 / 240));height:min(100vh,calc(100vw * 240 / 256));aspect-ratio:256/240;image-rendering:pixelated;border:1px solid #d78aff;border-radius:5px;box-shadow:0 0 18px #c45cff,0 0 42px #8d26ff66}</style></head><body><canvas id="screen" width="256" height="240"></canvas><script src="jsnes.bundle.js"></script><script src="emulator.js"></script><script>
+(()=>{const canvas=document.getElementById("screen");let player=null,muted=false;const report=m=>{try{AndroidHost.onError(String(m))}catch(_){}};
+window.loadGame=async(rom,saveJson)=>{try{if(!window.jsnes||!window.NESPlayer)throw Error("Local NES engine did not load.");if(player)player.stop();player=new NESPlayer(canvas,{onAudioBlocked:()=>{},onStatus:()=>{}});const bytes=Uint8Array.from(atob(rom),c=>c.charCodeAt(0));await player.start(bytes,saveJson?JSON.parse(saveJson):null,.55);window.activePlayer=player;try{AndroidHost.onStarted()}catch(_){}return true}catch(e){report(e.message||e);throw e}};
+window.pressButton=(name,down)=>{if(!player||!player.nes)return;const m={A:jsnes.Controller.BUTTON_A,B:jsnes.Controller.BUTTON_B,SELECT:jsnes.Controller.BUTTON_SELECT,START:jsnes.Controller.BUTTON_START,UP:jsnes.Controller.BUTTON_UP,DOWN:jsnes.Controller.BUTTON_DOWN,LEFT:jsnes.Controller.BUTTON_LEFT,RIGHT:jsnes.Controller.BUTTON_RIGHT};if(name in m)player.nes[down?"buttonDown":"buttonUp"](1,m[name])};
+window.pauseGame=()=>player?player.pause():false;window.restartGame=async()=>{if(player)await player.restart()};window.exportSave=()=>player?JSON.stringify(player.saveState()):"";
+window.loadState=async s=>{if(player)await player.loadState(JSON.parse(s))};window.toggleMute=()=>{muted=!muted;if(player)player.audio.setVolume(muted?0:.55);return muted};
+window.captureFrame=()=>canvas.toDataURL("image/png").split(",")[1];window.stopGame=()=>{if(player)player.stop();player=null;window.activePlayer=null};
+window.persistNow=()=>{try{if(player&&player.nes)AndroidHost.persistSave(window.exportSave())}catch(_){}};
+window.addEventListener("pagehide",window.persistNow);let enabled=true,seconds=30;try{enabled=AndroidHost.autoSaveEnabled();seconds=AndroidHost.autoSaveInterval()}catch(_){}if(enabled)setInterval(window.persistNow,Math.max(15,seconds)*1000);
 })();
-</script>
-</body>
-</html>
+</script></body></html>
