@@ -239,13 +239,15 @@ class MainActivity : Activity() {
             val id = currentGameId ?: return
             try { library.saveState(id, json) } catch (_: Exception) { }
         }
+        @JavascriptInterface fun autoSaveEnabled(): Boolean = BuildConfig.AUTO_SAVE_ENABLED
+        @JavascriptInterface fun autoSaveInterval(): Int = BuildConfig.AUTO_SAVE_SECONDS
         @JavascriptInterface fun onError(message: String) {
             runOnUiThread { status.text = "EMULATOR ERROR  ·  $message" }
         }
     }
 
     override fun onPause() {
-        saveNow()
+        runJs("window.persistNow()")
         super.onPause()
         web.onPause()
     }
