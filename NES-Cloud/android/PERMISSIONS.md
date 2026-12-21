@@ -48,7 +48,6 @@ Optional choices (all unchecked by default):
 - [ ] `android.permission.BODY_SENSORS`
 - [ ] `android.permission.ACTIVITY_RECOGNITION`
 - [ ] `android.permission.USE_BIOMETRIC`
-- [ ] `android.permission.USE_FINGERPRINT`
 - [ ] `android.permission.SCHEDULE_EXACT_ALARM`
 - [ ] `android.permission.REQUEST_INSTALL_PACKAGES`
 - [ ] `android.permission.SYSTEM_ALERT_WINDOW`
