@@ -169,6 +169,50 @@
     }
   }
 
+  byId("zipImportForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = byId("zipFile");
+    const button = byId("zipImportButton");
+    const errorBox = byId("zipImportError");
+    errorBox.hidden = true;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      errorBox.textContent = "Choose a .zip archive.";
+      errorBox.hidden = false;
+      return;
+    }
+    if (file.size > 64 * 1024 * 1024) {
+      errorBox.textContent = "ZIP uploads are limited to 64 MiB.";
+      errorBox.hidden = false;
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "Importing…";
+    try {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const response = await fetch("/api/import/zip", { method: "POST", body: form, credentials: "same-origin", cache: "no-store" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || `ZIP import failed (${response.status}).`);
+      await refreshGames();
+      toast(`${result.count} game${result.count === 1 ? "" : "s"} extracted and added to your library.`, "good");
+      input.value = "";
+      if (result.imported?.length) {
+        const first = result.imported[0];
+        const game = games.find((item) => item.id === first.id);
+        if (game) await playGame(game.id);
+      }
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
+      toast(error.message, "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "Unzip & add";
+    }
+  });
+
   byId("downloadForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = byId("downloadButton");
