@@ -6,6 +6,57 @@ Required and always enabled:
 - [x] `android.permission.VIBRATE` — touch-controller haptics.
 
 Optional choices (all unchecked by default):
+- [ ] `android.permission.CAMERA`
+- [ ] `android.permission.RECORD_AUDIO`
+- [ ] `android.permission.READ_CONTACTS`
+- [ ] `android.permission.WRITE_CONTACTS`
+- [ ] `android.permission.GET_ACCOUNTS`
+- [ ] `android.permission.READ_CALENDAR`
+- [ ] `android.permission.WRITE_CALENDAR`
+- [ ] `android.permission.ACCESS_FINE_LOCATION`
+- [ ] `android.permission.ACCESS_COARSE_LOCATION`
+- [ ] `android.permission.ACCESS_BACKGROUND_LOCATION`
+- [ ] `android.permission.READ_PHONE_STATE`
+- [ ] `android.permission.CALL_PHONE`
+- [ ] `android.permission.READ_CALL_LOG`
+- [ ] `android.permission.WRITE_CALL_LOG`
+- [ ] `android.permission.ADD_VOICEMAIL`
+- [ ] `android.permission.USE_SIP`
+- [ ] `android.permission.PROCESS_OUTGOING_CALLS`
+- [ ] `android.permission.SEND_SMS`
+- [ ] `android.permission.RECEIVE_SMS`
+- [ ] `android.permission.READ_SMS`
+- [ ] `android.permission.RECEIVE_WAP_PUSH`
+- [ ] `android.permission.RECEIVE_MMS`
+- [ ] `android.permission.READ_EXTERNAL_STORAGE`
+- [ ] `android.permission.WRITE_EXTERNAL_STORAGE`
+- [ ] `android.permission.READ_MEDIA_IMAGES`
+- [ ] `android.permission.READ_MEDIA_VIDEO`
+- [ ] `android.permission.READ_MEDIA_AUDIO`
+- [ ] `android.permission.READ_MEDIA_VISUAL_USER_SELECTED`
+- [ ] `android.permission.POST_NOTIFICATIONS`
+- [ ] `android.permission.BLUETOOTH`
+- [ ] `android.permission.BLUETOOTH_ADMIN`
+- [ ] `android.permission.BLUETOOTH_CONNECT`
+- [ ] `android.permission.BLUETOOTH_SCAN`
+- [ ] `android.permission.NEARBY_WIFI_DEVICES`
+- [ ] `android.permission.ACCESS_WIFI_STATE`
+- [ ] `android.permission.CHANGE_WIFI_STATE`
+- [ ] `android.permission.INTERNET`
+- [ ] `android.permission.ACCESS_NETWORK_STATE`
+- [ ] `android.permission.NFC`
+- [ ] `android.permission.BODY_SENSORS`
+- [ ] `android.permission.ACTIVITY_RECOGNITION`
+- [ ] `android.permission.USE_BIOMETRIC`
+- [ ] `android.permission.USE_FINGERPRINT`
+- [ ] `android.permission.SCHEDULE_EXACT_ALARM`
+- [ ] `android.permission.REQUEST_INSTALL_PACKAGES`
+- [ ] `android.permission.SYSTEM_ALERT_WINDOW`
+- [ ] `android.permission.MANAGE_EXTERNAL_STORAGE`
+- [ ] `android.permission.FOREGROUND_SERVICE`
+- [ ] `android.permission.FOREGROUND_SERVICE_DATA_SYNC`
+- [ ] `android.permission.WAKE_LOCK`
+- [ ] `android.permission.RECEIVE_BOOT_COMPLETED`
 
 
 ## Important Android behavior
