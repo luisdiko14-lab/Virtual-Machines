@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:">
+<title>NES Cloud Emulator</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#080c0b;overflow:hidden}
+body{display:grid;place-items:center}
+#screen{width:min(100vw,calc(100vh * 256 / 240));height:min(100vh,calc(100vw * 240 / 256));aspect-ratio:256/240;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<canvas id="screen" width="256" height="240" aria-label="NES game screen"></canvas>
+<script src="jsnes.bundle.js"></script>
+<script src="emulator.js"></script>
+<script>
+(() => {
+  const canvas = document.getElementById("screen");
+  let player = null;
+  const report = message => { try { AndroidHost.onError(String(message)); } catch (_) {} };
+  window.loadGame = async (romBase64, saveJson) => {
+    try {
+      if (!window.jsnes || !window.NESPlayer) throw new Error("The local NES engine did not load.");
+      if (player) player.stop();
+      player = new window.NESPlayer(canvas, { onAudioBlocked: () => {}, onStatus: () => {} });
+      const bytes = Uint8Array.from(atob(romBase64), c => c.charCodeAt(0));
+      const save = saveJson ? JSON.parse(saveJson) : null;
+      await player.start(bytes, save, 0.55);
+      window.activePlayer = player;
+      return true;
+    } catch (error) { report(error.message || error); throw error; }
+  };
+  window.pressButton = (name, down) => {
+    if (!player || !player.nes) return;
+    const map = {
+      A: window.jsnes.Controller.BUTTON_A, B: window.jsnes.Controller.BUTTON_B,
+      SELECT: window.jsnes.Controller.BUTTON_SELECT, START: window.jsnes.Controller.BUTTON_START,
+      UP: window.jsnes.Controller.BUTTON_UP, DOWN: window.jsnes.Controller.BUTTON_DOWN,
+      LEFT: window.jsnes.Controller.BUTTON_LEFT, RIGHT: window.jsnes.Controller.BUTTON_RIGHT
+    };
+    if (!(name in map)) return;
+    player.nes[down ? "buttonDown" : "buttonUp"](1, map[name]);
+  };
+  window.pauseGame = () => player ? player.pause() : false;
+  window.restartGame = async () => { if (player) await player.restart(); };
+  window.exportSave = () => player ? JSON.stringify(player.saveState()) : "";
+  window.stopGame = () => { if (player) player.stop(); player = null; window.activePlayer = null; };
+  window.addEventListener("pagehide", () => { try { if (player) AndroidHost.persistSave(window.exportSave()); } catch (_) {} });
+  window.setInterval(() => {
+    try { if (player && player.nes) AndroidHost.persistSave(window.exportSave()); } catch (_) {}
+  }, 30000);
+})();
+</script>
+</body>
+</html>
