@@ -62,17 +62,28 @@ jobs:
             # Pull the latest main branch for every individual commit.
             # This keeps each worker current before attempting its push.
             pushed=false
-            for attempt in {1..10}; do
-              git pull --rebase origin main
+            for attempt in {1..50}; do
+              # Another matrix worker can update main between pull and push.
+              # Treat that ref-lock/non-fast-forward rejection as a race:
+              # refresh, rebase this single commit, then retry the push.
+              if ! git pull --rebase origin main; then
+                git rebase --abort >/dev/null 2>&1 || true
+                echo "Worker ${WORKER}: pull/rebase race on file ${i}, retry ${attempt}/50"
+                sleep "$attempt"
+                continue
+              fi
+
               if git -c core.compression=0 push origin HEAD:main --no-verify; then
                 pushed=true
                 break
               fi
+
+              echo "Worker ${WORKER}: push race on file ${i}, retry ${attempt}/50"
               sleep "$attempt"
             done
 
             if [ "$pushed" != true ]; then
-              echo "Worker ${WORKER}: failed to push file ${i} after 10 attempts" >&2
+              echo "Worker ${WORKER}: failed to push file ${i} after 50 attempts" >&2
               exit 1
             fi
           done
