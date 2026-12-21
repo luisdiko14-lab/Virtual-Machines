@@ -66,7 +66,12 @@ if "android.permission.VIBRATE" in selected:
 manifest = Path("NES-Cloud/android/app/src/main/AndroidManifest.xml")
 content = manifest.read_text(encoding="utf-8")
 newline = chr(10)
-lines = "".join(' <uses-permission android:name="' + p + '"/>' + newline for p in selected)
+lines = "".join(
+    ' <uses-permission android:name="' + p + '"' +
+    (' android:maxSdkVersion="28"' if p == "android.permission.WRITE_EXTERNAL_STORAGE" else
+     ' android:maxSdkVersion="32"' if p == "android.permission.READ_EXTERNAL_STORAGE" else '') +
+    '/>' + newline for p in selected
+)
 marker = ' <uses-permission android:name="android.permission.VIBRATE"/>' + newline
 if marker not in content:
     raise SystemExit("Required VIBRATE permission declaration was not found.")
