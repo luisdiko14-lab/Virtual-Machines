@@ -1,18 +1,14 @@
-# NES Cloud for Android
+# NES Cloud Android
 
-Native Android app shell in Kotlin with a Java local ROM/save library. The JSNES emulator engine is bundled into Android assets at build time and runs entirely inside the app's local WebView; no ROM, save state, or gameplay data is sent to a server.
+Cyberpunk neon / purple UI. Kotlin Android shell and touch controls, Java local ROM/save library, and the JSNES core running locally inside the embedded WebView. No internet permission or automatic upload.
 
-## Build
+- Full-screen touch controller and adjustable controller size.
+- Local .nes / ZIP import and searchable library.
+- Five independent save slots, manual save/load, configured auto-save and save-on-background.
+- Haptics toggle; Android vibration permission is a normal permission and has no runtime dialog.
+- Bluetooth HID gamepads are handled through Android key events; no Bluetooth discovery permission is requested.
+- Screenshots saved to Pictures/NES-Cloud. Android 9 and earlier ask for storage permission only when taking a screenshot.
+- Audio mute, pause, restart and immersive fullscreen.
+- Optional ZIP backup import/export. The Android document picker can select local storage or a cloud-drive provider; the user explicitly chooses the destination/source.
 
-The GitHub Actions workflow `.github/workflows/nes-cloud-android.yml` is manual-dispatch only. It supports configurable app label, version, version code, build type, minimum Android API, and auto-save interval. Download the generated APK from the workflow run's Artifacts section.
-
-## Features
-
-- On-device JSNES emulation at 60 FPS.
-- Native Kotlin controls and screen; Java storage for ROMs and save states.
-- Import individual `.nes` ROMs or ZIP archives containing `.nes` files.
-- Local library, manual saves, 30-second auto-saves, save-on-background, pause, restart, and load save.
-- Touch D-pad, A/B, Start and Select buttons.
-- No backend, no account, and no network permission.
-
-Only import ROMs you are legally entitled to use.
+No contacts, microphone, camera, location or internet permissions. Workflow dispatch configures app version, build type, min SDK, auto-save and haptics. CI release signing is for sideload testing; use a private keystore for app-store publishing.
