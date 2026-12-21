@@ -83,9 +83,9 @@
                   <p class="field-note">Direct HTTP/HTTPS · iNES or NES 2.0 · max 32 MiB</p>
                 </form>
                 <form id="zipImportForm" class="zip-import-form">
-                  <label class="field-label" for="zipFile">Or import a ZIP of NES games</label>
-                  <div class="zip-upload-row"><input id="zipFile" name="file" type="file" accept=".zip,application/zip" required><button class="button button-light" id="zipImportButton" type="submit">Unzip & add</button></div>
-                  <p class="field-note">Up to 32 games · 32 MiB each · 128 MiB extracted total</p>
+                  <label class="field-label" for="zipFile">Or import .NES files or a ZIP archive</label>
+                  <div class="zip-upload-row"><input id="zipFile" name="file" type="file" accept=".nes,.zip,application/zip" required><button class="button button-light" id="zipImportButton" type="submit">Unzip & add</button></div>
+                  <p class="field-note">Single .nes or ZIP · up to 32 games · 64 MiB upload</p>
                   <p class="download-error" id="zipImportError" role="alert" hidden></p>
                 </form>
                 <div class="download-progress" id="downloadProgress" hidden><div class="progress-line"><span id="downloadLabel">Preparing download…</span><span id="downloadPercent">0%</span></div><div class="progress-track"><i id="downloadBar"></i></div></div>
