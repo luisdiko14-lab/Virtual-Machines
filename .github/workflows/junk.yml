@@ -41,13 +41,23 @@ jobs:
               print "console.log(\"hehe\")"
           }' > /tmp/junk-template.js
 
-          # Each worker owns a separate file namespace.
+          # Each worker uses the requested global numbering range.
+          case "$WORKER" in
+            1) start=1 ;;
+            2) start=201 ;;
+            3) start=301 ;;
+            4) start=401 ;;
+            5) start=501 ;;
+            *) echo "Unknown worker: $WORKER" >&2; exit 1 ;;
+          esac
+          end=$((start + 99))
+
           # Preserve one commit and one successful push per file.
-          for i in {1..100}; do
-            file="junk/worker_${WORKER}_file_${i}.js"
+          for i in $(seq "$start" "$end"); do
+            file="junk/file_${i}.js"
             cp /tmp/junk-template.js "$file"
             git add -- "$file"
-            git -c core.compression=0 commit -m "Worker ${WORKER}: add file_${i}.js" --no-verify
+            git -c core.compression=0 commit -m "Add file_${i}.js (worker ${WORKER})" --no-verify
 
             # Other workers may push at the same time. Rebase and retry
             # if the remote main branch advances before this push lands.
