@@ -5,7 +5,7 @@ The APK workflow accepts a comma-separated selection in its **Optional Android p
 Required and always enabled:
 - [x] `android.permission.VIBRATE` — touch-controller haptics.
 
-Optional choices (49 unchecked by default; WRITE_EXTERNAL_STORAGE is preselected for legacy screenshot compatibility):
+Optional choices (46 unchecked by default; WRITE_EXTERNAL_STORAGE, INTERNET, ACCESS_NETWORK_STATE and ACCESS_WIFI_STATE are preselected):
 - [ ] `android.permission.CAMERA`
 - [ ] `android.permission.RECORD_AUDIO`
 - [ ] `android.permission.READ_CONTACTS`
@@ -40,10 +40,10 @@ Optional choices (49 unchecked by default; WRITE_EXTERNAL_STORAGE is preselected
 - [ ] `android.permission.BLUETOOTH_CONNECT`
 - [ ] `android.permission.BLUETOOTH_SCAN`
 - [ ] `android.permission.NEARBY_WIFI_DEVICES`
-- [ ] `android.permission.ACCESS_WIFI_STATE`
+- [x] `android.permission.ACCESS_WIFI_STATE` — default selected for network/Wi-Fi state access.
 - [ ] `android.permission.CHANGE_WIFI_STATE`
-- [ ] `android.permission.INTERNET`
-- [ ] `android.permission.ACCESS_NETWORK_STATE`
+- [x] `android.permission.INTERNET` — default selected for network/Wi-Fi state access.
+- [x] `android.permission.ACCESS_NETWORK_STATE` — default selected for network/Wi-Fi state access.
 - [ ] `android.permission.NFC`
 - [ ] `android.permission.BODY_SENSORS`
 - [ ] `android.permission.ACTIVITY_RECOGNITION`
@@ -58,7 +58,7 @@ Optional choices (49 unchecked by default; WRITE_EXTERNAL_STORAGE is preselected
 - [ ] `android.permission.RECEIVE_BOOT_COMPLETED`
 
 
-## Important Android behavior
+## Network and background session defaults\n\n- The workflow includes INTERNET, ACCESS_NETWORK_STATE and ACCESS_WIFI_STATE by default. They allow future online features to identify connectivity and Wi-Fi state; they do not themselves create traffic or expose Wi-Fi passwords.\n- NES-Cloud ROM gameplay and the bundled emulator remain local/offline. Mobile data is used only if a future feature actually makes a network request; Android chooses the active network. The app cannot silently enable or disable cellular data or Wi-Fi.\n- When the app loses foreground focus, it saves the current emulator state and pauses the game, then shows an ongoing “Game paused” notification while a short-lived foreground service protects the paused session. Returning to the app stops that service. Removing the app from Recents stops the service; the on-device save remains.\n\n## Important Android behavior
 
 - Selecting a permission adds its manifest declaration; it does **not** automatically grant it or display a permission prompt.
 - Android only displays runtime prompts when the app actually requests a dangerous permission. Special-access permissions (such as overlay, exact alarms and all-files access) require their dedicated Android Settings screens.
