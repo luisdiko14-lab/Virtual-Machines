@@ -45,6 +45,11 @@ on:
         required: true
         default: true
         type: boolean
+      optional_permissions:
+        description: "Optional Android permissions, comma-separated. See NES-Cloud/android/PERMISSIONS.md for all 50 supported names. Leave blank for least privilege."
+        required: false
+        default: ""
+        type: string
       run_emulator_tests:
         description: Run JSNES smoke tests
         required: true
@@ -79,6 +84,10 @@ jobs:
           test -s static/js/jsnes.bundle.js
           install -D static/js/jsnes.bundle.js android/app/src/main/assets/jsnes.bundle.js
           install -D static/js/emulator.js android/app/src/main/assets/emulator.js
+      - name: Apply selected Android permissions
+        env:
+          OPTIONAL_PERMISSIONS: ${{ inputs.optional_permissions }}
+        run: python3 tools/generate_android_permissions.py
       - name: Run emulator smoke tests
         if: inputs.run_emulator_tests
         working-directory: NES-Cloud
