@@ -75,7 +75,7 @@ def detect_runtime_resources() -> dict[str, object]:
 
 
 def resource_tier(tier: str, resources: dict[str, object]) -> dict[str, object]:
-    requested = {"default": (6, 1), "premium": (14, 3)}.get(tier)
+    requested = {"default": (6, 1), "premium": (12, 3)}.get(tier)
     if requested is None:
         raise ValueError("Unknown resource tier")
     ram_gib, cores = requested
