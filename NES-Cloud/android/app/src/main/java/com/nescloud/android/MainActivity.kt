@@ -234,10 +234,13 @@ class MainActivity : Activity() {
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
-    private inner class NativeBridge {
+    inner class NativeBridge {
         @JavascriptInterface fun persistSave(json: String) {
             val id = currentGameId ?: return
             try { library.saveState(id, json) } catch (_: Exception) { }
+        }
+        @JavascriptInterface fun onStarted() {
+            runOnUiThread { status.text = "PLAYING  ·  On-device NES emulator" }
         }
         @JavascriptInterface fun autoSaveEnabled(): Boolean = BuildConfig.AUTO_SAVE_ENABLED
         @JavascriptInterface fun autoSaveInterval(): Int = BuildConfig.AUTO_SAVE_SECONDS
