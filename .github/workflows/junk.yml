@@ -38,7 +38,7 @@ jobs:
           # Generate the identical file content once per worker.
           awk 'BEGIN {
             for (j=0; j<10001; j++)
-              print "console.log(\\"hehe\\")"
+              print "console.log(\"hehe\")"
           }' > /tmp/junk-template.js
 
           # Each worker owns a separate file namespace.
