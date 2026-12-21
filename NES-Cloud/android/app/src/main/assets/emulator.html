@@ -48,9 +48,10 @@ body{display:grid;place-items:center}
   window.exportSave = () => player ? JSON.stringify(player.saveState()) : "";
   window.stopGame = () => { if (player) player.stop(); player = null; window.activePlayer = null; };
   window.addEventListener("pagehide", () => { try { if (player) AndroidHost.persistSave(window.exportSave()); } catch (_) {} });
-  window.setInterval(() => {
-    try { if (player && player.nes) AndroidHost.persistSave(window.exportSave()); } catch (_) {}
-  }, 30000);
+  window.persistNow = () => { try { if (player && player.nes) AndroidHost.persistSave(window.exportSave()); } catch (_) {} };
+  const autoSaveEnabled = (() => { try { return AndroidHost.autoSaveEnabled(); } catch (_) { return true; } })();
+  const autoSaveSeconds = (() => { try { return AndroidHost.autoSaveInterval(); } catch (_) { return 30; } })();
+  if (autoSaveEnabled) window.setInterval(window.persistNow, Math.max(15, autoSaveSeconds) * 1000);
 })();
 </script>
 </body>
