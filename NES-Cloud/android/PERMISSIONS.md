@@ -29,7 +29,7 @@ Optional choices (all unchecked by default):
 - [ ] `android.permission.RECEIVE_WAP_PUSH`
 - [ ] `android.permission.RECEIVE_MMS`
 - [ ] `android.permission.READ_EXTERNAL_STORAGE`
-- [ ] `android.permission.WRITE_EXTERNAL_STORAGE`
+- [x] `android.permission.WRITE_EXTERNAL_STORAGE` — default selected for legacy Android 9 screenshot support; can be removed in the workflow input.
 - [ ] `android.permission.READ_MEDIA_IMAGES`
 - [ ] `android.permission.READ_MEDIA_VIDEO`
 - [ ] `android.permission.READ_MEDIA_AUDIO`
