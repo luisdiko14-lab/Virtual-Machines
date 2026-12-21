@@ -12,3 +12,5 @@ Cyberpunk neon / purple UI. Kotlin Android shell and touch controls, Java local 
 - Optional ZIP backup import/export. The Android document picker can select local storage or a cloud-drive provider; the user explicitly chooses the destination/source.
 
 No contacts, microphone, camera, location or internet permissions. Workflow dispatch configures app version, build type, min SDK, auto-save and haptics. CI release signing is for sideload testing; use a private keystore for app-store publishing.
+
+See [PERMISSIONS.md](PERMISSIONS.md) for the 50 optional permission names and workflow selection instructions. The required VIBRATE permission remains enabled by default.
