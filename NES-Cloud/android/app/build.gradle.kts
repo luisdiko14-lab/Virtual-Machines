@@ -13,6 +13,7 @@ val configuredAutoSaveEnabled = providers.gradleProperty("autoSaveEnabled").orEl
 android {
     namespace = "com.nescloud.android"
     compileSdk = 35
+    buildFeatures { buildConfig = true }
 
     defaultConfig {
         applicationId = "com.nescloud.android"
