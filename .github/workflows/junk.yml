@@ -12,7 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 5
+      # All workers push to main. Run them one at a time so no worker
+      # can advance main between another worker's pull and push.
+      max-parallel: 1
       matrix:
         worker: [1, 2, 3, 4, 5]
 
