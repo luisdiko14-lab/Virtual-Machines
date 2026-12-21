@@ -1,0 +1,158 @@
+name: NES Cloud Android APK Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_label:
+        description: App display name
+        required: true
+        default: NES Cloud
+        type: string
+      version_name:
+        description: APK version name
+        required: true
+        default: 1.0.0
+        type: string
+      version_code:
+        description: Android version code (positive integer)
+        required: true
+        default: "1"
+        type: string
+      build_type:
+        description: APK build type
+        required: true
+        default: release
+        type: choice
+        options:
+          - release
+          - debug
+      min_sdk:
+        description: Minimum Android version
+        required: true
+        default: "23"
+        type: choice
+        options:
+          - "23"
+          - "26"
+          - "28"
+          - "29"
+      auto_save_enabled:
+        description: Enable automatic local save states
+        required: true
+        default: true
+        type: boolean
+      auto_save_seconds:
+        description: Automatic save interval
+        required: true
+        default: "30"
+        type: choice
+        options:
+          - "15"
+          - "30"
+          - "60"
+          - "120"
+      run_emulator_tests:
+        description: Run JSNES emulator smoke tests before building
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nes-cloud-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-apk:
+    name: Build NES Cloud Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: NES-Cloud/package-lock.json
+
+      - name: Install and bundle the on-device JSNES engine
+        working-directory: NES-Cloud
+        run: |
+          npm ci
+          npm run build
+          test -s static/js/jsnes.bundle.js
+          install -D static/js/jsnes.bundle.js android/app/src/main/assets/jsnes.bundle.js
+          install -D static/js/emulator.js android/app/src/main/assets/emulator.js
+
+      - name: Run emulator smoke tests
+        if: inputs.run_emulator_tests
+        working-directory: NES-Cloud
+        run: npm run test:emulator
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Validate dispatch settings
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          AUTO_SAVE_SECONDS: ${{ inputs.auto_save_seconds }}
+          APP_LABEL: ${{ inputs.app_label }}
+        run: |
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Version code must be a positive integer."; exit 1; }
+          [[ "$VERSION_NAME" =~ ^[0-9A-Za-z._+-]{1,32}$ ]] || { echo "::error::Version name contains unsupported characters."; exit 1; }
+          [[ "$AUTO_SAVE_SECONDS" =~ ^(15|30|60|120)$ ]] || { echo "::error::Invalid auto-save interval."; exit 1; }
+          [[ -n "$APP_LABEL" && "${#APP_LABEL}" -le 40 ]] || { echo "::error::App label must contain 1–40 characters."; exit 1; }
+
+      - name: Build configured APK
+        env:
+          APP_LABEL: ${{ inputs.app_label }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          MIN_SDK: ${{ inputs.min_sdk }}
+          AUTO_SAVE_SECONDS: ${{ inputs.auto_save_seconds }}
+          AUTO_SAVE_ENABLED: ${{ inputs.auto_save_enabled }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+        run: |
+          TASK="assemble${BUILD_TYPE^}"
+          gradle --no-daemon -p NES-Cloud/android ":app:$TASK" \
+            -PappLabel="$APP_LABEL" \
+            -PappVersionName="$VERSION_NAME" \
+            -PappVersionCode="$VERSION_CODE" \
+            -PminSdkVersion="$MIN_SDK" \
+            -PautoSaveSeconds="$AUTO_SAVE_SECONDS" \
+            -PautoSaveEnabled="$AUTO_SAVE_ENABLED"
+
+      - name: Prepare APK artifact
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          mkdir -p dist
+          APK="NES-Cloud/android/app/build/outputs/apk/$BUILD_TYPE/app-$BUILD_TYPE.apk"
+          test -s "$APK" || { echo "::error::Expected APK was not created: $APK"; exit 1; }
+          cp "$APK" "dist/NES-Cloud-$VERSION_NAME-$BUILD_TYPE-$RUN_NUMBER.apk"
+          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+          ls -lh dist
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NES-Cloud-Android-${{ inputs.version_name }}-${{ inputs.build_type }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
