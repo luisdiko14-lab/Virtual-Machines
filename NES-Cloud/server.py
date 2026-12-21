@@ -258,11 +258,16 @@ def create_app(settings: Settings | None = None, test_config: dict | None = None
         upload = request.files.get("file")
         if upload is None or not upload.filename:
             return jsonify(error="Choose a ZIP file containing .nes games."), 400
-        if not upload.filename.lower().endswith(".zip"):
-            return jsonify(error="Please upload a .zip archive."), 400
-        archive_data = upload.stream.read(64 * 1024 * 1024 + 1)
+        extension = Path(upload.filename).suffix.lower()
+        if extension not in {".zip", ".nes"}:
+            return jsonify(error="Choose a .nes cartridge or a .zip archive."), 400
         try:
-            entries = extract_roms_from_zip(archive_data, settings.max_rom_bytes)
+            if extension == ".zip":
+                entries = extract_roms_from_zip(upload.stream.read(64 * 1024 * 1024 + 1), settings.max_rom_bytes)
+            else:
+                data = upload.stream.read(settings.max_rom_bytes + 1)
+                rom_info = validate_ines(data, settings.max_rom_bytes)
+                entries = [(safe_filename(Path(upload.filename).name), data, rom_info)]
             now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             batch = []
             for filename, data, rom_info in entries:
