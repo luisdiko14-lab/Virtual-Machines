@@ -209,7 +209,7 @@
       toast(error.message, "error");
     } finally {
       button.disabled = false;
-      button.textContent = "Import games";
+      button.textContent = "Unzip & add";
     }
   });
 
@@ -396,12 +396,25 @@
         title.textContent = game.title;
         stamp.textContent = result.save ? `Saved ${new Date(result.save.updatedAt).toLocaleString()} · SRAM included` : "No checkpoint yet";
         details.append(title, stamp);
-        const button = document.createElement("button");
-        button.className = "button button-quiet";
-        button.type = "button";
-        button.textContent = result.save ? "Load" : "Play";
-        button.addEventListener("click", () => result.save && currentGame?.id === game.id ? loadCurrentSave() : playGame(game.id));
-        row.append(details, button);
+        const actions = document.createElement("div");
+        actions.className = "actions-inline";
+        const saveButton = document.createElement("button");
+        saveButton.className = "button button-quiet";
+        saveButton.type = "button";
+        saveButton.textContent = "Save now";
+        saveButton.addEventListener("click", async () => {
+          try {
+            if (currentGame?.id !== game.id || !player) await playGame(game.id);
+            if (currentGame?.id === game.id && player) await saveCurrent("manual");
+          } catch (error) { toast(`Save failed: ${error.message}`, "error"); }
+        });
+        const loadButton = document.createElement("button");
+        loadButton.className = "button button-light";
+        loadButton.type = "button";
+        loadButton.textContent = result.save ? "Load" : "Play";
+        loadButton.addEventListener("click", () => result.save && currentGame?.id === game.id ? loadCurrentSave() : playGame(game.id));
+        actions.append(saveButton, loadButton);
+        row.append(details, actions);
         container.append(row);
       }
     } catch (error) {
