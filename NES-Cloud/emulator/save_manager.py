@@ -10,6 +10,7 @@ import re
 import shutil
 import tempfile
 import threading
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Callable
