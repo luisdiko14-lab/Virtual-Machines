@@ -384,7 +384,7 @@ def validate_control_center(workflow: str) -> None:
         "upload progress percentage": "e.loaded/e.total*100",
         "download request": "fetch('/api/download/'+name",
         "send file to Windows": "action:'deliver',name",
-        "automatic connection retry": "setTimeout(connectionProbe,2000)",
+        "automatic connection retry": "reconnectTimer=setTimeout",
         "connection latency display": "API latency",
         "storage endpoint call": "getApi('/api/storage')",
         "diagnostics endpoint call": "getApi('/api/diagnostics')",
@@ -404,8 +404,23 @@ def validate_control_center(workflow: str) -> None:
             fail(f"Control Center dashboard is missing or changed {label}")
     if "async async function" in panel:
         fail("Control Center dashboard contains a duplicated async function keyword")
-    if "function downloadDiagnostics()" not in panel or "async function downloadDiagnostics()" not in panel:
+    if panel.count("async function downloadDiagnostics()") != 1:
         fail("Control Center must define exactly one diagnostics download function")
+    for label, token in {
+        "safe DOM-based staged file rendering": "list.replaceChildren()",
+        "filename text rendering": "name.textContent=file.name",
+        "file actions use event listeners": "addEventListener('click'",
+        "session health badge": "session-indicator",
+        "authenticated diagnostic API download": "getApi('/api/diagnostics')",
+        "single reconnect retry timer": "reconnectTimer",
+        "responsive file list styling": ".file-row",
+    }.items():
+        if token not in panel:
+            fail(f"Control Center dashboard is missing {label}")
+    if "innerHTML=j.files.map" in panel:
+        fail("Staged filenames must not be interpolated into innerHTML")
+    if "function refreshEvents(){" in panel:
+        fail("Activity refresh must be async because it awaits the API")
 
 
 def main() -> None:
