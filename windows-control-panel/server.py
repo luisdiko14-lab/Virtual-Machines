@@ -3,7 +3,7 @@
 import json, os, re, socket, time, shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, unquote
 
 TOKEN = os.environ.get("WINDOWS_PANEL_TOKEN", "")
 MONITOR = "/tmp/win-monitor.sock"
@@ -219,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
             files = [{"name": p.name, "size": p.stat().st_size} for p in TRANSFER_DIR.iterdir() if p.is_file()]
             return self.send_json(200, {"files": files, "max_upload_bytes": MAX_UPLOAD})
         if path.startswith("/api/download/"):
-            name = Path(path[len("/api/download/"):]).name
+            name = Path(unquote(path[len("/api/download/"):])).name
             target = TRANSFER_DIR / name
             if not name or name in (".", "..") or not target.is_file():
                 return self.send_json(404, {"error": "File not found."})
