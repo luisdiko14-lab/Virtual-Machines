@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Public, allowlisted Android emulator control API. Never exposes arbitrary shell."""
+"""Android emulator control API with fixed, validated ADB actions."""
 import base64, json, os, re, shlex, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -152,6 +152,20 @@ def action(data):
         if not PKG_RE.fullmatch(package): raise ValueError("Invalid package name")
         # Launchers are intentionally allowed; Android may automatically restart them.
         adb("shell", "am", "force-stop", package)
+    elif name == "root":
+        enabled = bool(data.get("enabled", True))
+        # adb root is supported only by debuggable emulator images (userdebug/eng).
+        # Never fall back to an unrestricted host shell.
+        command = [ADB, "root" if enabled else "unroot"]
+        p = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=20, text=True)
+        output = (p.stdout + p.stderr).strip()
+        if p.returncode or "cannot run as root" in output.lower():
+            raise RuntimeError(output or "This Android image does not support adb root. Use a userdebug/eng Google APIs or AOSP image; Google Play images normally block adb root.")
+        try:
+            adb("wait-for-device", timeout=30)
+        except Exception as e:
+            raise RuntimeError("ADB daemon restarted but the emulator did not reconnect: " + str(e))
     elif name == "reboot":
         adb("shell", "reboot")
     elif name == "reset_battery":
