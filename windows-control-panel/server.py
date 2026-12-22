@@ -278,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                         chunk = self.rfile.read(min(1024 * 1024, remaining))
                         if not chunk: raise RuntimeError("Upload ended early.")
                         output.write(chunk); remaining -= len(chunk)
-                EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "upload", "detail": name})
+                record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "upload", "detail": name})
                 return self.send_json(200, {"ok": True, "name": name, "size": length})
             except Exception as e:
                 target.unlink(missing_ok=True)
@@ -296,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                     sock.settimeout(8); sock.connect(MONITOR); _read_monitor_prompt(sock)
                     _monitor_command(sock, monitor_command)
-                EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "control", "detail": action})
+                record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "control", "detail": action})
                 return self.send_json(200, {"ok": True, "message": action + " requested."})
             if action == "deliver":
                 name = Path(str(data.get("name", ""))).name
@@ -313,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
                 command = ACTIONS[action]
             if not isinstance(command, str): raise ValueError("Command must be text.")
             result = type_text(command)
-            EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "command", "detail": action or command[:100]})
+            record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "command", "detail": action or command[:100]})
             return self.send_json(200, {"ok": True, "message": result})
         except (ValueError, json.JSONDecodeError) as e:
             return self.send_json(400, {"error": str(e)})
@@ -322,6 +322,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if not TOKEN: raise SystemExit("WINDOWS_PANEL_TOKEN is required.")
-    EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "boot", "detail": "Windows VM Control Center API started"})
+    record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "boot", "detail": "Windows VM Control Center API started"})
     print("Windows Control Center listening on 0.0.0.0:8765", flush=True)
     ThreadingHTTPServer(("0.0.0.0", 8765), Handler).serve_forever()
