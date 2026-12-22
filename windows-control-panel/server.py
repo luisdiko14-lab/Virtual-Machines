@@ -258,12 +258,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not name or not (TRANSFER_DIR / name).is_file(): raise ValueError("Choose a staged file.")
                 command = "Invoke-WebRequest -UseBasicParsing -Uri 'http://10.0.2.2:8765/api/download/" + name + "' -OutFile (Join-Path $env:USERPROFILE 'Downloads\\" + name + "')"
             elif action == "guestmonitor":
-                command = "Invoke-WebRequest -UseBasicParsing -Uri 'http://10.0.2.2:8765/api/guest-agent.ps1' -OutFile $env:TEMP\\vm-agent.ps1; schtasks.exe /Create /SC MINUTE /MO 1 /TN WindowsVmTelemetry /TR 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\\vm-agent.ps1' /F; Start-Process powershell.exe -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File',($env:TEMP+'\\vm-agent.ps1')"
+                command = "Invoke-WebRequest -UseBasicParsing -Uri 'http://10.0.2.2:8765/api/guest-agent.ps1' -OutFile $env:TEMP\\vm-agent.ps1; schtasks.exe /Create /SC ONSTART /TN WindowsVmTelemetry /TR 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\\vm-agent.ps1' /F; Start-Process powershell.exe -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File',($env:TEMP+'\\vm-agent.ps1')"
             elif action:
                 if action not in ACTIONS: raise ValueError("Unknown action.")
                 command = ACTIONS[action]
             if not isinstance(command, str): raise ValueError("Command must be text.")
             result = type_text(command)
+            EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "command", "detail": action or command[:100]})
             return self.send_json(200, {"ok": True, "message": result})
         except (ValueError, json.JSONDecodeError) as e:
             return self.send_json(400, {"error": str(e)})
