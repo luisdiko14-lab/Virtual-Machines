@@ -15,11 +15,11 @@ on:
         default: "Pro"
         options: ["Pro"]
       ram_mb:
-        description: "VM memory in MiB; 14848 = exactly 14.5 GiB of guest RAM"
+        description: "Guest RAM. 14.5 GiB is passed to QEMU as exactly 14848 MiB."
         type: choice
         required: true
-        default: "14848"
-        options: ["4096", "6144", "8192", "13312", "14336", "14848"]
+        default: "14.5 GiB"
+        options: ["4 GiB", "6 GiB", "8 GiB", "13 GiB", "14 GiB", "14.5 GiB"]
       cpu_cores:
         description: VM CPU cores
         type: choice
@@ -325,7 +325,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      RAM_MB: ${{ inputs.ram_mb || '14848' }}
+      RAM_MB: ${{ inputs.ram_mb == '4 GiB' && '4096' || inputs.ram_mb == '6 GiB' && '6144' || inputs.ram_mb == '8 GiB' && '8192' || inputs.ram_mb == '13 GiB' && '13312' || inputs.ram_mb == '14 GiB' && '14336' || '14848' }}
       CPU_CORES: ${{ inputs.cpu_cores || '4' }}
       RESOLUTION: ${{ inputs.resolution || '1280x720' }}
       DISK_GB: ${{ inputs.disk_gb || '1024' }}
