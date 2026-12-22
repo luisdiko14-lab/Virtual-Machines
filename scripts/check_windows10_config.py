@@ -223,6 +223,74 @@ def validate_runtime_contracts(workflow: str) -> None:
     if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
         fail("UEFI boot must use OVMF code and persistent NVRAM variables")
 
+def validate_control_center() -> None:
+    """Validate the live control API, guest agent and dashboard wiring."""
+    server_path = ROOT / "windows-control-panel/server.py"
+    panel_path = ROOT / "windows-control-panel/index.html"
+    agent_path = ROOT / "windows-control-panel/WindowsVmTelemetry.ps1"
+    bootstrap_path = ROOT / "windows-control-panel/WindowsVmGuestBootstrap.ps1"
+    resolution_path = ROOT / "windows-control-panel/WindowsVmSetResolution.ps1"
+    try:
+        server = server_path.read_text(encoding="utf-8")
+        panel = panel_path.read_text(encoding="utf-8")
+        agent = agent_path.read_text(encoding="utf-8")
+        bootstrap = bootstrap_path.read_text(encoding="utf-8")
+        resolution = resolution_path.read_text(encoding="utf-8")
+    except Exception as exc:
+        fail(f"Control Center source file could not be read: {type(exc).__name__}: {exc}")
+        return
+    for label, token in {
+        "authenticated guest telemetry endpoint": "/api/guest-telemetry",
+        "guest agent endpoint": "/api/guest-agent.ps1",
+        "guest bootstrap endpoint": "/api/guest-bootstrap/",
+        "file upload endpoint": "/api/upload",
+        "file download endpoint": "/api/download/",
+        "guest file delivery": 'action == "deliver"',
+        "storage manager endpoint": "/api/storage",
+        "diagnostics endpoint": "/api/diagnostics",
+        "resolution action": 'action == "resolution"',
+        "QEMU reset action": '"system_reset"',
+        "QEMU ISO eject action": '"eject ide1-cd0"',
+        "event log": "EVENTS",
+        "QEMU disk inspection": "qemu-img",
+    }.items():
+        if token not in server:
+            fail(f"Control Center is missing {label}")
+    for label, token in {
+        "guest CPU telemetry": "cpu_percent",
+        "guest RAM telemetry": "ram_total",
+        "guest disk telemetry": "Get-CimInstance Win32_LogicalDisk",
+        "telemetry heartbeat": "Start-Sleep -Seconds 15",
+    }.items():
+        if token not in agent:
+            fail(f"Windows guest agent is missing {label}")
+    for label, token in {
+        "guest agent install": "WindowsVmTelemetry.ps1",
+        "startup persistence": "New-ScheduledTaskTrigger -AtStartup",
+        "guest agent start": "Start-ScheduledTask",
+    }.items():
+        if token not in bootstrap:
+            fail(f"Windows guest bootstrap is missing {label}")
+    if "ChangeDisplaySettings" not in resolution or "EnumDisplaySettings" not in resolution:
+        fail("Windows resolution helper must call the native display settings API")
+    for label, token in {
+        "guest CPU/RAM display": "guestcpu",
+        "upload progress": "upload-progress",
+        "send-to-Windows action": "deliverFile",
+        "automatic connection probe": "connectionProbe",
+        "storage display": "storage-status",
+        "diagnostic download": "windows-vm-diagnostics.json",
+        "activity timeline": "refreshEvents",
+        "resolution controls": "setResolution",
+    }.items():
+        if token not in panel:
+            fail(f"Control Center dashboard is missing {label}")
+    if "WINDOWS_VM_DISK_DIR" not in workflow:
+        fail("Control Center disk manager is not pointed at the current VM disk directory")
+    if 'python3 -m py_compile "$GITHUB_WORKSPACE/windows-control-panel/server.py"' not in workflow:
+        fail("Control Center server must be syntax-checked before launch")
+
+
 def main() -> None:
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
     # Isolate major validation groups so one malformed section cannot suppress
@@ -230,6 +298,7 @@ def main() -> None:
     for label, validator in (
         ("generated disk XML", validate_generated_disk_xml),
         ("runtime contracts", validate_runtime_contracts),
+        ("Control Center", validate_control_center),
     ):
         try:
             validator(workflow)
