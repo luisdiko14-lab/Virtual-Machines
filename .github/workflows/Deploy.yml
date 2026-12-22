@@ -47,8 +47,16 @@ on:
         type: choice
         default: "35"
         options: ["34", "35", "36"]
+      vnc_password:
+        description: "VNC password (exactly 8 characters; do not reuse an important password)"
+        required: true
+        type: string
+      linux_password:
+        description: "Linux vmadmin password (12+ characters; required only for Linux)"
+        required: false
+        type: string
       cloudflare_tunnel:
-        description: "Create a temporary public noVNC URL (protect it with the generated VNC password)"
+        description: "Create a temporary public noVNC URL"
         required: true
         type: boolean
         default: true
@@ -73,6 +81,8 @@ jobs:
       RUNTIME_MINUTES: ${{ inputs.runtime_minutes }}
       WINDOWS_ISO_URL: ${{ inputs.windows_iso_url }}
       ANDROID_API: ${{ inputs.android_api }}
+      VNC_PASSWORD_INPUT: ${{ inputs.vnc_password }}
+      LINUX_PASSWORD_INPUT: ${{ inputs.linux_password }}
       ENABLE_TUNNEL: ${{ inputs.cloudflare_tunnel }}
     steps:
       - name: "📥 Checkout"
@@ -98,32 +108,25 @@ jobs:
             echo "No /dev/kvm. QEMU will use software emulation (slower)."
           fi
 
-      - name: "🔐 Create temporary VM access credentials"
+      - name: "🔐 Validate and mask VM credentials"
         id: credentials
         shell: bash
         run: |
           set -Eeuo pipefail
-          VNC_PASSWORD="$(openssl rand -hex 4)"
-          LINUX_PASSWORD="$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-18)"
-          echo "::add-mask::$VNC_PASSWORD"
-          echo "::add-mask::$LINUX_PASSWORD"
-          echo "vnc_password=$VNC_PASSWORD" >> "$GITHUB_OUTPUT"
-          echo "linux_password=$LINUX_PASSWORD" >> "$GITHUB_OUTPUT"
-          mkdir -p access
-          {
-            echo "VM type: $VM_TYPE"
-            echo "VNC password: $VNC_PASSWORD"
-            if [[ "$VM_TYPE" == "linux" ]]; then
-              echo "Linux user: vmadmin"
-              echo "Linux password: $LINUX_PASSWORD"
-              echo "Linux root: sudo -i"
-            elif [[ "$VM_TYPE" == "android" ]]; then
-              echo "Android privilege: adb root (Google APIs system image)"
-            else
-              echo "Windows account setup is performed in the Windows installer."
-            fi
-          } > access/vm-access.txt
-          chmod 600 access/vm-access.txt
+          if [[ "${#VNC_PASSWORD_INPUT}" -ne 8 ]]; then
+            echo "::error::VNC password must be exactly 8 characters (VNC protocol limitation)."
+            exit 1
+          fi
+          if [[ "$VM_TYPE" == "linux" && "${#LINUX_PASSWORD_INPUT}" -lt 12 ]]; then
+            echo "::error::Linux password must be at least 12 characters."
+            exit 1
+          fi
+          echo "::add-mask::$VNC_PASSWORD_INPUT"
+          if [[ -n "$LINUX_PASSWORD_INPUT" ]]; then
+            echo "::add-mask::$LINUX_PASSWORD_INPUT"
+          fi
+          echo "vnc_password=$VNC_PASSWORD_INPUT" >> "$GITHUB_OUTPUT"
+          echo "linux_password=$LINUX_PASSWORD_INPUT" >> "$GITHUB_OUTPUT"
 
       - name: "🐧 Prepare Linux cloud image"
         if: ${{ inputs.vm_type == 'linux' }}
@@ -228,6 +231,10 @@ jobs:
           fi
           adb root
           adb wait-for-device
+          if ! adb shell id | grep -q 'uid=0(root)'; then
+            echo "::error::This Android system image did not grant ADB root."
+            exit 1
+          fi
           adb shell settings put global stay_on_while_plugged_in 7 || true
           SH
           chmod +x vm/start-android.sh
@@ -307,21 +314,13 @@ jobs:
               echo "VM_WEB_URL=$URL/vnc.html?autoconnect=true&resize=scale" >> "$GITHUB_ENV"
               echo "## 🌐 VM browser access" >> "$GITHUB_STEP_SUMMARY"
               echo "Open: $URL/vnc.html?autoconnect=true&resize=scale" >> "$GITHUB_STEP_SUMMARY"
-              echo "The VNC password is in the authenticated `vm-access` artifact." >> "$GITHUB_STEP_SUMMARY"
+              echo "Use the 8-character VNC password entered in the workflow dispatch form." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 2
           done
           echo "::warning::Cloudflare quick tunnel did not provide a URL. VM remains local to this runner."
           tail -n 30 /tmp/cloudflared.log || true
-
-      - name: "📦 Upload private VM access details"
-        uses: actions/upload-artifact@v4
-        with:
-          name: vm-access-${{ github.run_id }}
-          path: access/vm-access.txt
-          retention-days: 1
-          if-no-files-found: error
 
       - name: "🩺 VM diagnostics"
         shell: bash
