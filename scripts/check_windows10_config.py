@@ -225,12 +225,14 @@ def validate_runtime_contracts(workflow: str) -> None:
 
 def validate_control_center(workflow: str) -> None:
     """Validate the live control API, guest agent and dashboard wiring."""
+    helper_path = ROOT / "windows-control-panel/helper.py"
     server_path = ROOT / "windows-control-panel/server.py"
     panel_path = ROOT / "windows-control-panel/index.html"
     agent_path = ROOT / "windows-control-panel/WindowsVmTelemetry.ps1"
     bootstrap_path = ROOT / "windows-control-panel/WindowsVmGuestBootstrap.ps1"
     resolution_path = ROOT / "windows-control-panel/WindowsVmSetResolution.ps1"
     try:
+        helper = helper_path.read_text(encoding="utf-8")
         server = server_path.read_text(encoding="utf-8")
         panel = panel_path.read_text(encoding="utf-8")
         agent = agent_path.read_text(encoding="utf-8")
@@ -287,22 +289,41 @@ def validate_control_center(workflow: str) -> None:
             fail(f"Control Center dashboard is missing {label}")
     if "WINDOWS_VM_DISK_DIR" not in workflow:
         fail("Control Center disk manager is not pointed at the current VM disk directory")
-    if 'python3 -m py_compile "$GITHUB_WORKSPACE/windows-control-panel/server.py"' not in workflow:
-        fail("Control Center server must be syntax-checked before launch")
+    if 'python3 -m py_compile "$GITHUB_WORKSPACE/windows-control-panel/server.py" "$GITHUB_WORKSPACE/windows-control-panel/helper.py"' not in workflow:
+        fail("Control Center server and helper must be syntax-checked before launch")
 
     # Verify the actual implementation contracts, not just a few UI labels.
+    helper_contracts = {
+        "safe filename validation": "def safe_filename(",
+        "bounded Content-Length parsing": "def content_length(",
+        "bounded JSON object parsing": "def read_json(",
+        "thread-safe event recording": "def record_event(",
+        "bounded event snapshots": "def event_snapshot(",
+        "thread-safe guest state updates": "def set_guest_state(",
+        "guest telemetry freshness": "def guest_snapshot(",
+        "guest telemetry schema/range validation": "def validate_guest_payload(",
+        "bounded diagnostic log reading": "def tail_text(",
+        "human-readable byte formatting": "def human_bytes(",
+        "event history cap": "MAX_EVENTS = 100",
+        "telemetry JSON size policy": "MAX_JSON_BODY = 16 * 1024",
+    }
+    for label, token in helper_contracts.items():
+        if token not in helper:
+            fail(f"Control Center helper.py is missing {label}")
     server_contracts = {
         "API bearer authentication": 'self.headers.get("Authorization") == "Bearer " + TOKEN',
         "empty-token startup refusal": 'if not TOKEN: raise SystemExit',
-        "guest telemetry freshness timeout": 'time.time() - GUEST["updated"] < 45',
-        "guest telemetry payload size limit": 'length > 16384',
+        "helper module integration": "from helper import",
+        "thread-safe event integration": "record_event(EVENTS,",
+        "guest telemetry schema validation": "validate_guest_payload(read_json",
+        "safe upload filename handling": "safe_filename(",
+        "bounded JSON request parsing": "read_json(self.rfile",
+        "guest telemetry freshness helper": "guest_snapshot(GUEST)",
         "upload size limit": "MAX_UPLOAD = 64 * 1024 * 1024",
-        "upload filename allow-list": r"[A-Za-z0-9._ ()+-]{1,100}",
-        "upload content-length validation": "length > MAX_UPLOAD",
         "download path basename protection": 'Path(unquote(path[len("/api/download/"):])).name',
         "QEMU reset command": '"reset": "system_reset"',
         "Ctrl+Alt+Delete command": '"ctrlaltdel": "sendkey ctrl-alt-delete"',
-        "ISO eject command": '"eject": "eject ide1-cd0"',
+        "ISO eject command": '"eject ide1-cd0"',
         "guest download gateway": "http://10.0.2.2:8765/api/download/",
         "guest download authorization": "Authorization='Bearer ",
         "supported resolution allow-list": "(1280, 720), (1920, 1080)",
@@ -314,7 +335,6 @@ def validate_control_center(workflow: str) -> None:
         "diagnostic websockify log": '"/tmp/win-websockify.log"',
         "diagnostic tunnel log": '"/tmp/cloudflared-1.log"',
         "diagnostic Windows setup capture": '"/tmp/win-screen.txt"',
-        "event history cap": "EVENTS[-100:]",
         "upload activity event": '"kind": "upload"',
         "download activity event": '"kind": "download"',
         "command activity event": '"kind": "command"',
