@@ -402,8 +402,7 @@ jobs:
               pass
 
           # Use the hard runner/cgroup memory ceiling, not MemAvailable.
-          # MemAvailable changes with transient host activity and was causing
-          # a 14.5 GiB request to be silently reduced to the 13 GiB choice.
+          # Keep exactly 1 GiB for the Linux host and QEMU/browser services.
           ceilings = list(limits)
           if total_memory is not None:
               ceilings.append(total_memory)
@@ -413,20 +412,13 @@ jobs:
           effective_mb = min(ceilings) // mib
           reserve_mb = 1024  # exactly 1 GiB reserved for Ubuntu, QEMU and VM services
           safe_budget_mb = effective_mb - reserve_mb
-          supported = [4096, 6144, 8192, 13312, 14336, 14848, 15155]
-          safe_choices = [value for value in supported if value <= safe_budget_mb]
-          if not safe_choices:
+          if safe_budget_mb < 4096:
               raise SystemExit(
-                  f"Runner has about {effective_mb} MiB available; after reserving "
-                  f"{reserve_mb} MiB for Linux and VM services, even the 4096 MiB "
-                  "minimum VM setting is unsafe."
+                  f"Runner has {effective_mb} MiB total; after the 1024 MiB host reserve, "
+                  "even the 4096 MiB minimum VM setting is unsafe."
               )
 
           requested = int(os.environ["RAM_MB"])
-          if any(value <= requested for value in safe_choices):
-              effective_vm_mb = max(value for value in safe_choices if value <= requested)
-          else:
-              effective_vm_mb = min(safe_choices)
           if requested > safe_budget_mb:
               raise SystemExit(
                   f"Requested {requested} MiB ({requested / 1024:.1f} GiB) cannot be "
