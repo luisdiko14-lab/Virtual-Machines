@@ -166,7 +166,26 @@ class Handler(BaseHTTPRequestHandler):
                     "disk_total": disk.total, "disk_used": disk.used, "disk_free": disk.free,
                     "uptime_seconds": int(time.monotonic() - STARTED)})
             except Exception as e: return self.send_json(503, {"error": str(e)})
+        if not self.authorized():
+            return self.send_json(403, {"error": "Authentication required."})
         if path == "/api/events": return self.send_json(200, {"events": EVENTS[-100:]})
+        if path == "/api/files":
+            TRANSFER_DIR.mkdir(parents=True, exist_ok=True)
+            files = [{"name": p.name, "size": p.stat().st_size} for p in TRANSFER_DIR.iterdir() if p.is_file()]
+            return self.send_json(200, {"files": files, "max_upload_bytes": MAX_UPLOAD})
+        if path.startswith("/api/download/"):
+            name = Path(path[len("/api/download/"):]).name
+            target = TRANSFER_DIR / name
+            if not name or name in (".", "..") or not target.is_file():
+                return self.send_json(404, {"error": "File not found."})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="' + name.replace('"', "") + '"')
+            self.send_header("Content-Length", str(target.stat().st_size))
+            self.end_headers()
+            with target.open("rb") as source: shutil.copyfileobj(source, self.wfile)
+            EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "download", "detail": name})
+            return
         return self.send_json(404, {"error": "Not found"})
     def do_POST(self):
         if not self.authorized():
