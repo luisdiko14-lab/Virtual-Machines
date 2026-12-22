@@ -13,6 +13,7 @@ MAX_UPLOAD = 64 * 1024 * 1024
 DISK_DIR = Path(os.environ.get("WINDOWS_VM_DISK_DIR", "/tmp/win10"))
 EVENTS = []
 GUEST = {"updated": 0, "data": {}}
+LAST_CPU = None
 STARTED = time.monotonic()
 
 # QEMU HMP key names. Only printable characters in this table can be typed.
@@ -160,10 +161,21 @@ class Handler(BaseHTTPRequestHandler):
                         k, v = line.split(":", 1)
                         if v.strip().split() and v.strip().split()[0].isdigit(): mem[k] = int(v.strip().split()[0]) * 1024
                 disk = shutil.disk_usage("/")
+                global LAST_CPU
                 cpu = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
                 total = sum(map(int, cpu)); idle = int(cpu[3]) + (int(cpu[4]) if len(cpu) > 4 else 0)
+                cpu_percent = None
+                if LAST_CPU is not None:
+                    delta_total, delta_idle = total - LAST_CPU[0], idle - LAST_CPU[1]
+                    cpu_percent = round(100 * (1 - delta_idle / max(1, delta_total)), 1)
+                LAST_CPU = (total, idle)
+                network = {}
+                for line in Path("/proc/net/dev").read_text().splitlines()[2:]:
+                    if ":" in line:
+                        name, raw = line.split(":", 1); values = list(map(int, raw.split()))
+                        if name.strip() != "lo": network[name.strip()] = {"rx_bytes": values[0], "tx_bytes": values[8]}
                 return self.send_json(200, {"qemu": os.path.exists(MONITOR), "guest_input": os.path.exists(MONITOR),
-                    "cpu_percent": round(100 * (1 - idle / max(1, total)), 1),
+                    "cpu_percent": cpu_percent, "network": network,
                     "ram_total": mem.get("MemTotal", 0), "ram_available": mem.get("MemAvailable", 0),
                     "disk_total": disk.total, "disk_used": disk.used, "disk_free": disk.free,
                     "uptime_seconds": int(time.monotonic() - STARTED),
