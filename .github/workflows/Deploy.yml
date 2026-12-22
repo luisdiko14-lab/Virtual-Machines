@@ -136,7 +136,7 @@ jobs:
           curl -fL --retry 4 --retry-delay 3 \
             https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img \
             -o vm/ubuntu-cloud.img
-          qemu-img create -f qcow2 -F qcow2 -b ubuntu-cloud.img vm/linux.qcow2 "${DISK_GB}G"
+          qemu-img create -f qcow2 -F qcow2 -b vm/ubuntu-cloud.img vm/linux.qcow2 "${DISK_GB}G"
           HASH="$(openssl passwd -6 "$LINUX_PASSWORD")"
           cat > vm/user-data <<EOF
           #cloud-config
@@ -212,7 +212,7 @@ jobs:
           export DISPLAY=:99
           Xvfb :99 -screen 0 1280x800x24 -ac +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
           sleep 2
-          emulator -avd VM_Android -memory "$RAM_GB"000 -cores "$CPU_CORES" \
+          emulator -avd VM_Android -memory "$((RAM_GB * 1024))" -cores "$CPU_CORES" \
             -gpu swiftshader_indirect -no-snapshot -no-boot-anim -no-audio \
             -writable-system -camera-back none >/tmp/android-emulator.log 2>&1 &
           echo $! > /tmp/vm.pid
