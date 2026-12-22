@@ -69,6 +69,15 @@ def _monitor_command(sock, command):
     sock.sendall((command + "\n").encode("ascii"))
     return _read_monitor_prompt(sock)
 
+def monitor(command):
+    if not os.path.exists(MONITOR):
+        raise RuntimeError("QEMU monitor socket is unavailable.")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(8)
+        sock.connect(MONITOR)
+        _read_monitor_prompt(sock)
+        return _monitor_command(sock, command)
+
 
 def _send_key_sequence(sock, keys):
     """Queue key presses in one monitor write instead of round-tripping per key."""
