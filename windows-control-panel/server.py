@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Windows VM browser control panel. Sends keystrokes through QEMU's local monitor."""
-import json, os, re, socket, time, shutil
+import json, os, re, socket, time, shutil, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
