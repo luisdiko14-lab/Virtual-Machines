@@ -219,7 +219,7 @@ jobs:
             -gpu swiftshader_indirect -no-snapshot -no-boot-anim -no-audio \
             -writable-system -camera-back none >/tmp/android-emulator.log 2>&1 &
           echo $! > /tmp/vm.pid
-          adb wait-for-device
+          timeout 300 adb wait-for-device
           for i in $(seq 1 90); do
             state="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
             [[ "$state" == "1" ]] && break
@@ -252,15 +252,16 @@ jobs:
           fi
           COMMON=(-machine "q35,accel=$ACCEL" -cpu max -smp "$CPU_CORES" -m "${RAM_GB}G" \
             -vnc "127.0.0.1:1,password=on" -monitor "unix:/tmp/vm-monitor.sock,server,nowait" \
-            -device virtio-net-pci,netdev=net0 -netdev user,id=net0 \
-            -boot menu=on -display none -no-reboot)
+            -netdev user,id=net0 -boot menu=on -display none -no-reboot)
           if [[ "$VM_TYPE" == "linux" ]]; then
             qemu-system-x86_64 "${COMMON[@]}" \
+              -device virtio-net-pci,netdev=net0 \
               -drive file=vm/linux.qcow2,if=virtio,format=qcow2 \
               -drive file=vm/seed.iso,media=cdrom,readonly=on \
               -daemonize -pidfile /tmp/vm.pid -name vm-linux
           else
-            qemu-system-x86_64 "${COMMON[@]}" -cpu max \
+            qemu-system-x86_64 "${COMMON[@]}" \
+              -device e1000,netdev=net0 \
               -drive file=vm/windows.qcow2,if=ide,format=qcow2 \
               -cdrom vm/windows.iso -boot order=d \
               -daemonize -pidfile /tmp/vm.pid -name "$VM_TYPE"
