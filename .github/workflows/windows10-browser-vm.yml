@@ -15,11 +15,11 @@ on:
         default: "Pro"
         options: ["Pro"]
       ram_mb:
-        description: "Guest RAM. 14.5 GiB is passed to QEMU as exactly 14848 MiB."
+        description: "Guest RAM. Maximum selectable default is 14 GiB (14336 MiB) to preserve the runner host reserve."
         type: choice
         required: true
-        default: "14.5 GiB"
-        options: ["4 GiB", "6 GiB", "8 GiB", "13 GiB", "14 GiB", "14.5 GiB"]
+        default: "14 GiB"
+        options: ["4 GiB", "6 GiB", "8 GiB", "13 GiB", "14 GiB"]
       cpu_cores:
         description: VM CPU cores
         type: choice
@@ -153,7 +153,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      RAM_MB: ${{ inputs.ram_mb == '4 GiB' && '4096' || inputs.ram_mb == '6 GiB' && '6144' || inputs.ram_mb == '8 GiB' && '8192' || inputs.ram_mb == '13 GiB' && '13312' || inputs.ram_mb == '14 GiB' && '14336' || '14848' }}
+      RAM_MB: ${{ inputs.ram_mb == '4 GiB' && '4096' || inputs.ram_mb == '6 GiB' && '6144' || inputs.ram_mb == '8 GiB' && '8192' || inputs.ram_mb == '13 GiB' && '13312' || inputs.ram_mb == '14 GiB' && '14336' || '14336' }}
       CPU_CORES: ${{ inputs.cpu_cores || '4' }}
       RESOLUTION: ${{ inputs.resolution || '1280x720' }}
       DISK_GB: ${{ inputs.disk_gb || '1024' }}
@@ -177,7 +177,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336|14848)$ ]] || { echo "Invalid RAM setting"; exit 1; }
+          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
           [[ "$DISK_GB" =~ ^(40|64|100|135|1024)$ ]] || { echo "Invalid disk size"; exit 1; }
