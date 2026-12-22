@@ -1035,9 +1035,7 @@ jobs:
           echo "Windows Setup has not started yet. Open the link now; the guest will boot in the next step."
           echo "Anyone with this URL can control the VM. Treat it as a password."
           echo "Ubuntu runner, QEMU, VNC/noVNC, browser gateway, and Cloudflare tunnel are ready."
-          echo "Keeping the cloud desktop in its prepared state for 10 minutes before starting Windows Setup."
-          sleep 600
-          echo "10-minute cloud desktop preparation wait completed; Windows Setup may now start."
+          echo "Cloud desktop is ready; starting Windows Setup immediately."
           {
             echo "## Windows 10 live setup"
             echo
