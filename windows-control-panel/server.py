@@ -270,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/upload":
             name = Path(self.headers.get("X-File-Name", "")).name
             length = int(self.headers.get("Content-Length", "0"))
-            if not name or name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._ ()+-]{1,160}", name):
+            if not name or name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._ ()+-]{1,100}", name):
                 return self.send_json(400, {"error": "Invalid filename."})
             if length < 1 or length > MAX_UPLOAD:
                 return self.send_json(413, {"error": "Upload limit is 64 MiB."})
