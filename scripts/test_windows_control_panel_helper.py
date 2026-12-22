@@ -4,6 +4,7 @@ import io
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "windows-control-panel"))
@@ -58,9 +59,16 @@ class HelperTests(unittest.TestCase):
     def test_guest_state_freshness(self):
         state = {"updated": 0, "data": {}}
         helper.set_guest_state({"cpu_percent": 1}, state, 100)
-        data, age = helper.guest_snapshot(state, freshness_seconds=10**9)
-        self.assertEqual(data, {"cpu_percent": 1})
-        self.assertIsNotNone(age)
+        # Freeze the clock so this test checks freshness, not the real Unix time.
+        with patch.object(helper.time, "time", return_value=105):
+            data, age = helper.guest_snapshot(state, freshness_seconds=10)
+            self.assertEqual(data, {"cpu_percent": 1})
+            self.assertEqual(age, 5)
+
+        with patch.object(helper.time, "time", return_value=120):
+            data, age = helper.guest_snapshot(state, freshness_seconds=10)
+            self.assertIsNone(data)
+            self.assertEqual(age, 20)
 
     def test_human_bytes(self):
         self.assertEqual(helper.human_bytes(1024), "1.0 KiB")
