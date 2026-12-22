@@ -10,7 +10,7 @@ from typing import Any
 
 MAX_JSON_BODY = 16 * 1024
 MAX_EVENTS = 100
-_FILENAME = re.compile(r"[A-Za-z0-9._ ()+-]{1,100}\\Z")
+_FILENAME = re.compile(r"[A-Za-z0-9._ ()+-]{1,100}\Z")
 _LOCK = threading.RLock()
 
 def safe_filename(value: str) -> str:
@@ -82,7 +82,7 @@ def validate_guest_payload(data: dict[str, Any]) -> dict[str, Any]:
     for disk in disks:
         if not isinstance(disk, dict):
             raise ValueError("Invalid guest disk entry.")
-        name, total, free = disk.get("name", ""), disk.get("total_bytes"), disk.get("free_bytes")
+        name, total, free = disk.get("device", disk.get("name", "")), disk.get("size", disk.get("total_bytes")), disk.get("free", disk.get("free_bytes"))
         if not isinstance(name, str) or len(name) > 16:
             raise ValueError("Invalid guest disk name.")
         if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (total, free)) or free > total:
