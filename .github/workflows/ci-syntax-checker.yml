@@ -161,6 +161,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y tidy --silent
+      - name: Set up Node.js for inline script validation
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
       - name: Check every HTML file
         shell: bash
         run: |
@@ -184,6 +188,27 @@ jobs:
             fi
           done
           echo "HTML syntax passed (warnings are non-fatal) for ${#files[@]} file(s)."
+
+      - name: Validate inline JavaScript in HTML pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+
+          page = Path("windows-control-panel/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script\\b[^>]*>(.*?)</script\\s*>", page, flags=re.I | re.S)
+          if len(scripts) != 1:
+              raise SystemExit(f"Expected exactly one inline dashboard script; found {len(scripts)}")
+          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as script:
+              script.write(scripts[0])
+              script.flush()
+              subprocess.run(["node", "--check", script.name], check=True)
+          print("Windows VM Control Center inline JavaScript syntax passed.")
+          PY
 
   windows10:
     name: Windows 10 workflow and launcher consistency
