@@ -153,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             return self.wfile.write(body)
+        if path == "/api/status" and not self.authorized():
+            return self.send_json(403, {"error": "Authentication required."})
         if path == "/api/status":
             try:
                 mem = {}
