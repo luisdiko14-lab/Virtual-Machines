@@ -328,5 +328,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if not TOKEN: raise SystemExit("WINDOWS_PANEL_TOKEN is required.")
-    print("Windows Control Center listening on 127.0.0.1:8765", flush=True)
+    EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "boot", "detail": "Windows VM Control Center API started"})
+    print("Windows Control Center listening on 0.0.0.0:8765", flush=True)
     ThreadingHTTPServer(("0.0.0.0", 8765), Handler).serve_forever()
