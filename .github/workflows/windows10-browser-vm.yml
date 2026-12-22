@@ -1118,7 +1118,7 @@ jobs:
           export WINDOWS_VM_DISK_DIR="$RUNNER_TEMP/win10"
           echo "WINDOWS_PANEL_TOKEN=$WINDOWS_PANEL_TOKEN" >> "$GITHUB_ENV"
           echo "WINDOWS_VM_DISK_DIR=$WINDOWS_VM_DISK_DIR" >> "$GITHUB_ENV"
-          python3 -m py_compile "$GITHUB_WORKSPACE/windows-control-panel/server.py"
+          python3 -m py_compile "$GITHUB_WORKSPACE/windows-control-panel/server.py" "$GITHUB_WORKSPACE/windows-control-panel/helper.py"
           python3 "$GITHUB_WORKSPACE/windows-control-panel/server.py" >/tmp/windows-control.log 2>&1 &
           echo $! >/tmp/windows-control.pid
           for attempt in $(seq 1 20); do
