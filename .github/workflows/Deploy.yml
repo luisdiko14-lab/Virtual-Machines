@@ -1,194 +1,142 @@
-name: "🚀 Multi-OS VM Deployer"
+name: "🚀 Virtual Machines — Build, Package & Deploy"
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      operating_system:
-        description: "Guest operating system"
-        type: choice
-        required: true
-        default: linux
-        options: [windows10, windows11, linux, android]
-      iso_url:
-        description: "Direct HTTPS ISO URL (required for Windows and Android; optional for Linux)"
-        type: string
-        required: false
-      vm_ram:
-        description: "RAM in GB"
-        type: choice
-        required: true
-        default: "8"
-        options: ["2", "4", "6", "8", "10", "12"]
-      vm_cpus:
-        description: "Virtual CPU cores"
-        type: choice
-        required: true
-        default: "4"
-        options: ["1", "2", "3", "4"]
-      disk_size:
-        description: "Virtual disk size in GB"
-        type: choice
-        required: true
-        default: "64"
-        options: ["32", "40", "64", "80", "100", "128", "160", "200"]
-      runtime_minutes:
-        description: "Session duration in minutes"
-        type: choice
-        required: true
-        default: "120"
-        options: ["30", "60", "90", "120", "180", "240", "300"]
-      vnc_password:
-        description: "VNC password (6–8 alphanumeric characters)"
-        type: string
-        required: true
+  release:
+    types: [published]
 permissions:
-  contents: read
+  contents: write
+  pages: write
+  id-token: write
 concurrency:
-  group: multi-os-vm-${{ github.ref }}
+  group: virtual-machines-deploy-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  deploy-vm:
-    name: "🖥️ Boot ${{ inputs.operating_system }} VM"
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
+  package:
+    name: "📦 Build Windows app and package VM project"
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
-      - name: Validate configuration
-        shell: bash
-        env:
-          OS_TYPE: ${{ inputs.operating_system }}
-          ISO_URL: ${{ inputs.iso_url }}
-          RAM: ${{ inputs.vm_ram }}
-          CPUS: ${{ inputs.vm_cpus }}
-          DISK: ${{ inputs.disk_size }}
-          RUNTIME: ${{ inputs.runtime_minutes }}
-          VNC_PASSWORD: ${{ inputs.vnc_password }}
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Validate VM project files
+        shell: pwsh
         run: |
-          set -Eeuo pipefail
-          [[ "$RAM" =~ ^(2|4|6|8|10|12)$ ]] || { echo "::error::Invalid RAM"; exit 1; }
-          [[ "$CPUS" =~ ^[1-4]$ ]] || { echo "::error::Invalid CPU count"; exit 1; }
-          [[ "$DISK" =~ ^(32|40|64|80|100|128|160|200)$ ]] || { echo "::error::Invalid disk size"; exit 1; }
-          [[ "$RUNTIME" =~ ^(30|60|90|120|180|240|300)$ ]] || { echo "::error::Invalid runtime"; exit 1; }
-          [[ "$VNC_PASSWORD" =~ ^[A-Za-z0-9]{6,8}$ ]] || { echo "::error::VNC password must be 6–8 alphanumeric characters"; exit 1; }
-          if [[ "$OS_TYPE" != linux && -z "$ISO_URL" ]]; then echo "::error::Windows and Android need a direct ISO URL"; exit 1; fi
-          if [[ -n "$ISO_URL" && ! "$ISO_URL" =~ ^https:// ]]; then echo "::error::ISO URL must use HTTPS"; exit 1; fi
+          $ErrorActionPreference = "Stop"
+          $required = @("VirtualMachines/VirtualMachines.csproj","VirtualMachines/App.xaml","VirtualMachines/MainWindow.xaml","scripts/install.ps1")
+          foreach ($path in $required) { if (-not (Test-Path $path)) { throw "Missing required file: $path" } }
+          $workflowFiles = @(Get-ChildItem ".github/workflows" -File | Where-Object { $_.Extension -in ".yml",".yaml" })
+          if ($workflowFiles.Count -eq 0) { throw "No VM workflow definitions found." }
+          Write-Host "Found $($workflowFiles.Count) workflow definitions."
+      - name: Publish WPF manager self-contained x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet restore ".\VirtualMachines\VirtualMachines.csproj"
+          dotnet publish ".\VirtualMachines\VirtualMachines.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o ".\dist\VirtualMachines-win-x64"
+          if ($LASTEXITCODE -ne 0) { throw "WPF publish failed: $LASTEXITCODE" }
+          if (-not (Test-Path ".\dist\VirtualMachines-win-x64\VirtualMachines.exe")) { throw "VirtualMachines.exe was not produced." }
+      - name: Assemble VM source bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = Join-Path $PWD "dist\VM-Project"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $include = @(".github\workflows","VirtualMachines","scripts","tools","windows10-web-vm","android14-web-vm","android-control-panel","windows-control-panel","windows10.html","windows11.html","android23.html","adb.console.html","README.md","LICENSE","SECURITY.md")
+          foreach ($item in $include) {
+            if (Test-Path $item) { Copy-Item -Path $item -Destination $stage -Recurse -Force }
+            else { Write-Warning "Optional bundle path not found: $item" }
+          }
+          @("Virtual Machines project bundle","Built from commit: $env:GITHUB_SHA","Includes VM workflow definitions, VM web frontends, helper scripts and WPF manager source.","The Windows x64 executable is supplied in VirtualMachines-win-x64.zip.","VM images and user snapshots are not bundled.") | Set-Content -Path (Join-Path $stage "BUNDLE-INFO.txt") -Encoding utf8
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath ".\dist\Virtual-Machines-Project.zip" -CompressionLevel Optimal -Force
+          Compress-Archive -Path ".\dist\VirtualMachines-win-x64\*" -DestinationPath ".\dist\VirtualMachines-win-x64.zip" -CompressionLevel Optimal -Force
+      - name: Generate SHA256 checksums and manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $files = @(".\dist\Virtual-Machines-Project.zip",".\dist\VirtualMachines-win-x64.zip")
+          $lines = foreach ($file in $files) { $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($file))" }
+          $lines | Set-Content ".\dist\SHA256SUMS.txt" -Encoding ascii
+          @{ project="Virtual Machines"; commit=$env:GITHUB_SHA; version="0.1.0"; build_utc=(Get-Date).ToUniversalTime().ToString("o"); artifacts=@("Virtual-Machines-Project.zip","VirtualMachines-win-x64.zip","SHA256SUMS.txt") } | ConvertTo-Json -Depth 5 | Set-Content ".\dist\build-manifest.json" -Encoding utf8
+          Get-ChildItem ".\dist" -File | Format-Table Name,Length
+      - name: Upload release-ready packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: Virtual-Machines-Packages-${{ github.sha }}
+          path: |
+            dist/Virtual-Machines-Project.zip
+            dist/VirtualMachines-win-x64.zip
+            dist/SHA256SUMS.txt
+            dist/build-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
 
-      - name: Install QEMU and remote console
+  deploy-pages:
+    name: "🌐 Publish VM launcher pages"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Assemble safe static Pages site
         shell: bash
         run: |
           set -Eeuo pipefail
-          sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm novnc websockify socat curl ca-certificates
-          curl --fail --location --retry 5 --retry-all-errors https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
-          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
-          qemu-system-x86_64 --version
-
-      - name: Download OS ISO
-        shell: bash
-        env:
-          OS_TYPE: ${{ inputs.operating_system }}
-          ISO_URL: ${{ inputs.iso_url }}
-        run: |
-          set -Eeuo pipefail
-          if [[ "$OS_TYPE" == linux && -z "$ISO_URL" ]]; then ISO_URL="https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso"; fi
-          curl --fail --location --retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$RUNNER_TEMP/guest.iso"
-          test -s "$RUNNER_TEMP/guest.iso"
-          file "$RUNNER_TEMP/guest.iso"
-          echo "ISO size: $(du -h "$RUNNER_TEMP/guest.iso" | cut -f1)"
-
-      - name: Create virtual disk
-        shell: bash
-        env:
-          DISK: ${{ inputs.disk_size }}
-        run: |
-          set -Eeuo pipefail
-          qemu-img create -f qcow2 "$RUNNER_TEMP/guest.qcow2" "$DISK"G
-          qemu-img info "$RUNNER_TEMP/guest.qcow2"
-
-      - name: Boot VM with elevated QEMU privileges
-        shell: bash
-        env:
-          RAM: ${{ inputs.vm_ram }}
-          CPUS: ${{ inputs.vm_cpus }}
-          OS_TYPE: ${{ inputs.operating_system }}
-          VNC_PASSWORD: ${{ inputs.vnc_password }}
-        run: |
-          set -Eeuo pipefail
-          OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd
-          OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.fd
-          if [[ "$OS_TYPE" == windows11 && -f /usr/share/OVMF/OVMF_CODE_4M.secboot.fd ]]; then
-            OVMF=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
-            [[ -f /usr/share/OVMF/OVMF_VARS_4M.ms.fd ]] && OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
-          fi
-          [[ -f "$OVMF" ]] || OVMF=/usr/share/OVMF/OVMF_CODE.fd
-          [[ -f "$OVMF_VARS" ]] || OVMF_VARS=/usr/share/OVMF/OVMF_VARS.fd
-          [[ -f "$OVMF" && -f "$OVMF_VARS" ]] || { echo "::error::UEFI firmware or variable template not found"; find /usr/share -iname 'OVMF*.fd'; exit 1; }
-          cp "$OVMF_VARS" "$RUNNER_TEMP/OVMF_VARS.fd"
-          mkdir -p "$RUNNER_TEMP/swtpm"
-          swtpm socket --tpm2 --tpmstate dir="$RUNNER_TEMP/swtpm" --ctrl type=unixio,path="$RUNNER_TEMP/swtpm/swtpm-sock" --daemon
-          for i in {1..20}; do [[ -S "$RUNNER_TEMP/swtpm/swtpm-sock" ]] && break; sleep 1; done
-          [[ -S "$RUNNER_TEMP/swtpm/swtpm-sock" ]] || { echo "::error::Software TPM did not start"; exit 1; }
-          sudo qemu-system-x86_64 -name "GitHub-Actions-$OS_TYPE" -machine q35,smm=on -accel tcg,thread=multi -cpu max -smp "$CPUS" -m "$RAM"G \
-            -drive if=pflash,format=raw,readonly=on,file="$OVMF" \
-            -drive if=pflash,format=raw,file="$RUNNER_TEMP/OVMF_VARS.fd" \
-            -chardev socket,id=chrtpm,path="$RUNNER_TEMP/swtpm/swtpm-sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
-            -drive file="$RUNNER_TEMP/guest.qcow2",if=virtio,format=qcow2 \
-            -drive file="$RUNNER_TEMP/guest.iso",media=cdrom,readonly=on \
-            -boot order=d,menu=on -device virtio-vga -device virtio-net-pci,netdev=net0 \
-            -netdev user,id=net0 -device qemu-xhci -device usb-tablet \
-            -vnc 127.0.0.1:1,password=on -monitor unix:/tmp/deploy-qemu-monitor.sock,server,nowait -no-reboot -daemonize
-          for i in {1..20}; do [[ -S /tmp/deploy-qemu-monitor.sock ]] && break; sleep 1; done
-          [[ -S /tmp/deploy-qemu-monitor.sock ]] || { echo "::error::QEMU failed to start"; exit 1; }
-          printf 'change vnc password %s\n' "$VNC_PASSWORD" | sudo socat - UNIX-CONNECT:/tmp/deploy-qemu-monitor.sock
-          echo "QEMU runs elevated on the host. Guest root/admin access is controlled by the selected OS installer and ISO."
-
-      - name: Start noVNC and Cloudflare tunnel
+          mkdir -p dist/site
+          cat > dist/site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090d18"><title>Virtual Machines</title>
+          <style>:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#090d18;color:#edf3ff}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -20%,#18345d 0,transparent 55%),#090d18}main{max-width:980px;margin:auto;padding:64px 22px}h1{font-size:clamp(2.3rem,7vw,4.5rem);letter-spacing:-.06em;margin:0}p{color:#a9b9d4;line-height:1.65}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:34px}a{display:block;padding:22px;border:1px solid #263b5b;border-radius:18px;background:#101a2b;color:#eaf2ff;text-decoration:none;transition:.2s}a:hover{border-color:#55a8ff;transform:translateY(-2px)}small{display:block;color:#8ea6c7;margin-top:8px}footer{margin-top:42px;color:#7589a8;font-size:.85rem}</style></head>
+          <body><main><p>LUIS APPS INC. · CLOUD VM PROJECT</p><h1>Virtual Machines</h1><p>Browser VM launch pages and project resources. Start a VM from the GitHub Actions workflows in the repository.</p>
+          <section class="grid"><a href="windows10.html">Windows 10<small>Browser VM launcher</small></a><a href="windows11.html">Windows 11<small>Browser VM launcher</small></a><a href="android23.html">Android 2.3<small>Legacy Android VM launcher</small></a><a href="adb.console.html">ADB Console<small>Android device controls</small></a><a href="https://github.com/luisdiko14-lab/Virtual-Machines/actions">GitHub Actions<small>Run and manage VM workflows</small></a><a href="https://github.com/luisdiko14-lab/Virtual-Machines">Source repository<small>Workflows, source and documentation</small></a></section>
+          <footer>VM sessions are temporary. Treat public tunnel URLs as private access credentials.</footer></main></body></html>
+          HTML
+          cp windows10.html windows11.html android23.html adb.console.html dist/site/
+          touch dist/site/.nojekyll
+          test -s dist/site/index.html && test -s dist/site/windows10.html && test -s dist/site/windows11.html
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Report deployed URL
         shell: bash
         run: |
-          set -Eeuo pipefail
-          sudo websockify --web=/usr/share/novnc/ 6080 127.0.0.1:5901 >"$RUNNER_TEMP/websockify.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/websockify.pid"
-          for i in {1..30}; do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 2; done
-          curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null || { cat "$RUNNER_TEMP/websockify.log"; exit 1; }
-          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$RUNNER_TEMP/cloudflared.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/cloudflared.pid"
-          TUNNEL_URL=""
-          for i in {1..60}; do
-            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n1 || true)"
-            [[ -n "$TUNNEL_URL" ]] && break
-            sleep 2
-          done
-          if [[ -z "$TUNNEL_URL" ]]; then cat "$RUNNER_TEMP/cloudflared.log"; echo "::error::Cloudflare tunnel failed"; exit 1; fi
           {
-            echo "## 🖥️ VM is online"
-            echo "- **OS:** ${{ inputs.operating_system }}"
-            echo "- **Browser console:** $TUNNEL_URL/vnc.html"
-            echo "- **VNC password:** the password supplied in dispatch"
-            echo "- **RAM / CPU:** ${{ inputs.vm_ram }} GB / ${{ inputs.vm_cpus }} cores"
-            echo "- **Disk:** ${{ inputs.disk_size }} GB"
-            echo "- **Duration:** ${{ inputs.runtime_minutes }} minutes"
-            echo ""
-            echo "VM disk is temporary and is removed when the runner exits."
+            echo "## 🌐 Virtual Machines Pages deployment"
+            echo "Deployment URL: ${{ steps.deployment.outputs.page_url }}"
+            echo "Published launcher pages: Windows 10, Windows 11, Android 2.3 and ADB Console."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Browser console: $TUNNEL_URL/vnc.html"
 
-      - name: Keep VM online
-        shell: bash
+  publish-release-assets:
+    name: "🏷️ Attach packages to GitHub Release"
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    needs: package
+    steps:
+      - name: Download build packages
+        uses: actions/download-artifact@v4
+        with:
+          name: Virtual-Machines-Packages-${{ github.sha }}
+          path: release-assets
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/Virtual-Machines-Project.zip
+            release-assets/VirtualMachines-win-x64.zip
+            release-assets/SHA256SUMS.txt
+            release-assets/build-manifest.json
+          fail_on_unmatched_files: true
         env:
-          RUNTIME: ${{ inputs.runtime_minutes }}
-        run: |
-          set -Eeuo pipefail
-          for ((minute=1; minute<=RUNTIME; minute++)); do
-            pgrep -f 'qemu-system-x86_64.*GitHub-Actions' >/dev/null || { echo "::error::QEMU exited unexpectedly"; exit 1; }
-            sleep 60
-            if (( minute % 10 == 0 )); then echo "VM online: $minute/$RUNTIME minutes"; fi
-          done
-
-      - name: Cleanup VM and tunnel
-        if: always()
-        shell: bash
-        run: |
-          if [[ -S /tmp/deploy-qemu-monitor.sock ]]; then
-            printf 'quit\n' | sudo socat - UNIX-CONNECT:/tmp/deploy-qemu-monitor.sock || true
-          fi
-          if [[ -f "$RUNNER_TEMP/cloudflared.pid" ]]; then kill "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null || true; fi
-          if [[ -f "$RUNNER_TEMP/websockify.pid" ]]; then sudo kill "$(cat "$RUNNER_TEMP/websockify.pid")" 2>/dev/null || true; fi
-          sudo rm -f /tmp/deploy-qemu-monitor.sock
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
