@@ -5,20 +5,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 ADB = os.environ.get("ADB", "adb")
-BLOCKED = {
-    "android", "com.android.systemui", "com.android.settings",
-    "com.android.packageinstaller", "com.google.android.packageinstaller",
-    "com.android.permissioncontroller", "com.google.android.permissioncontroller",
-    "com.android.providers.settings", "com.android.providers.media",
-    "com.android.providers.telephony", "com.android.providers.contacts",
-    "com.android.providers.downloads", "com.android.shell",
-    "com.android.phone", "com.android.server.telecom",
-    "com.android.launcher3", "com.google.android.apps.nexuslauncher",
-    "com.google.android.setupwizard", "com.google.android.googlesdksetup",
-    "com.google.android.gms", "com.google.android.gsf",
-    "com.google.android.inputmethod.latin", "com.android.inputmethod.latin",
-}
-UNINSTALL_BLOCKED = BLOCKED | {"com.android.launcher3", "com.google.android.apps.nexuslauncher"}
 PKG_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
 
 def adb(*args, timeout=15, binary=False):
@@ -71,7 +57,7 @@ def packages(kind):
     result = sorted({line.split(":", 1)[1].strip() for line in output.splitlines()
                      if line.startswith("package:")})
     return [{"package": p, "label": p.rsplit(".", 1)[-1].replace("_", " ").title(),
-             "installed": p in installed, "protected": p in BLOCKED} for p in result]
+             "installed": p in installed} for p in result]
 
 def action(data):
     name = data.get("action")
@@ -156,7 +142,6 @@ def action(data):
         package = str(data.get("package", ""))
         if not PKG_RE.fullmatch(package): raise ValueError("Invalid package name")
         if name == "uninstall":
-            if package in UNINSTALL_BLOCKED: raise ValueError("This critical Android package is protected from removal")
             # Reversible per-user removal works for system apps too; the system image stays intact.
             result = adb("shell", "pm", "uninstall", "--user", "0", package, timeout=60)
             if "Success" not in result: raise RuntimeError(result.strip() or "Package Manager did not confirm removal")
@@ -165,7 +150,6 @@ def action(data):
     elif name == "force_stop":
         package = str(data.get("package", ""))
         if not PKG_RE.fullmatch(package): raise ValueError("Invalid package name")
-        if package in {"android", "com.android.systemui", "com.android.settings", "com.android.phone", "com.android.server.telecom"}: raise ValueError("This core Android service cannot be force-stopped from the panel")
         # Launchers are intentionally allowed; Android may automatically restart them.
         adb("shell", "am", "force-stop", package)
     elif name == "reboot":
