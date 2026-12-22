@@ -143,14 +143,24 @@ def type_text(value):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_): pass
+    def send_security_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+
     def send_json(self, code, data):
-        body = json.dumps(data).encode()
+        body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store, max-age=0")
+        self.send_security_headers()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
     def authorized(self):
         return bool(TOKEN) and self.headers.get("Authorization") == "Bearer " + TOKEN
     def do_GET(self):
@@ -161,7 +171,8 @@ class Handler(BaseHTTPRequestHandler):
             body = HTML.read_text(encoding="utf-8").replace("__PANEL_TOKEN__", TOKEN).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", "no-store, max-age=0")
+            self.send_security_headers()
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             return self.wfile.write(body)
@@ -244,15 +255,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"files": files, "max_upload_bytes": MAX_UPLOAD})
         if path.startswith("/api/download/"):
             name = Path(unquote(path[len("/api/download/"):])).name
+            try:
+                name = safe_filename(name)
+            except ValueError:
+                return self.send_json(400, {"error": "Invalid filename."})
             target = TRANSFER_DIR / name
-            if not name or name in (".", "..") or not target.is_file():
+            if target.is_symlink() or not target.is_file():
                 return self.send_json(404, {"error": "File not found."})
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Disposition", 'attachment; filename="' + name.replace('"', "") + '"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_security_headers()
+            self.send_header("Content-Disposition", 'attachment; filename="' + name + '"')
             self.send_header("Content-Length", str(target.stat().st_size))
             self.end_headers()
-            with target.open("rb") as source: shutil.copyfileobj(source, self.wfile)
+            try:
+                with target.open("rb") as source: shutil.copyfileobj(source, self.wfile)
+            except (BrokenPipeError, ConnectionResetError):
+                return
             record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "download", "detail": name})
             return
         return self.send_json(404, {"error": "Not found"})
@@ -273,11 +293,20 @@ class Handler(BaseHTTPRequestHandler):
             target = TRANSFER_DIR / name
             remaining = length
             try:
-                with target.open("wb") as output:
-                    while remaining:
-                        chunk = self.rfile.read(min(1024 * 1024, remaining))
-                        if not chunk: raise RuntimeError("Upload ended early.")
-                        output.write(chunk); remaining -= len(chunk)
+                if target.is_symlink():
+                    raise ValueError("Refusing to overwrite a symbolic link.")
+                temporary = target.with_name(target.name + ".upload-" + str(os.getpid()) + "-" + str(time.monotonic_ns()))
+                try:
+                    with temporary.open("xb") as output:
+                        while remaining:
+                            chunk = self.rfile.read(min(1024 * 1024, remaining))
+                            if not chunk: raise RuntimeError("Upload ended early.")
+                            output.write(chunk); remaining -= len(chunk)
+                        output.flush()
+                        os.fsync(output.fileno())
+                    os.replace(temporary, target)
+                finally:
+                    temporary.unlink(missing_ok=True)
                 record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "upload", "detail": name})
                 return self.send_json(200, {"ok": True, "name": name, "size": length})
             except Exception as e:
@@ -320,8 +349,15 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self.send_json(503, {"error": str(e)})
 
+class ControlCenterHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
 if __name__ == "__main__":
     if not TOKEN: raise SystemExit("WINDOWS_PANEL_TOKEN is required.")
+    TRANSFER_DIR.mkdir(parents=True, exist_ok=True)
     record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "boot", "detail": "Windows VM Control Center API started"})
     print("Windows Control Center listening on 0.0.0.0:8765", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", 8765), Handler).serve_forever()
+    ControlCenterHTTPServer(("0.0.0.0", 8765), Handler).serve_forever()
