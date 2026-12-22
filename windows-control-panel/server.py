@@ -4,6 +4,9 @@ import json, os, re, socket, time, shutil, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
+from helper import (MAX_JSON_BODY, content_length, event_snapshot, guest_snapshot,
+                    read_json, record_event, safe_filename, set_guest_state,
+                    tail_text, validate_guest_payload)
 
 TOKEN = os.environ.get("WINDOWS_PANEL_TOKEN", "")
 MONITOR = "/tmp/win-monitor.sock"
@@ -190,8 +193,8 @@ class Handler(BaseHTTPRequestHandler):
                     "ram_total": mem.get("MemTotal", 0), "ram_available": mem.get("MemAvailable", 0),
                     "disk_total": disk.total, "disk_used": disk.used, "disk_free": disk.free,
                     "uptime_seconds": int(time.monotonic() - STARTED),
-                    "guest": GUEST["data"] if time.time() - GUEST["updated"] < 45 else None,
-                    "guest_age_seconds": int(time.time() - GUEST["updated"]) if GUEST["updated"] else None})
+                    "guest": guest_snapshot(GUEST)[0],
+                    "guest_age_seconds": guest_snapshot(GUEST)[1]})
             except Exception as e: return self.send_json(503, {"error": str(e)})
         bootstrap_prefix = "/api/guest-bootstrap/"
         if self.path.startswith(bootstrap_prefix):
@@ -202,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body))); self.end_headers(); return self.wfile.write(body)
         if not self.authorized():
             return self.send_json(403, {"error": "Authentication required."})
-        if path == "/api/events": return self.send_json(200, {"events": EVENTS[-100:]})
+        if path == "/api/events": return self.send_json(200, {"events": event_snapshot(EVENTS)})
         if path == "/api/resolution.ps1":
             body = Path(__file__).with_name("WindowsVmSetResolution.ps1").read_bytes()
             self.send_response(200); self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -229,13 +232,11 @@ class Handler(BaseHTTPRequestHandler):
             usage = shutil.disk_usage("/")
             return self.send_json(200, {"qemu_blocks": blocks, "disk_files": disks, "runner_total_bytes": usage.total, "runner_used_bytes": usage.used, "runner_free_bytes": usage.free})
         if path == "/api/diagnostics":
-            report = {"created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "events": EVENTS[-100:], "logs": {}}
-            report["guest_telemetry"] = GUEST["data"]
-            report["guest_telemetry_age_seconds"] = int(time.time() - GUEST["updated"]) if GUEST["updated"] else None
+            report = {"created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "events": event_snapshot(EVENTS), "logs": {}}
+            report["guest_telemetry"], report["guest_telemetry_age_seconds"] = guest_snapshot(GUEST, freshness_seconds=10**9)
             report["network_interfaces"] = Path("/proc/net/dev").read_text(errors="replace")
             for name, file in {"qemu":"/tmp/win-qemu.log","websockify":"/tmp/win-websockify.log","control":"/tmp/windows-control.log","tunnel":"/tmp/cloudflared-1.log","windows_setup_text":"/tmp/win-screen.txt","nginx_error":"/var/log/nginx/error.log"}.items():
-                try: report["logs"][name] = Path(file).read_text(errors="replace")[-12000:]
-                except OSError as e: report["logs"][name] = str(e)
+                report["logs"][name] = tail_text(file)
             return self.send_json(200, report)
         if path == "/api/files":
             TRANSFER_DIR.mkdir(parents=True, exist_ok=True)
@@ -252,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(target.stat().st_size))
             self.end_headers()
             with target.open("rb") as source: shutil.copyfileobj(source, self.wfile)
-            EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "download", "detail": name})
+            record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "download", "detail": name})
             return
         return self.send_json(404, {"error": "Not found"})
     def do_POST(self):
@@ -261,19 +262,13 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/api/guest-telemetry":
             global GUEST
-            length = int(self.headers.get("Content-Length", "0"))
-            if length > 16384: return self.send_json(413, {"error": "Telemetry payload too large."})
-            try: data = json.loads(self.rfile.read(length) or b"{}")
-            except json.JSONDecodeError: return self.send_json(400, {"error": "Invalid telemetry JSON."})
-            GUEST = {"updated": time.time(), "data": data}
+            length = content_length(self.headers, MAX_JSON_BODY, allow_empty=True)
+            data = validate_guest_payload(read_json(self.rfile, length))
+            set_guest_state(data, GUEST, time.time())
             return self.send_json(200, {"ok": True})
         if path == "/api/upload":
-            name = Path(self.headers.get("X-File-Name", "")).name
-            length = int(self.headers.get("Content-Length", "0"))
-            if not name or name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._ ()+-]{1,100}", name):
-                return self.send_json(400, {"error": "Invalid filename."})
-            if length < 1 or length > MAX_UPLOAD:
-                return self.send_json(413, {"error": "Upload limit is 64 MiB."})
+            name = safe_filename(self.headers.get("X-File-Name", ""))
+            length = content_length(self.headers, MAX_UPLOAD)
             TRANSFER_DIR.mkdir(parents=True, exist_ok=True)
             target = TRANSFER_DIR / name
             remaining = length
@@ -291,9 +286,8 @@ class Handler(BaseHTTPRequestHandler):
         if path != "/api/command":
             return self.send_json(404, {"error": "Not found"})
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if length > 4096: return self.send_json(413, {"error": "Request too large"})
-            data = json.loads(self.rfile.read(length) or b"{}")
+            length = content_length(self.headers, 4096, allow_empty=True)
+            data = read_json(self.rfile, length, 4096)
             command = data.get("command", "")
             action = data.get("action")
             if action in ("reset", "ctrlaltdel", "eject"):
