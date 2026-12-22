@@ -784,6 +784,7 @@ jobs:
                 <RunSynchronous>
                   <RunSynchronousCommand wcm:action="add"><Order>1</Order><Description>Install VirtIO network driver</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\NetKVM\w10\amd64\netkvm.inf pnputil.exe /add-driver %D:\NetKVM\*.inf /subdirs /install"</Path></RunSynchronousCommand>
                   <RunSynchronousCommand wcm:action="add"><Order>2</Order><Description>Install QXL display driver when present on VirtIO media</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\qxldod (for /r %D:\qxldod %F in (*.inf) do pnputil.exe /add-driver %F /install)"</Path></RunSynchronousCommand>
+                  <RunSynchronousCommand wcm:action="add"><Order>3</Order><Description>Install VirtIO GPU WDDM display driver for the secondary virtual GPU</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\viogpu\Install\Win10\amd64\viogpudo.inf pnputil.exe /add-driver %D:\viogpu\Install\Win10\amd64\viogpudo.inf /install"</Path></RunSynchronousCommand>
                 </RunSynchronous>
               </component>
                               <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN10-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
