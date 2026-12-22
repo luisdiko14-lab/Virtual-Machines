@@ -49,7 +49,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $stage = Join-Path $PWD "dist\VM-Project"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          $include = @(".github\workflows","VirtualMachines","scripts","tools","windows10-web-vm","android14-web-vm","android-control-panel","windows-control-panel","windows10.html","windows11.html","android23.html","adb.console.html","README.md","LICENSE","SECURITY.md")
+          $include = @(".github\workflows","VirtualMachines","scripts","tools","NES-Cloud","windows10-web-vm","android14-web-vm","android-control-panel","windows-control-panel","windows10.html","windows11.html","android23.html","adb.console.html","server.py","launch.bat","ipupdate.sh","sleep.sh","README.md","LICENSE","SECURITY.md")
           foreach ($item in $include) {
             if (Test-Path $item) {
               $target = Join-Path $stage $item
