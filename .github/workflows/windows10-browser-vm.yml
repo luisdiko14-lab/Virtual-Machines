@@ -684,6 +684,8 @@ jobs:
                   <RunSynchronousCommand wcm:action="add"><Order>1</Order><Description>Install VirtIO network driver</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\NetKVM\w10\amd64\netkvm.inf pnputil.exe /add-driver %D:\NetKVM\*.inf /subdirs /install"</Path></RunSynchronousCommand>
                   <RunSynchronousCommand wcm:action="add"><Order>2</Order><Description>Install QXL display driver when present on VirtIO media</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\qxldod (for /r %D:\qxldod %F in (*.inf) do pnputil.exe /add-driver %F /install)"</Path></RunSynchronousCommand>
                   <RunSynchronousCommand wcm:action="add"><Order>3</Order><Description>Install VirtIO GPU WDDM display driver for the secondary virtual GPU</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\viogpu\Install\Win10\amd64\viogpudo.inf pnputil.exe /add-driver %D:\viogpu\Install\Win10\amd64\viogpudo.inf /install"</Path></RunSynchronousCommand>
+                  <RunSynchronousCommand wcm:action="add"><Order>4</Order><Description>Install VirtIO storage drivers</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\viostor pnputil.exe /add-driver %D:\viostor\*.inf /subdirs /install &amp; if exist %D:\vioscsi pnputil.exe /add-driver %D:\vioscsi\*.inf /subdirs /install"</Path></RunSynchronousCommand>
+                  <RunSynchronousCommand wcm:action="add"><Order>5</Order><Description>Install VirtIO balloon and serial drivers</Description><Path>cmd.exe /c "for %D in (D E F G H I J K) do @if exist %D:\Balloon pnputil.exe /add-driver %D:\Balloon\*.inf /subdirs /install &amp; if exist %D:\vioserial pnputil.exe /add-driver %D:\vioserial\*.inf /subdirs /install"</Path></RunSynchronousCommand>
                 </RunSynchronous>
               </component>
                               <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN10-CLOUD</ComputerName><TimeZone>UTC</TimeZone></component>
@@ -692,8 +694,8 @@ jobs:
               <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
               <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><ProtectYourPC>3</ProtectYourPC></OOBE>
-                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Password><Value></Value><PlainText>true</PlainText></Password><DisplayName>Cloud User</DisplayName><Group>Administrators</Group><Name>CloudUser</Name></LocalAccount></LocalAccounts></UserAccounts>
-                <AutoLogon><Password><Value></Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>99</LogonCount><Username>CloudUser</Username></AutoLogon>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Password><Value>123</Value><PlainText>true</PlainText></Password><DisplayName>User1</DisplayName><Group>Administrators</Group><Name>User1</Name></LocalAccount></LocalAccounts></UserAccounts>
+                <AutoLogon><Password><Value>123</Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>999</LogonCount><Username>User1</Username></AutoLogon>
                 $FIRST_LOGON_COMMANDS
               </component>
             </settings>
