@@ -169,6 +169,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return self.send_json(403, {"error": "Authentication required."})
         if path == "/api/events": return self.send_json(200, {"events": EVENTS[-100:]})
+        if path == "/api/storage":
+            try: blocks = monitor("info block")
+            except Exception as e: blocks = "QEMU monitor error: " + str(e)
+            return self.send_json(200, {"qemu_blocks": blocks, "runner_free_bytes": shutil.disk_usage("/").free})
+        if path == "/api/diagnostics":
+            report = {"created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "events": EVENTS[-100:], "logs": {}}
+            for name, file in {"qemu":"/tmp/win-qemu.log","websockify":"/tmp/win-websockify.log","control":"/tmp/windows-control.log"}.items():
+                try: report["logs"][name] = Path(file).read_text(errors="replace")[-12000:]
+                except OSError as e: report["logs"][name] = str(e)
+            return self.send_json(200, report)
         if path == "/api/files":
             TRANSFER_DIR.mkdir(parents=True, exist_ok=True)
             files = [{"name": p.name, "size": p.stat().st_size} for p in TRANSFER_DIR.iterdir() if p.is_file()]
