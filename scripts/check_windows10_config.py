@@ -223,7 +223,7 @@ def validate_runtime_contracts(workflow: str) -> None:
     if "OVMF_CODE_FD" not in workflow or "OVMF_VARS.fd" not in workflow:
         fail("UEFI boot must use OVMF code and persistent NVRAM variables")
 
-def validate_control_center() -> None:
+def validate_control_center(workflow: str) -> None:
     """Validate the live control API, guest agent and dashboard wiring."""
     server_path = ROOT / "windows-control-panel/server.py"
     panel_path = ROOT / "windows-control-panel/index.html"
