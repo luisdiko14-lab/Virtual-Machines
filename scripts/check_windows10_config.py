@@ -419,7 +419,7 @@ def validate_control_center(workflow: str) -> None:
             fail(f"Control Center dashboard is missing {label}")
     if "innerHTML=j.files.map" in panel:
         fail("Staged filenames must not be interpolated into innerHTML")
-    if "function refreshEvents(){" in panel:
+    if re.search(r"(?<!async )function\\s+refreshEvents\\s*\\(", panel):
         fail("Activity refresh must be async because it awaits the API")
 
 
