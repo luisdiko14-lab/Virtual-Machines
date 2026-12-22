@@ -10,6 +10,7 @@ MONITOR = "/tmp/win-monitor.sock"
 HTML = Path(__file__).with_name("index.html")
 TRANSFER_DIR = Path("/tmp/windows-vm-transfer")
 MAX_UPLOAD = 64 * 1024 * 1024
+DISK_DIR = Path(os.environ.get("WINDOWS_VM_DISK_DIR", "/tmp/win10"))
 EVENTS = []
 GUEST = {"updated": 0, "data": {}}
 STARTED = time.monotonic()
@@ -190,10 +191,26 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/storage":
             try: blocks = monitor("info block")
             except Exception as e: blocks = "QEMU monitor error: " + str(e)
-            return self.send_json(200, {"qemu_blocks": blocks, "runner_free_bytes": shutil.disk_usage("/").free})
+            disks = []
+            for name in ("windows10.qcow2", "windows10-data.qcow2"):
+                target = DISK_DIR / name
+                if target.is_file():
+                    item = {"name": name, "allocated_bytes": target.stat().st_size}
+                    try:
+                        info = subprocess.run(["qemu-img", "info", "--output=json", str(target)], capture_output=True, text=True, timeout=15, check=True)
+                        parsed = json.loads(info.stdout)
+                        item["virtual_bytes"] = parsed.get("virtual-size")
+                        item["format"] = parsed.get("format")
+                    except Exception as e: item["inspection_error"] = str(e)
+                    disks.append(item)
+            usage = shutil.disk_usage("/")
+            return self.send_json(200, {"qemu_blocks": blocks, "disk_files": disks, "runner_total_bytes": usage.total, "runner_used_bytes": usage.used, "runner_free_bytes": usage.free})
         if path == "/api/diagnostics":
             report = {"created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "events": EVENTS[-100:], "logs": {}}
-            for name, file in {"qemu":"/tmp/win-qemu.log","websockify":"/tmp/win-websockify.log","control":"/tmp/windows-control.log"}.items():
+            report["guest_telemetry"] = GUEST["data"]
+            report["guest_telemetry_age_seconds"] = int(time.time() - GUEST["updated"]) if GUEST["updated"] else None
+            report["network_interfaces"] = Path("/proc/net/dev").read_text(errors="replace")
+            for name, file in {"qemu":"/tmp/win-qemu.log","websockify":"/tmp/win-websockify.log","control":"/tmp/windows-control.log","tunnel":"/tmp/cloudflared-1.log","windows_setup_text":"/tmp/win-screen.txt","nginx_error":"/var/log/nginx/error.log"}.items():
                 try: report["logs"][name] = Path(file).read_text(errors="replace")[-12000:]
                 except OSError as e: report["logs"][name] = str(e)
             return self.send_json(200, report)
