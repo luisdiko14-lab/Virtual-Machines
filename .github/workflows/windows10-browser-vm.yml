@@ -1117,6 +1117,7 @@ jobs:
           export WINDOWS_PANEL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
           export WINDOWS_VM_DISK_DIR="$RUNNER_TEMP/win10"
           echo "WINDOWS_PANEL_TOKEN=$WINDOWS_PANEL_TOKEN" >> "$GITHUB_ENV"
+          echo "WINDOWS_VM_DISK_DIR=$WINDOWS_VM_DISK_DIR" >> "$GITHUB_ENV"
           python3 -m py_compile "$GITHUB_WORKSPACE/windows-control-panel/server.py"
           python3 "$GITHUB_WORKSPACE/windows-control-panel/server.py" >/tmp/windows-control.log 2>&1 &
           echo $! >/tmp/windows-control.pid
@@ -1339,6 +1340,10 @@ jobs:
             /tmp/win-qemu.log
             /tmp/win-websockify.log
             /tmp/windows-control.log
+            /tmp/cloudflared-1.log
+            /tmp/win-screen.txt
+            /tmp/win-screen.ppm
+            /var/log/nginx/error.log
             ${{ runner.temp }}/win10/autounattend.xml
             ${{ runner.temp }}/windows10-setup-error.ppm
             ${{ runner.temp }}/windows10-setup-error.txt
