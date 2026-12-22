@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Windows VM browser control panel. Sends keystrokes through QEMU's local monitor."""
-import json, os, re, socket, time
+import json, os, re, socket, time, shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -8,6 +8,10 @@ from urllib.parse import urlparse
 TOKEN = os.environ.get("WINDOWS_PANEL_TOKEN", "")
 MONITOR = "/tmp/win-monitor.sock"
 HTML = Path(__file__).with_name("index.html")
+TRANSFER_DIR = Path("/tmp/windows-vm-transfer")
+MAX_UPLOAD = 64 * 1024 * 1024
+EVENTS = []
+STARTED = time.monotonic()
 
 # QEMU HMP key names. Only printable characters in this table can be typed.
 KEYS = {
@@ -145,7 +149,22 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(body)
         if path == "/api/status":
-            return self.send_json(200, {"qemu": os.path.exists(MONITOR), "guest_input": os.path.exists(MONITOR)})
+            try:
+                mem = {}
+                for line in Path("/proc/meminfo").read_text().splitlines():
+                    if ":" in line:
+                        k, v = line.split(":", 1)
+                        if v.strip().split() and v.strip().split()[0].isdigit(): mem[k] = int(v.strip().split()[0]) * 1024
+                disk = shutil.disk_usage("/")
+                cpu = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+                total = sum(map(int, cpu)); idle = int(cpu[3]) + (int(cpu[4]) if len(cpu) > 4 else 0)
+                return self.send_json(200, {"qemu": os.path.exists(MONITOR), "guest_input": os.path.exists(MONITOR),
+                    "cpu_percent": round(100 * (1 - idle / max(1, total)), 1),
+                    "ram_total": mem.get("MemTotal", 0), "ram_available": mem.get("MemAvailable", 0),
+                    "disk_total": disk.total, "disk_used": disk.used, "disk_free": disk.free,
+                    "uptime_seconds": int(time.monotonic() - STARTED)})
+            except Exception as e: return self.send_json(503, {"error": str(e)})
+        if path == "/api/events": return self.send_json(200, {"events": EVENTS[-100:]})
         return self.send_json(404, {"error": "Not found"})
     def do_POST(self):
         if not self.authorized():
