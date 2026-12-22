@@ -1,578 +1,179 @@
-name: 🚀 Windows Deployer
-
+name: "🚀 Multi-OS VM Deployer"
 on:
-  push:
-    branches: ["main"]
-  pull_request:
-    branches: ["main"]
   workflow_dispatch:
-
+    inputs:
+      operating_system:
+        description: "Guest operating system"
+        type: choice
+        required: true
+        default: linux
+        options: [windows10, windows11, linux, android]
+      iso_url:
+        description: "Direct HTTPS ISO URL (required for Windows and Android; optional for Linux)"
+        type: string
+        required: false
+      vm_ram:
+        description: "RAM in GB"
+        type: choice
+        required: true
+        default: "8"
+        options: ["2", "4", "6", "8", "10", "12"]
+      vm_cpus:
+        description: "Virtual CPU cores"
+        type: choice
+        required: true
+        default: "4"
+        options: ["1", "2", "3", "4"]
+      disk_size:
+        description: "Virtual disk size in GB"
+        type: choice
+        required: true
+        default: "64"
+        options: ["32", "40", "64", "80", "100", "128", "160", "200"]
+      runtime_minutes:
+        description: "Session duration in minutes"
+        type: choice
+        required: true
+        default: "120"
+        options: ["30", "60", "90", "120", "180", "240", "300"]
+      vnc_password:
+        description: "VNC password (6–8 alphanumeric characters)"
+        type: string
+        required: true
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
 concurrency:
-  group: "mega-ultra-op"
+  group: multi-os-vm-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
-  # -----------------------------------------------------------
-  # PRECHECK: detect files & features, expose outputs for jobs
-  # -----------------------------------------------------------
-  precheck:
-    name: 🔍 Precheck & Feature Detect
+  deploy-vm:
+    name: "🖥️ Boot ${{ inputs.operating_system }} VM"
     runs-on: ubuntu-latest
-    outputs:
-      has_package_json: ${{ steps.set.outputs.has_package_json }}
-      has_requirements: ${{ steps.set.outputs.has_requirements }}
-      has_dockerfile: ${{ steps.set.outputs.has_dockerfile }}
-      has_playwright: ${{ steps.set.outputs.has_playwright }}
-      has_cypress: ${{ steps.set.outputs.has_cypress }}
-      has_lighthouse: ${{ steps.set.outputs.has_lighthouse }}
-      has_images: ${{ steps.set.outputs.has_images }}
+    timeout-minutes: 360
     steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
-
-      - name: 📁 Short file list
-        run: |
-          echo "Top-level files:"
-          ls -la | sed -n '1,200p'
-
-      - name: 🔎 Detect features and set outputs
-        id: set
-        run: |
-          # defaults
-          echo "has_package_json=false" >> $GITHUB_OUTPUT
-          echo "has_requirements=false" >> $GITHUB_OUTPUT
-          echo "has_dockerfile=false" >> $GITHUB_OUTPUT
-          echo "has_playwright=false" >> $GITHUB_OUTPUT
-          echo "has_cypress=false" >> $GITHUB_OUTPUT
-          echo "has_lighthouse=false" >> $GITHUB_OUTPUT
-          echo "has_images=false" >> $GITHUB_OUTPUT
-
-          if [ -f package.json ]; then
-            echo "has_package_json=true" >> $GITHUB_OUTPUT
-            echo "✅ package.json detected"
-          fi
-
-          if [ -f requirements.txt ]; then
-            echo "has_requirements=true" >> $GITHUB_OUTPUT
-            echo "✅ requirements.txt detected"
-          fi
-
-          if [ -f Dockerfile ]; then
-            echo "has_dockerfile=true" >> $GITHUB_OUTPUT
-            echo "✅ Dockerfile detected"
-          fi
-
-          if [ -f playwright.config.* ] || [ -f playwright.config.js ] || grep -q "playwright" package.json 2>/dev/null; then
-            echo "has_playwright=true" >> $GITHUB_OUTPUT
-            echo "✅ Playwright config detected"
-          fi
-
-          if grep -q "cypress" package.json 2>/dev/null || [ -d cypress ]; then
-            echo "has_cypress=true" >> $GITHUB_OUTPUT
-            echo "✅ Cypress detected"
-          fi
-
-          if grep -q "lhci" package.json 2>/dev/null || grep -q "lighthouse" package.json 2>/dev/null; then
-            echo "has_lighthouse=true" >> $GITHUB_OUTPUT
-            echo "✅ Lighthouse / LHCI detected"
-          fi
-
-          if ls **/*.{png,jpg,jpeg,webp,svg} 1> /dev/null 2>&1; then
-            echo "has_images=true" >> $GITHUB_OUTPUT
-            echo "✅ images detected"
-          fi
-
-  # -----------------------------------------------------------
-  # BUILD: Node matrix + Python support, caching, build script
-  # -----------------------------------------------------------
-  build:
-    name: 🔨 Build (Node Matrix + Python)
-    runs-on: ubuntu-latest
-    needs: precheck
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: ["16", "18", "20"]
-    steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
-
-      - name: 🟢 Setup Node ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: "npm"
-
-      - name: 🗄️ Cache npm
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ matrix.node-version }}-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-${{ matrix.node-version }}-
-
-      - name: 📦 Install npm dependencies (if present)
-        run: |
-          if [ "${{ needs.precheck.outputs.has_package_json }}" = "true" ]; then
-            if [ -f package-lock.json ]; then
-              npm ci --prefer-offline --no-audit --progress=false
-            else
-              npm install --no-audit --prefer-offline
-            fi
-          else
-            echo "ℹ️ No package.json — skipping npm install"
-          fi
-
-      - name: 🐍 Setup Python 3.x
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-
-      - name: 🗄️ Cache pip
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-
-      - name: 📦 Install Python packages (if present)
-        run: |
-          if [ "${{ needs.precheck.outputs.has_requirements }}" = "true" ]; then
-            python -m pip install --upgrade pip
-            pip install -r requirements.txt
-          else
-            echo "ℹ️ No requirements.txt — skipping pip install"
-          fi
-
-      - name: 🛠️ Run build script (if available)
-        run: |
-          if [ -f package.json ] && grep -q "\"build\"" package.json; then
-            echo "🛠️ Running npm run build"
-            npm run build
-          else
-            echo "ℹ️ No build script found"
-          fi
-
-      - name: 🔍 Save build artifacts list
-        run: |
-          echo "Top-level files after build:"
-          ls -la | sed -n '1,200p'
-
-  # -----------------------------------------------------------
-  # LINT: ESLint + Prettier (fast), plus optional Python linters
-  # -----------------------------------------------------------
-  lint:
-    name: 🧹 Lint & Format Checks
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
-
-      - name: 🟢 Setup Node 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: 📦 Install lint deps (if package.json present)
-        run: |
-          if [ "${{ needs.precheck.outputs.has_package_json }}" = "true" ]; then
-            if [ -f package-lock.json ]; then npm ci --prefer-offline --no-audit --progress=false; else npm install --no-audit --prefer-offline; fi
-          else
-            echo "ℹ️ No package.json — skipping npm install for lint"
-          fi
-
-      - name: 🧪 ESLint (if configured)
-        run: |
-          if [ -f .eslintrc.json ] || [ -f .eslintrc.js ] || grep -q "eslint" package.json 2>/dev/null; then
-            npx eslint . --max-warnings=0 || echo "⚠️ ESLint issues detected"
-          else
-            echo "ℹ️ ESLint not configured"
-          fi
-
-      - name: 🎨 Prettier check (if configured)
-        run: |
-          if grep -q "prettier" package.json 2>/dev/null || [ -f .prettierrc ] || [ -f .prettierrc.json ]; then
-            npx prettier --check "**/*.{js,ts,jsx,tsx,css,scss,html,json,md}" || echo "⚠️ Prettier issues"
-          else
-            echo "ℹ️ Prettier not configured"
-          fi
-
-      - name: 🐍 Python lint (flake8/ruff) if requirements exist
-        run: |
-          if [ "${{ needs.precheck.outputs.has_requirements }}" = "true" ]; then
-            python -m pip install flake8 ruff || true
-            if command -v ruff >/dev/null 2>&1; then
-              ruff .
-            else
-              flake8 . || echo "⚠️ flake8 issues"
-            fi
-          else
-            echo "ℹ️ No Python requirements — skipping Python lint"
-          fi
-
-  # -----------------------------------------------------------
-  # UNIT TESTS: JS and Python (non-fatal to keep pipeline flexible)
-  # -----------------------------------------------------------
-  unit_tests:
-    name: 🧪 Unit Tests (JS + Python)
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🔬 JS tests (if defined)
-        run: |
-          if [ -f package.json ] && grep -q "\"test\"" package.json; then
-            npm test || echo "⚠️ JS tests failed"
-          else
-            echo "ℹ️ No npm test script"
-          fi
-
-      - name: 🔬 Python tests (if tests folder)
-        run: |
-          if [ -d tests ]; then
-            python -m unittest discover -v tests || echo "⚠️ Python tests failed"
-          else
-            echo "ℹ️ No Python tests folder"
-          fi
-
-  # -----------------------------------------------------------
-  # SECURITY SCAN: npm audit + pip check + optional safety
-  # -----------------------------------------------------------
-  security:
-    name: 🔒 Security Scan
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🔎 npm audit (if package.json)
-        run: |
-          if [ "${{ needs.precheck.outputs.has_package_json }}" = "true" ]; then
-            npm audit --json > audit.json || true
-            echo "📝 npm audit saved to audit.json"
-          else
-            echo "ℹ️ No package.json — skipping npm audit"
-          fi
-
-      - name: 🐍 pip check & safety (if requirements)
-        run: |
-          if [ "${{ needs.precheck.outputs.has_requirements }}" = "true" ]; then
-            python -m pip install safety || true
-            pip check || echo "⚠️ pip dependency issues"
-            safety check --full-report || echo "⚠️ safety found issues (if any)"
-          else
-            echo "ℹ️ No requirements.txt — skipping pip security checks"
-          fi
-
-  # -----------------------------------------------------------
-  # E2E: Playwright / Cypress (optional, gated)
-  # -----------------------------------------------------------
-  e2e:
-    name: 🌐 E2E (Playwright / Cypress)
-    runs-on: ubuntu-latest
-    needs: [build, unit_tests]
-    strategy:
-      matrix:
-        browser: ["chromium", "firefox"]
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🟢 Setup Node 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: 🔎 Run Playwright tests (if detected)
-        if: ${{ needs.precheck.outputs.has_playwright == 'true' }}
-        run: |
-          npm i --no-audit @playwright/test || true
-          npx playwright install --with-deps || true
-          if [ -f package.json ] && grep -q "playwright" package.json 2>/dev/null; then
-            npx playwright test --project=${{ matrix.browser }} || echo "⚠️ Playwright tests failed"
-          else
-            echo "ℹ️ Playwright not configured"
-          fi
-
-      - name: 🔎 Run Cypress tests (if detected)
-        if: ${{ needs.precheck.outputs.has_cypress == 'true' }}
-        run: |
-          npm i --no-audit cypress || true
-          npx cypress run || echo "⚠️ Cypress tests failed"
-
-  # -----------------------------------------------------------
-  # PERFORMANCE: Lighthouse (guarded) + simple perf checks
-  # -----------------------------------------------------------
-  performance:
-    name: ⚡ Performance (Lighthouse / LHCI)
-    runs-on: ubuntu-latest
-    needs: [build]
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🟢 Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "18"
-
-      - name: 🚦 Run LHCI autorun (if configured)
-        run: |
-          if [ "${{ needs.precheck.outputs.has_lighthouse }}" = "true" ]; then
-            if [ -f package.json ] && grep -q "lhci" package.json 2>/dev/null; then
-              npx @lhci/cli@0.10 autorun || echo "⚠️ LHCI autorun failed"
-            else
-              echo "ℹ️ No LHCI script found in package.json — consider adding lhci config"
-            fi
-          else
-            echo "ℹ️ No Lighthouse/LHCI config detected — skipping"
-          fi
-
-      - name: 📝 Simple perf snapshot
-        run: |
-          echo "Snapshot: node $(node -v), npm $(npm -v)"
-
-  # -----------------------------------------------------------
-  # ACCESSIBILITY: pa11y / axe (guarded)
-  # -----------------------------------------------------------
-  accessibility:
-    name: ♿ Accessibility Checks
-    runs-on: ubuntu-latest
-    needs: [build]
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🧰 Install pa11y (if available)
-        run: |
-          if [ "${{ needs.precheck.outputs.has_package_json }}" = "true" ]; then
-            npm i --no-audit -D pa11y || true
-            npx pa11y http://localhost:8080 || echo "ℹ️ pa11y run skipped (requires local server)"
-          else
-            echo "ℹ️ No package.json — skipping pa11y"
-          fi
-
-  # -----------------------------------------------------------
-  # IMAGES: optimize images if images exist
-  # -----------------------------------------------------------
-  image_opt:
-    name: 🖼️ Image Optimization
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🛠️ Optimize images (if any)
-        run: |
-          if [ "${{ needs.precheck.outputs.has_images }}" = "true" ]; then
-            npm i --no-audit -D imagemin-cli imagemin-mozjpeg imagemin-pngquant || true
-            npx imagemin "**/*.{jpg,jpeg,png,webp}" --out-dir=optimized || echo "⚠️ imagemin failed or no images matched"
-            echo "Optimized images (if any) are in ./optimized"
-          else
-            echo "ℹ️ No images found — skipping image optimization"
-          fi
-
-  # -----------------------------------------------------------
-  # DOCKER: build image (if Dockerfile present)
-  # -----------------------------------------------------------
-  docker_build:
-    name: 🐳 Docker Build (if Dockerfile)
-    runs-on: ubuntu-latest
-    needs: build
-    if: ${{ needs.precheck.outputs.has_dockerfile == 'true' }}
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🐳 Build Docker image
-        run: |
-          IMAGE_NAME="repo-image:${GITHUB_SHA::8}"
-          docker build -t $IMAGE_NAME .
-          echo "Built $IMAGE_NAME"
-
-      - name: 🧾 Save image size
-        run: |
-          docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" | sed -n '1,50p'
-
-  # -----------------------------------------------------------
-  # CHANGELOG + RELEASE: basic changelog draft + create release (optional)
-  # -----------------------------------------------------------
-  release:
-    name: 📝 Changelog + GitHub Release (optional)
-    runs-on: ubuntu-latest
-    needs: [build]
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🧾 Generate simple changelog from git
-        id: changelog
-        run: |
-          echo "## Changelog (auto)" > CHANGELOG_AUTO.md
-          git --no-pager log --oneline -n 50 >> CHANGELOG_AUTO.md
-          echo "Changelog written to CHANGELOG_AUTO.md"
-          echo "changelog_path=CHANGELOG_AUTO.md" >> $GITHUB_OUTPUT
-
-      - name: 🚀 Create GitHub Release (if GITHUB_REF is a tag)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v1
-        with:
-          files: CHANGELOG_AUTO.md
+      - name: Validate configuration
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # -----------------------------------------------------------
-  # PACKAGE: prepare artifact and upload for Pages
-  # -----------------------------------------------------------
-  package:
-    name: 📦 Package & Upload Artifact for Pages
-    runs-on: ubuntu-latest
-    needs: [lint, unit_tests, image_opt]
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🧾 Detect build folder to upload
-        id: artifact
+          OS_TYPE: ${{ inputs.operating_system }}
+          ISO_URL: ${{ inputs.iso_url }}
+          RAM: ${{ inputs.vm_ram }}
+          CPUS: ${{ inputs.vm_cpus }}
+          DISK: ${{ inputs.disk_size }}
+          RUNTIME: ${{ inputs.runtime_minutes }}
+          VNC_PASSWORD: ${{ inputs.vnc_password }}
         run: |
-          if [ -d build ]; then
-            echo "path=build" >> $GITHUB_OUTPUT
-            echo "✅ Will upload build/"
-          else
-            echo "path=." >> $GITHUB_OUTPUT
-            echo "ℹ️ No build folder — will upload repo root"
-          fi
+          set -Eeuo pipefail
+          [[ "$RAM" =~ ^(2|4|6|8|10|12)$ ]] || { echo "::error::Invalid RAM"; exit 1; }
+          [[ "$CPUS" =~ ^[1-4]$ ]] || { echo "::error::Invalid CPU count"; exit 1; }
+          [[ "$DISK" =~ ^(32|40|64|80|100|128|160|200)$ ]] || { echo "::error::Invalid disk size"; exit 1; }
+          [[ "$RUNTIME" =~ ^(30|60|90|120|180|240|300)$ ]] || { echo "::error::Invalid runtime"; exit 1; }
+          [[ "$VNC_PASSWORD" =~ ^[A-Za-z0-9]{6,8}$ ]] || { echo "::error::VNC password must be 6–8 alphanumeric characters"; exit 1; }
+          if [[ "$OS_TYPE" != linux && -z "$ISO_URL" ]]; then echo "::error::Windows and Android need a direct ISO URL"; exit 1; fi
+          if [[ -n "$ISO_URL" && ! "$ISO_URL" =~ ^https:// ]]; then echo "::error::ISO URL must use HTTPS"; exit 1; fi
 
-      - name: 📤 Upload pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ${{ steps.artifact.outputs.path }}
-
-  # -----------------------------------------------------------
-  # DEPLOY: deploy-pages + verification
-  # -----------------------------------------------------------
-  deploy:
-    name: 🚀 Deploy to GitHub Pages
-    runs-on: ubuntu-latest
-    needs: package
-    environment:
-      name: github-pages
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🌍 Deploy site
-        id: deployment
-        uses: actions/deploy-pages@v4
-        
-
-      - name: ✅ Deployment verification
-        run: |
-         sleep 12
-          echo "Pages deploy action outcome: ${{ steps.deployment.outcome || 'unknown' }}"
-          echo "If deployment succeeded, your Pages site should be live."
-
-
-  # -----------------------------------------------------------
-  # FINAL: summary job to print quick report in logs
-  # -----------------------------------------------------------
-  final_report:
-    name: 📊 Final Summary
-    runs-on: ubuntu-latest
-    needs: [deploy, release]
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🧾 Print summary
-        run: echo "Finished"
-        
-  post_checkout:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: 📥 Checkout
-        uses: actions/checkout@v4
-
-      - name: 🧾 Print summary
-        run: echo "Finished"
-        
-
-  uploaded-packages:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Repository 📂
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 🟢
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Cache Dependencies ⚡
-        id: cache-npm
-        uses: actions/cache@v3
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-build-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-build-
-            ${{ runner.os }}-
-
-      - name: Install Dependencies 📦
-        run: |
-          if [ -f "package.json" ]; then
-          sleep 120
-            echo "✅ package.json detected. Starting installation..."
-            npm install
-          else
-            echo "❌ Error: package.json missing! alignment check failed."
-            exit 1
-          fi
+      - name: Install QEMU and remote console
         shell: bash
-
-        
-
-  checking-disk-specs:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Repository 📂
-        uses: actions/checkout@v4
-
-      - name: Initialize Environment 🚀
         run: |
-          if [ -f "package.json" ]; then
-            echo "✅ package.json detected. Preparing disk analysis..."
-          else
-            echo "❌ Error: package.json missing! Aborting."
-            exit 1
-          fi
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf novnc websockify socat curl ca-certificates
+          curl --fail --location --retry 5 --retry-all-errors https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          qemu-system-x86_64 --version
 
-      - name: Wait for System Calibration ⏳
-        run: |
-          echo "Processing hardware diagnostics... this will take 9102 seconds."
-          sleep 9102
-          echo "Calibration complete. Fetching disk specs now..."
-          sleep 5
+      - name: Download OS ISO
         shell: bash
-
-      - name: Display Disk Specs 💾
+        env:
+          OS_TYPE: ${{ inputs.operating_system }}
+          ISO_URL: ${{ inputs.iso_url }}
         run: |
-          echo "--- DISK UTILIZATION ---"
-          df -h | grep '^/dev/'
-          echo ""
-          echo "--- TOTAL STORAGE CAPACITY ---"
-          lsblk -io NAME,TYPE,SIZE,MOUNTPOINT
+          set -Eeuo pipefail
+          if [[ "$OS_TYPE" == linux && -z "$ISO_URL" ]]; then ISO_URL="https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso"; fi
+          curl --fail --location --retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 30 --max-time 1800 "$ISO_URL" -o "$RUNNER_TEMP/guest.iso"
+          test -s "$RUNNER_TEMP/guest.iso"
+          file "$RUNNER_TEMP/guest.iso"
+          echo "ISO size: $(du -h "$RUNNER_TEMP/guest.iso" | cut -f1)"
+
+      - name: Create virtual disk
         shell: bash
+        env:
+          DISK: ${{ inputs.disk_size }}
+        run: |
+          set -Eeuo pipefail
+          qemu-img create -f qcow2 "$RUNNER_TEMP/guest.qcow2" "$DISK"G
+          qemu-img info "$RUNNER_TEMP/guest.qcow2"
+
+      - name: Boot VM with elevated QEMU privileges
+        shell: bash
+        env:
+          RAM: ${{ inputs.vm_ram }}
+          CPUS: ${{ inputs.vm_cpus }}
+          OS_TYPE: ${{ inputs.operating_system }}
+          VNC_PASSWORD: ${{ inputs.vnc_password }}
+        run: |
+          set -Eeuo pipefail
+          OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd
+          [[ -f "$OVMF" ]] || OVMF=/usr/share/OVMF/OVMF_CODE.fd
+          [[ -f "$OVMF" ]] || { echo "::error::UEFI firmware not found"; find /usr/share -iname 'OVMF_CODE*.fd'; exit 1; }
+          sudo qemu-system-x86_64 -name "GitHub-Actions-$OS_TYPE" -machine q35 -accel tcg,thread=multi -cpu max -smp "$CPUS" -m "$RAM"G \
+            -drive if=pflash,format=raw,readonly=on,file="$OVMF" \
+            -drive file="$RUNNER_TEMP/guest.qcow2",if=virtio,format=qcow2 \
+            -drive file="$RUNNER_TEMP/guest.iso",media=cdrom,readonly=on \
+            -boot order=d,menu=on -device virtio-vga -device virtio-net-pci,netdev=net0 \
+            -netdev user,id=net0 -device qemu-xhci -device usb-tablet \
+            -vnc 127.0.0.1:1,password=on -monitor unix:/tmp/deploy-qemu-monitor.sock,server,nowait -no-reboot -daemonize
+          for i in {1..20}; do [[ -S /tmp/deploy-qemu-monitor.sock ]] && break; sleep 1; done
+          [[ -S /tmp/deploy-qemu-monitor.sock ]] || { echo "::error::QEMU failed to start"; exit 1; }
+          printf 'change vnc password %s\n' "$VNC_PASSWORD" | sudo socat - UNIX-CONNECT:/tmp/deploy-qemu-monitor.sock
+          echo "QEMU runs elevated on the host. Guest root/admin access is controlled by the selected OS installer and ISO."
+
+      - name: Start noVNC and Cloudflare tunnel
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo websockify --web=/usr/share/novnc/ 6080 127.0.0.1:5901 >"$RUNNER_TEMP/websockify.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/websockify.pid"
+          for i in {1..30}; do curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:6080/vnc.html >/dev/null || { cat "$RUNNER_TEMP/websockify.log"; exit 1; }
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:6080 >"$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          TUNNEL_URL=""
+          for i in {1..60}; do
+            TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n1 || true)"
+            [[ -n "$TUNNEL_URL" ]] && break
+            sleep 2
+          done
+          if [[ -z "$TUNNEL_URL" ]]; then cat "$RUNNER_TEMP/cloudflared.log"; echo "::error::Cloudflare tunnel failed"; exit 1; fi
+          {
+            echo "## 🖥️ VM is online"
+            echo "- **OS:** ${{ inputs.operating_system }}"
+            echo "- **Browser console:** $TUNNEL_URL/vnc.html"
+            echo "- **VNC password:** the password supplied in dispatch"
+            echo "- **RAM / CPU:** ${{ inputs.vm_ram }} GB / ${{ inputs.vm_cpus }} cores"
+            echo "- **Disk:** ${{ inputs.disk_size }} GB"
+            echo "- **Duration:** ${{ inputs.runtime_minutes }} minutes"
+            echo ""
+            echo "VM disk is temporary and is removed when the runner exits."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Browser console: $TUNNEL_URL/vnc.html"
+
+      - name: Keep VM online
+        shell: bash
+        env:
+          RUNTIME: ${{ inputs.runtime_minutes }}
+        run: |
+          set -Eeuo pipefail
+          for ((minute=1; minute<=RUNTIME; minute++)); do
+            pgrep -f 'qemu-system-x86_64.*GitHub-Actions' >/dev/null || { echo "::error::QEMU exited unexpectedly"; exit 1; }
+            sleep 60
+            if (( minute % 10 == 0 )); then echo "VM online: $minute/$RUNTIME minutes"; fi
+          done
+
+      - name: Cleanup VM and tunnel
+        if: always()
+        shell: bash
+        run: |
+          sudo pkill -f 'qemu-system-x86_64.*GitHub-Actions' || true
+          if [[ -f "$RUNNER_TEMP/cloudflared.pid" ]]; then kill "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null || true; fi
+          if [[ -f "$RUNNER_TEMP/websockify.pid" ]]; then sudo kill "$(cat "$RUNNER_TEMP/websockify.pid")" 2>/dev/null || true; fi
+          sudo rm -f /tmp/deploy-qemu-monitor.sock
