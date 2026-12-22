@@ -45,6 +45,8 @@ def read_json(stream: Any, length: int, maximum: int = MAX_JSON_BODY) -> dict[st
     raw = stream.read(length)
     if len(raw) != length:
         raise ValueError("Request body ended before Content-Length bytes were received.")
+    if not raw:
+        return {}
     try:
         value = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
