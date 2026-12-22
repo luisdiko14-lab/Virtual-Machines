@@ -169,7 +169,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return self.send_json(403, {"error": "Control token missing or invalid. Reload the panel."})
-        if urlparse(self.path).path != "/api/command":
+        path = urlparse(self.path).path
+        if path == "/api/upload":
+            name = Path(self.headers.get("X-File-Name", "")).name
+            length = int(self.headers.get("Content-Length", "0"))
+            if not name or name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._ ()+-]{1,160}", name):
+                return self.send_json(400, {"error": "Invalid filename."})
+            if length < 1 or length > MAX_UPLOAD:
+                return self.send_json(413, {"error": "Upload limit is 64 MiB."})
+            TRANSFER_DIR.mkdir(parents=True, exist_ok=True)
+            target = TRANSFER_DIR / name
+            remaining = length
+            try:
+                with target.open("wb") as output:
+                    while remaining:
+                        chunk = self.rfile.read(min(1024 * 1024, remaining))
+                        if not chunk: raise RuntimeError("Upload ended early.")
+                        output.write(chunk); remaining -= len(chunk)
+                EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "upload", "detail": name})
+                return self.send_json(200, {"ok": True, "name": name, "size": length})
+            except Exception as e:
+                target.unlink(missing_ok=True)
+                return self.send_json(500, {"error": str(e)})
+        if path != "/api/command":
             return self.send_json(404, {"error": "Not found"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
