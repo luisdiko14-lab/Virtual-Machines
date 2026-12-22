@@ -290,6 +290,103 @@ def validate_control_center(workflow: str) -> None:
     if 'python3 -m py_compile "$GITHUB_WORKSPACE/windows-control-panel/server.py"' not in workflow:
         fail("Control Center server must be syntax-checked before launch")
 
+    # Verify the actual implementation contracts, not just a few UI labels.
+    server_contracts = {
+        "API bearer authentication": 'self.headers.get("Authorization") == "Bearer " + TOKEN',
+        "empty-token startup refusal": 'if not TOKEN: raise SystemExit',
+        "guest telemetry freshness timeout": 'time.time() - GUEST["updated"] < 45',
+        "guest telemetry payload size limit": 'length > 16384',
+        "upload size limit": "MAX_UPLOAD = 64 * 1024 * 1024",
+        "upload filename allow-list": r"[A-Za-z0-9._ ()+-]{1,100}",
+        "upload content-length validation": "length > MAX_UPLOAD",
+        "download path basename protection": 'Path(unquote(path[len("/api/download/"):])).name',
+        "QEMU reset command": '"reset": "system_reset"',
+        "Ctrl+Alt+Delete command": '"ctrlaltdel": "sendkey ctrl-alt-delete"',
+        "ISO eject command": '"eject": "eject ide1-cd0"',
+        "guest download gateway": "http://10.0.2.2:8765/api/download/",
+        "guest download authorization": "Authorization='Bearer ",
+        "supported resolution allow-list": "(1280, 720), (1920, 1080)",
+        "guest monitoring bootstrap": "/api/guest-bootstrap/",
+        "guest agent download endpoint": "/api/guest-agent.ps1",
+        "storage QEMU block inspection": 'monitor("info block")',
+        "virtual disk inspection": '["qemu-img", "info", "--output=json"',
+        "diagnostic QEMU log": '"/tmp/win-qemu.log"',
+        "diagnostic websockify log": '"/tmp/win-websockify.log"',
+        "diagnostic tunnel log": '"/tmp/cloudflared-1.log"',
+        "diagnostic Windows setup capture": '"/tmp/win-screen.txt"',
+        "event history cap": "EVENTS[-100:]",
+        "upload activity event": '"kind": "upload"',
+        "download activity event": '"kind": "download"',
+        "command activity event": '"kind": "command"',
+        "control activity event": '"kind": "control"',
+        "control API bind address": '("0.0.0.0", 8765)',
+    }
+    for label, token in server_contracts.items():
+        if token not in server:
+            fail(f"Control Center server is missing or changed {label}")
+    for label, token in {
+        "guest CPU sampling": "Win32_Processor",
+        "guest OS memory sampling": "Win32_OperatingSystem",
+        "guest disk capacity sampling": "Win32_LogicalDisk",
+        "guest telemetry bearer token": 'Authorization="Bearer $token"',
+        "guest telemetry POST": "-Method Post",
+        "guest telemetry interval": "Start-Sleep -Seconds 15",
+        "guest telemetry uptime": "LastBootUpTime",
+    }.items():
+        if token not in agent:
+            fail(f"Windows guest telemetry agent is missing {label}")
+    for label, token in {
+        "guest agent stored under ProgramData": "$env:ProgramData",
+        "guest agent startup scheduled task": "New-ScheduledTaskTrigger -AtStartup",
+        "guest agent runs as SYSTEM": "-User 'SYSTEM'",
+        "guest agent elevated task": "-RunLevel Highest",
+        "guest agent immediate launch": "Start-ScheduledTask",
+    }.items():
+        if token not in bootstrap:
+            fail(f"Windows guest bootstrap is missing {label}")
+    for label, token in {
+        "resolution width argument": "$Width",
+        "resolution height argument": "$Height",
+        "native display mode enumeration": "EnumDisplaySettings",
+        "native display mode change": "ChangeDisplaySettings",
+    }.items():
+        if token not in resolution:
+            fail(f"Windows resolution helper is missing {label}")
+    for label, token in {
+        "runner CPU display": "s.cpu_percent",
+        "runner RAM display": "s.ram_total-s.ram_available",
+        "runner disk display": "s.disk_free",
+        "network RX/TX display": "x.rx_bytes",
+        "guest CPU display": "s.guest.cpu_percent",
+        "guest RAM display": "s.guest.ram_total-s.guest.ram_free",
+        "guest uptime display": "s.guest.uptime_seconds",
+        "upload progress events": "xhr.upload.onprogress",
+        "upload progress percentage": "e.loaded/e.total*100",
+        "download request": "fetch('/api/download/'+name",
+        "send file to Windows": "action:'deliver',name",
+        "automatic connection retry": "setTimeout(connectionProbe,2000)",
+        "connection latency display": "API latency",
+        "storage endpoint call": "getApi('/api/storage')",
+        "diagnostics endpoint call": "getApi('/api/diagnostics')",
+        "JSON diagnostics download": "windows-vm-diagnostics.json",
+        "activity endpoint call": "getApi('/api/events')",
+        "resolution request": "action:'resolution',width,height",
+        "high performance power plan": "action('performance')",
+        "balanced power plan": "action('balanced')",
+        "QEMU reset UI": "action('reset'",
+        "Ctrl+Alt+Delete UI": "action('ctrlaltdel')",
+        "ISO eject UI": "action('eject'",
+        "guest monitoring activation UI": "startGuestMonitor()",
+        "telemetry polling": "setInterval(refreshTelemetry,5000)",
+        "connection polling": "setInterval(connectionProbe,10000)",
+    }.items():
+        if token not in panel:
+            fail(f"Control Center dashboard is missing or changed {label}")
+    if "async async function" in panel:
+        fail("Control Center dashboard contains a duplicated async function keyword")
+    if "function downloadDiagnostics()" not in panel or "async function downloadDiagnostics()" not in panel:
+        fail("Control Center must define exactly one diagnostics download function")
+
 
 def main() -> None:
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
