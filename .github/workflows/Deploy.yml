@@ -76,7 +76,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf novnc websockify socat curl ca-certificates
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm novnc websockify socat curl ca-certificates
           curl --fail --location --retry 5 --retry-all-errors https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
           qemu-system-x86_64 --version
@@ -113,10 +113,23 @@ jobs:
         run: |
           set -Eeuo pipefail
           OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd
+          OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.fd
+          if [[ "$OS_TYPE" == windows11 && -f /usr/share/OVMF/OVMF_CODE_4M.secboot.fd ]]; then
+            OVMF=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+            [[ -f /usr/share/OVMF/OVMF_VARS_4M.ms.fd ]] && OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
+          fi
           [[ -f "$OVMF" ]] || OVMF=/usr/share/OVMF/OVMF_CODE.fd
-          [[ -f "$OVMF" ]] || { echo "::error::UEFI firmware not found"; find /usr/share -iname 'OVMF_CODE*.fd'; exit 1; }
-          sudo qemu-system-x86_64 -name "GitHub-Actions-$OS_TYPE" -machine q35 -accel tcg,thread=multi -cpu max -smp "$CPUS" -m "$RAM"G \
+          [[ -f "$OVMF_VARS" ]] || OVMF_VARS=/usr/share/OVMF/OVMF_VARS.fd
+          [[ -f "$OVMF" && -f "$OVMF_VARS" ]] || { echo "::error::UEFI firmware or variable template not found"; find /usr/share -iname 'OVMF*.fd'; exit 1; }
+          cp "$OVMF_VARS" "$RUNNER_TEMP/OVMF_VARS.fd"
+          mkdir -p "$RUNNER_TEMP/swtpm"
+          swtpm socket --tpm2 --tpmstate dir="$RUNNER_TEMP/swtpm" --ctrl type=unixio,path="$RUNNER_TEMP/swtpm/swtpm-sock" --daemon
+          for i in {1..20}; do [[ -S "$RUNNER_TEMP/swtpm/swtpm-sock" ]] && break; sleep 1; done
+          [[ -S "$RUNNER_TEMP/swtpm/swtpm-sock" ]] || { echo "::error::Software TPM did not start"; exit 1; }
+          sudo qemu-system-x86_64 -name "GitHub-Actions-$OS_TYPE" -machine q35,smm=on -accel tcg,thread=multi -cpu max -smp "$CPUS" -m "$RAM"G \
             -drive if=pflash,format=raw,readonly=on,file="$OVMF" \
+            -drive if=pflash,format=raw,file="$RUNNER_TEMP/OVMF_VARS.fd" \
+            -chardev socket,id=chrtpm,path="$RUNNER_TEMP/swtpm/swtpm-sock" -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
             -drive file="$RUNNER_TEMP/guest.qcow2",if=virtio,format=qcow2 \
             -drive file="$RUNNER_TEMP/guest.iso",media=cdrom,readonly=on \
             -boot order=d,menu=on -device virtio-vga -device virtio-net-pci,netdev=net0 \
