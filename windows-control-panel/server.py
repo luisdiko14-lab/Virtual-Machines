@@ -169,6 +169,13 @@ class Handler(BaseHTTPRequestHandler):
                     "guest": GUEST["data"] if time.time() - GUEST["updated"] < 45 else None,
                     "guest_age_seconds": int(time.time() - GUEST["updated"]) if GUEST["updated"] else None})
             except Exception as e: return self.send_json(503, {"error": str(e)})
+        bootstrap_prefix = "/api/guest-bootstrap/"
+        if self.path.startswith(bootstrap_prefix):
+            if self.path != bootstrap_prefix + TOKEN + ".ps1":
+                return self.send_json(403, {"error": "Invalid bootstrap token."})
+            body = Path(__file__).with_name("WindowsVmGuestBootstrap.ps1").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN).encode()
+            self.send_response(200); self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); return self.wfile.write(body)
         if not self.authorized():
             return self.send_json(403, {"error": "Authentication required."})
         if path == "/api/events": return self.send_json(200, {"events": EVENTS[-100:]})
@@ -266,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (width, height) not in ((1280, 720), (1920, 1080)): raise ValueError("Unsupported resolution.")
                 command = "Invoke-WebRequest -UseBasicParsing -Uri 'http://10.0.2.2:8765/api/resolution.ps1' -Headers @{Authorization='Bearer " + TOKEN + "'} -OutFile $env:TEMP\\vm-resolution.ps1; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\\vm-resolution.ps1 -Width " + str(width) + " -Height " + str(height)
             elif action == "guestmonitor":
-                command = "Invoke-WebRequest -UseBasicParsing -Uri 'http://10.0.2.2:8765/api/guest-agent.ps1' -Headers @{Authorization='Bearer " + TOKEN + "'} -OutFile $env:TEMP\\vm-agent.ps1; schtasks.exe /Create /SC ONSTART /TN WindowsVmTelemetry /TR 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\\vm-agent.ps1' /F; Start-Process powershell.exe -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File',($env:TEMP+'\\vm-agent.ps1')"
+                command = "iex (iwr -UseBasicParsing 'http://10.0.2.2:8765/api/guest-bootstrap/" + TOKEN + ".ps1').Content"
             elif action:
                 if action not in ACTIONS: raise ValueError("Unknown action.")
                 command = ACTIONS[action]
