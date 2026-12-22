@@ -165,7 +165,9 @@ class Handler(BaseHTTPRequestHandler):
                     "cpu_percent": round(100 * (1 - idle / max(1, total)), 1),
                     "ram_total": mem.get("MemTotal", 0), "ram_available": mem.get("MemAvailable", 0),
                     "disk_total": disk.total, "disk_used": disk.used, "disk_free": disk.free,
-                    "uptime_seconds": int(time.monotonic() - STARTED)})
+                    "uptime_seconds": int(time.monotonic() - STARTED),
+                    "guest": GUEST["data"] if time.time() - GUEST["updated"] < 45 else None,
+                    "guest_age_seconds": int(time.time() - GUEST["updated"]) if GUEST["updated"] else None})
             except Exception as e: return self.send_json(503, {"error": str(e)})
         if not self.authorized():
             return self.send_json(403, {"error": "Authentication required."})
@@ -251,7 +253,13 @@ class Handler(BaseHTTPRequestHandler):
                     _monitor_command(sock, monitor_command)
                 EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "control", "detail": action})
                 return self.send_json(200, {"ok": True, "message": action + " requested."})
-            if action:
+            if action == "deliver":
+                name = Path(str(data.get("name", ""))).name
+                if not name or not (TRANSFER_DIR / name).is_file(): raise ValueError("Choose a staged file.")
+                command = "Invoke-WebRequest -UseBasicParsing -Uri 'http://10.0.2.2:8765/api/download/" + name + "' -OutFile (Join-Path $env:USERPROFILE 'Downloads\\" + name + "')"
+            elif action == "guestmonitor":
+                command = "Invoke-WebRequest -UseBasicParsing -Uri 'http://10.0.2.2:8765/api/guest-agent.ps1' -OutFile $env:TEMP\\vm-agent.ps1; schtasks.exe /Create /SC MINUTE /MO 1 /TN WindowsVmTelemetry /TR 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\\vm-agent.ps1' /F; Start-Process powershell.exe -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File',($env:TEMP+'\\vm-agent.ps1')"
+            elif action:
                 if action not in ACTIONS: raise ValueError("Unknown action.")
                 command = ACTIONS[action]
             if not isinstance(command, str): raise ValueError("Command must be text.")
