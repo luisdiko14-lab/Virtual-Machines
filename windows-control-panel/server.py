@@ -36,6 +36,8 @@ ACTIONS = {
     "ipconfig": "ipconfig /all",
     "systeminfo": "Get-ComputerInfo | Format-List WindowsProductName,WindowsVersion,OsBuildNumber,CsName,CsProcessors,CsTotalPhysicalMemory",
     "disk": "Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize",
+    "performance": "powercfg.exe /setactive SCHEME_MIN",
+    "balanced": "powercfg.exe /setactive SCHEME_BALANCED",
 }
 
 def _read_monitor_prompt(sock, timeout=8):
@@ -199,6 +201,14 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length) or b"{}")
             command = data.get("command", "")
             action = data.get("action")
+            if action in ("reset", "ctrlaltdel", "eject"):
+                monitor_command = {"reset": "system_reset", "ctrlaltdel": "sendkey ctrl-alt-delete", "eject": "eject ide1-cd0"}[action]
+                if not os.path.exists(MONITOR): raise RuntimeError("QEMU monitor socket is not available.")
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(8); sock.connect(MONITOR); _read_monitor_prompt(sock)
+                    _monitor_command(sock, monitor_command)
+                EVENTS.append({"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "control", "detail": action})
+                return self.send_json(200, {"ok": True, "message": action + " requested."})
             if action:
                 if action not in ACTIONS: raise ValueError("Unknown action.")
                 command = ACTIONS[action]
