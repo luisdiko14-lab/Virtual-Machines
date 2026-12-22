@@ -171,7 +171,7 @@ def validate_runtime_contracts(workflow: str) -> None:
         "nginx syntax validation": "sudo nginx -t",
         "desktop OCR": "tesseract /tmp/win-screen.ppm stdout",
         "always-upload diagnostics": "if: always()",
-        "host RAM reserve": "reserve_mb = 1229",
+        "host RAM reserve": "reserve_mb = 1024",
         "total runner RAM check": 'line.startswith("MemTotal:")',
     }
     for label, token in required.items():
