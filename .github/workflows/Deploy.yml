@@ -51,8 +51,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           $include = @(".github\workflows","VirtualMachines","scripts","tools","windows10-web-vm","android14-web-vm","android-control-panel","windows-control-panel","windows10.html","windows11.html","android23.html","adb.console.html","README.md","LICENSE","SECURITY.md")
           foreach ($item in $include) {
-            if (Test-Path $item) { Copy-Item -Path $item -Destination $stage -Recurse -Force }
-            else { Write-Warning "Optional bundle path not found: $item" }
+            if (Test-Path $item) {
+              $target = Join-Path $stage $item
+              $parent = Split-Path -Parent $target
+              New-Item -ItemType Directory -Force -Path $parent | Out-Null
+              Copy-Item -Path $item -Destination $target -Recurse -Force
+            } else {
+              Write-Warning "Optional bundle path not found: $item"
+            }
           }
           @("Virtual Machines project bundle","Built from commit: $env:GITHUB_SHA","Includes VM workflow definitions, VM web frontends, helper scripts and WPF manager source.","The Windows x64 executable is supplied in VirtualMachines-win-x64.zip.","VM images and user snapshots are not bundled.") | Set-Content -Path (Join-Path $stage "BUNDLE-INFO.txt") -Encoding utf8
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath ".\dist\Virtual-Machines-Project.zip" -CompressionLevel Optimal -Force
