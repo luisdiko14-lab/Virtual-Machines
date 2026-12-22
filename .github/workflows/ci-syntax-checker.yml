@@ -200,7 +200,7 @@ jobs:
           import tempfile
 
           page = Path("windows-control-panel/index.html").read_text(encoding="utf-8")
-          scripts = re.findall(r"<script\\b[^>]*>(.*?)</script\\s*>", page, flags=re.I | re.S)
+          scripts = re.findall(r"<script\b[^>]*>(.*?)</script\s*>", page, flags=re.I | re.S)
           if len(scripts) != 1:
               raise SystemExit(f"Expected exactly one inline dashboard script; found {len(scripts)}")
           with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as script:
