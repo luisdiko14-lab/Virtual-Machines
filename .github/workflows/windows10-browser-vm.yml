@@ -15,11 +15,11 @@ on:
         default: "Pro"
         options: ["Pro"]
       ram_mb:
-        description: "VM memory; 14848 assigns 14.5 GiB (subject only to the runner hard memory limit)"
+        description: "VM memory in MiB; 14848 = exactly 14.5 GiB of guest RAM"
         type: choice
         required: true
-        default: "14 GB"
-        options: ["4096", "6144", "8192", "13312", "14 GB", "14848", "15155"]
+        default: "14848"
+        options: ["4096", "6144", "8192", "13312", "14336", "14848"]
       cpu_cores:
         description: VM CPU cores
         type: choice
@@ -325,7 +325,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      RAM_MB: ${{ inputs.ram_mb == '14 GB' && '14336' || inputs.ram_mb || '14336' }}
+      RAM_MB: ${{ inputs.ram_mb || '14848' }}
       CPU_CORES: ${{ inputs.cpu_cores || '4' }}
       RESOLUTION: ${{ inputs.resolution || '1280x720' }}
       DISK_GB: ${{ inputs.disk_gb || '1024' }}
@@ -349,7 +349,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336|14848|15155)$ ]] || { echo "Invalid RAM setting"; exit 1; }
+          [[ "$RAM_MB" =~ ^(4096|6144|8192|13312|14336|14848)$ ]] || { echo "Invalid RAM setting"; exit 1; }
           [[ "$CPU_CORES" =~ ^(1|2|4)$ ]] || { echo "Invalid CPU setting"; exit 1; }
           [[ "$RESOLUTION" =~ ^(1280x720|1920x1080)$ ]] || { echo "Invalid resolution"; exit 1; }
           [[ "$DISK_GB" =~ ^(40|64|100|135|1024)$ ]] || { echo "Invalid disk size"; exit 1; }
@@ -363,7 +363,7 @@ jobs:
           fi
           # GitHub-hosted runners expose host RAM through /proc/meminfo, which can
           # be larger than the memory actually assigned to the runner container.
-          # Use the cgroup limit/current usage when available, then retain 1.2 GiB
+          # Use the hard runner limit and retain exactly 1 GiB
           # for Ubuntu, QEMU overhead, VNC, audio, nginx, and the tunnel.
           RAM_MB="$(python3 - <<'PY'
           import os
@@ -411,7 +411,7 @@ jobs:
               raise SystemExit("Could not determine the runner's total memory limit safely.")
 
           effective_mb = min(ceilings) // mib
-          reserve_mb = 1229  # 1.2 GiB reserved for Ubuntu, QEMU and VM services
+          reserve_mb = 1024  # exactly 1 GiB reserved for Ubuntu, QEMU and VM services
           safe_budget_mb = effective_mb - reserve_mb
           supported = [4096, 6144, 8192, 13312, 14336, 14848, 15155]
           safe_choices = [value for value in supported if value <= safe_budget_mb]
@@ -427,20 +427,21 @@ jobs:
               effective_vm_mb = max(value for value in safe_choices if value <= requested)
           else:
               effective_vm_mb = min(safe_choices)
-          if effective_vm_mb != requested:
-              print(
-                  f"::warning::Requested VM RAM {requested} MiB exceeds safe runner "
-                  f"capacity. Automatically reducing it to {effective_vm_mb} MiB "
-                  f"(runner available: {effective_mb} MiB; reserved for host: "
-                  f"{reserve_mb} MiB).",
-                  file=sys.stderr,
+          if requested > safe_budget_mb:
+              raise SystemExit(
+                  f"Requested {requested} MiB ({requested / 1024:.1f} GiB) cannot be "
+                  f"allocated in full. Runner memory: {effective_mb} MiB; host reserve: "
+                  f"{reserve_mb} MiB; maximum safe VM memory: {safe_budget_mb} MiB. "
+                  "Choose a lower RAM option or use a larger runner."
               )
+          # Never silently downgrade the VM: QEMU -m must equal the dispatch value.
+          effective_vm_mb = requested
           print(effective_vm_mb)
           PY
           )"
           echo "RAM_MB=$RAM_MB" >> "$GITHUB_ENV"
           RAM_GIB=$(awk -v mb="$RAM_MB" 'BEGIN { printf "%.1f", mb/1024 }')
-          echo "Effective Windows VM RAM: ${RAM_GIB} GiB (${RAM_MB} MiB); runner host reserve: 1.2 GiB (1229 MiB)."
+          echo "Effective Windows VM RAM: ${RAM_GIB} GiB (${RAM_MB} MiB); runner host reserve: exactly 1.0 GiB (1024 MiB)."
           echo "Windows 10 Pro: ${RAM_GIB} GiB (${RAM_MB} MiB) RAM, $CPU_CORES vCPU, $RESOLUTION, ${DISK_GB}GB disk, ${SESSION_MINUTES} minutes"
           df -h /
 
@@ -1038,6 +1039,21 @@ jobs:
             rm -f "$WORK/windows10.iso"
           fi
           echo "QEMU Windows VM configured with its 256 MB virtual VGA adapter and Intel HD Audio device."
+          echo "Checking guest memory from the live QEMU monitor..."
+          MONITOR_MEMORY="$(printf "info memory_size_summary\n" | timeout 8 socat -T 3 - UNIX-CONNECT:/tmp/win-monitor.sock 2>/dev/null || true)"
+          printf "%s\n" "$MONITOR_MEMORY"
+          [[ -n "$MONITOR_MEMORY" ]] || { echo "::error::Could not query QEMU guest memory."; exit 1; }
+          RAM_GIB="$(awk -v mb="$RAM_MB" 'BEGIN { printf "%.1f", mb/1024 }')"
+          echo "QEMU launch memory: $RAM_MB MiB ($RAM_GIB GiB)."
+          {
+            echo "## Actual Windows VM memory"
+            echo
+            echo "- QEMU memory setting: **$RAM_MB MiB ($RAM_GIB GiB)**"
+            echo "- Host memory reserve: **1024 MiB (1 GiB)**"
+            echo
+            echo "QEMU memory monitor:"
+            printf "%s\n" "$MONITOR_MEMORY"
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "QEMU Windows VM and noVNC gateway are ready."
 
       - name: Expose live Windows setup through Cloudflare Quick Tunnel
