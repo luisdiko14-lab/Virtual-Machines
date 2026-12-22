@@ -8,6 +8,38 @@ header{position:sticky;top:0;z-index:2;background:#080d18e8;backdrop-filter:blur
 main{max-width:1100px;margin:auto;padding:25px 16px 55px}.hero{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-bottom:18px}.hero h1{font-size:clamp(25px,4vw,36px);margin:0}.muted{color:var(--muted)}.warning{border:1px solid #8b6136;background:#39271488;color:#ffd49c;border-radius:13px;padding:12px 14px;margin-bottom:18px;font-size:12px}
 .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}.card{background:linear-gradient(155deg,#15243b,#101827);border:1px solid var(--line);border-radius:17px;padding:17px;min-width:0;box-shadow:0 12px 35px #0002}.s4{grid-column:span 4}.s6{grid-column:span 6}.s12{grid-column:span 12}.card h2{font-size:14px;margin:0 0 14px}.stack{display:grid;gap:10px}.actions{display:flex;gap:8px;flex-wrap:wrap}.btn{border:1px solid #344d6d;background:#1b2b44;color:var(--text);padding:10px 13px;border-radius:10px;cursor:pointer;font-weight:650}.btn:hover{border-color:var(--blue)}.primary{background:linear-gradient(135deg,#2679e8,#6558dc);border:0}.danger{border-color:#a43e56;background:#4a1e30}input,textarea{width:100%;background:#0b1423;color:var(--text);border:1px solid #30445f;border-radius:10px;padding:11px;font:inherit}textarea{min-height:125px;resize:vertical;font-family:ui-monospace,monospace}.field{display:grid;gap:7px}.field label{font-size:12px;color:var(--muted)}.file-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px;border:1px solid var(--line);border-radius:12px;background:#0b1423}.file-meta{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.btn:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}.btn:disabled{opacity:.55;cursor:wait}.status{font-size:12px;color:var(--muted);min-height:20px;margin-top:10px;white-space:pre-wrap}.foot{text-align:center;color:var(--muted);font-size:11px;padding:25px}.pill{background:#1b3b58;color:#b4d9ff;border-radius:30px;padding:4px 9px;font-size:11px}
 @media(max-width:760px){.s4,.s6{grid-column:span 12}.hero{align-items:start;flex-direction:column}}
+/* Control Center visual refresh */
+:root{color-scheme:dark;scroll-behavior:smooth}
+body{background:radial-gradient(900px 520px at 8% -10%,#174a8050,transparent 62%),radial-gradient(700px 460px at 100% 10%,#5537a52b,transparent 60%),#080d18;letter-spacing:.01em}
+header{background:#080d18d9;border-bottom-color:#29415f;box-shadow:0 8px 35px #0003}
+.logo{background:linear-gradient(145deg,#31a4ff,#6254ef 68%,#9a58e8);box-shadow:0 0 0 5px #438cff12,0 10px 35px #397eff55}
+main{max-width:1240px;padding-top:30px}
+.hero{padding:18px 20px;border:1px solid #34557a88;border-radius:20px;background:linear-gradient(115deg,#142944d9,#171b35c9);box-shadow:inset 0 1px #ffffff0b,0 18px 45px #0002}
+.hero h1{letter-spacing:-.04em}
+.grid{gap:16px}
+.card{background:linear-gradient(150deg,#15253beF,#101827f2);border-color:#2a4261;box-shadow:inset 0 1px #ffffff0b,0 15px 38px #0002;transition:border-color .18s,transform .18s,box-shadow .18s}
+.card:hover{border-color:#4775a8;box-shadow:inset 0 1px #ffffff0b,0 18px 42px #0003}
+.card h2{font-size:14px;letter-spacing:.02em}
+.btn{transition:transform .15s,border-color .15s,background .15s,filter .15s}
+.btn:hover{filter:brightness(1.12);transform:translateY(-1px)}
+.btn:active{transform:translateY(0) scale(.985)}
+.primary{box-shadow:0 7px 22px #347eff30}
+.danger:hover{border-color:#e16a82;background:#61273c}
+input,textarea{border-color:#304967;background:#091321}
+input:hover,textarea:hover{border-color:#4c6e97}
+.file-row{border-color:#2b4260}
+progress{height:9px;border:0;border-radius:20px;overflow:hidden;background:#07111f}
+progress::-webkit-progress-bar{background:#07111f;border-radius:20px}
+progress::-webkit-progress-value{background:linear-gradient(90deg,#2f9dff,#7564ef);border-radius:20px}
+progress::-moz-progress-bar{background:linear-gradient(90deg,#2f9dff,#7564ef);border-radius:20px}
+.status{line-height:1.55}
+.pill{border:1px solid #3b6590;background:#163451;color:#c4e4ff}
+.warning{background:linear-gradient(110deg,#3a281b99,#3a1c2a66);border-color:#95683f}
+button:focus-visible{outline:2px solid #62d7ff;outline-offset:3px}
+::selection{background:#367de8;color:white}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#314b6d;border:2px solid #0b1422;border-radius:10px}
+@media(max-width:760px){header{padding:12px 14px}.brand small{max-width:220px}.hero{padding:16px}.card{padding:15px}.actions .btn{flex:1 1 auto}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 </style></head><body>
 <header><div class="brand"><div class="logo">⊞</div><div><b>Windows 10 VM Control Center</b><small>Direct keyboard command bridge · QEMU monitor</small></div></div><div class="live" id="session-indicator" role="status" aria-live="polite">● CONNECTING</div></header>
 <main><div class="warning" role="note">⚠ PUBLIC VM CONTROL — anyone who has your Cloudflare session URL can control this Windows desktop. Commands are typed into the guest's interactive PowerShell window; their output appears on the Windows desktop. Do not enter passwords or secrets.</div>
@@ -42,6 +74,9 @@ async function setResolution(width,height){if(!confirm('Change Windows display r
 async function refreshStorage(){try{const s=await getApi('/api/storage');document.getElementById('storage-status').textContent='Runner free: '+fmt(s.runner_free_bytes)+'\\nQEMU block devices:\\n'+s.qemu_blocks+'\\nDisk files:\\n'+JSON.stringify(s.disk_files,null,2)}catch(e){document.getElementById('storage-status').textContent='Storage error: '+e.message}}
 async function downloadDiagnostics(){try{const report=await getApi('/api/diagnostics');const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='windows-vm-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){say('Diagnostics error: '+e.message)}}
 let lastConnection=0;let reconnectTimer=null;async function connectionProbe(){const start=performance.now();try{await getApi('/api/status');const ms=Math.round(performance.now()-start);document.getElementById('connection-quality').textContent='Connection: online · API latency '+ms+' ms · '+(ms<250?'Excellent':ms<700?'Good':'Slow');lastConnection=Date.now();if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null}}catch(e){document.getElementById('connection-quality').textContent='Connection lost — retrying automatically…';if(!reconnectTimer)reconnectTimer=setTimeout(()=>{reconnectTimer=null;connectionProbe()},2500)}}
+// Keyboard convenience and clearer live feedback.
+document.getElementById('command').addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();runCommand()}});
+document.querySelectorAll('button').forEach(button=>button.addEventListener('click',()=>{button.blur()}));
 refreshTelemetry();refreshFiles();refreshEvents();setInterval(refreshTelemetry,5000);setInterval(refreshEvents,15000);refreshStorage();connectionProbe();setInterval(connectionProbe,10000);
 checkStatus();setInterval(checkStatus,10000);
 </script></body></html>
