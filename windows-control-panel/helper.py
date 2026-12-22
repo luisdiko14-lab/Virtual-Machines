@@ -2,6 +2,7 @@
 """Shared, bounded and thread-safe helpers for the Windows VM Control Center."""
 from __future__ import annotations
 import json
+import math
 import re
 import threading
 import time
@@ -15,27 +16,38 @@ _LOCK = threading.RLock()
 
 def safe_filename(value: str) -> str:
     """Validate a simple filename and reject path traversal."""
-    if not isinstance(value, str) or value != Path(value).name or value in ("", ".", "..") or not _FILENAME.fullmatch(value):
+    if (not isinstance(value, str) or value != Path(value).name or "/" in value or "\\" in value
+            or value in ("", ".", "..") or not _FILENAME.fullmatch(value)):
         raise ValueError("Invalid filename; use 1–100 safe ASCII characters.")
     return value
 
 def content_length(headers: Any, maximum: int, allow_empty: bool = False) -> int:
-    """Parse and bound an HTTP request body before reading it."""
-    try:
-        length = int(headers.get("Content-Length", ""))
-    except (TypeError, ValueError):
-        raise ValueError("A valid Content-Length header is required.") from None
+    """Parse a single decimal Content-Length and enforce a hard body limit."""
+    raw = headers.get("Content-Length", "")
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,12}", raw.strip()):
+        raise ValueError("A valid Content-Length header is required.")
+    length = int(raw)
     minimum = 0 if allow_empty else 1
     if length < minimum or length > maximum:
         raise ValueError("Request body size is outside the allowed limit.")
+    transfer_encoding = headers.get("Transfer-Encoding")
+    if transfer_encoding:
+        raise ValueError("Transfer-Encoding is not supported.")
     return length
 
+def _reject_json_constant(value: str) -> None:
+    raise ValueError("Non-finite JSON numbers are not accepted.")
+
 def read_json(stream: Any, length: int, maximum: int = MAX_JSON_BODY) -> dict[str, Any]:
-    if length < 0 or length > maximum:
+    """Read exactly the declared number of bytes and require a JSON object."""
+    if isinstance(length, bool) or not isinstance(length, int) or length < 0 or length > maximum:
         raise ValueError("JSON request body is too large.")
+    raw = stream.read(length)
+    if len(raw) != length:
+        raise ValueError("Request body ended before Content-Length bytes were received.")
     try:
-        value = json.loads(stream.read(length) or b"{}")
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        value = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
         raise ValueError("Invalid JSON request body.") from None
     if not isinstance(value, dict):
         raise ValueError("JSON request body must be an object.")
@@ -66,12 +78,14 @@ def validate_guest_payload(data: dict[str, Any]) -> dict[str, Any]:
     numeric = ("cpu_percent", "ram_total", "ram_free", "uptime_seconds")
     for key in numeric:
         value = data.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value < 0):
             raise ValueError("Invalid guest telemetry field: " + key)
-    if data["cpu_percent"] > 100 or data["ram_free"] > data["ram_total"]:
+    if (data["cpu_percent"] > 100 or data["ram_free"] > data["ram_total"]
+            or data["ram_total"] > 4 * 1024**4 or data["uptime_seconds"] > 20 * 365 * 86400):
         raise ValueError("Guest telemetry values are outside valid ranges.")
     computer = data.get("computer", "Windows")
-    if not isinstance(computer, str) or len(computer) > 80:
+    if not isinstance(computer, str) or len(computer) > 80 or any(ord(ch) < 32 for ch in computer):
         raise ValueError("Invalid guest computer name.")
     clean = {key: data[key] for key in numeric}
     clean["computer"] = computer
@@ -91,7 +105,10 @@ def validate_guest_payload(data: dict[str, Any]) -> dict[str, Any]:
     return clean
 
 def tail_text(path: str | Path, limit: int = 12000) -> str:
-    """Read only the final bounded section of a log file."""
+    """Read only the final bounded section of a log file (never an unbounded log)."""
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        limit = 12000
+    limit = min(max(limit, 0), 1024 * 1024)
     try:
         with Path(path).open("rb") as handle:
             handle.seek(0, 2)
@@ -102,7 +119,13 @@ def tail_text(path: str | Path, limit: int = 12000) -> str:
         return str(exc)
 
 def human_bytes(value: int | float) -> str:
-    value = max(0.0, float(value))
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        value = 0.0
+    if not math.isfinite(value):
+        value = 0.0
+    value = max(0.0, value)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if value < 1024 or unit == "TiB":
             return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
