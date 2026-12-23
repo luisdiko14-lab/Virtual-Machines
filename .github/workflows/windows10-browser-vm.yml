@@ -256,7 +256,8 @@ jobs:
                   print(
                       f"::warning::14.1 GiB (14438 MiB) exceeds this runner's safe "
                       f"budget of {safe_budget_mb} MiB. Automatically reducing VM RAM "
-                      "to 14 GiB (14336 MiB)."
+                      "to 14 GiB (14336 MiB).",
+                      file=sys.stderr,
                   )
               else:
                   raise SystemExit(
