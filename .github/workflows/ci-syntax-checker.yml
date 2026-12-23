@@ -72,6 +72,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import sys
+          import time
 
           excluded = {'.git', '.venv', 'venv', 'env', 'node_modules', '__pycache__', 'build', 'dist'}
           files = sorted(p for p in Path('.').rglob('*.py') if not any(part in excluded for part in p.parts))
@@ -88,7 +89,7 @@ jobs:
                   print(f'Python syntax error in {path}: {exc}', file=sys.stderr)
                   raise SystemExit(1)
           print(f'Python syntax passed for {len(files)} file(s).')
-          sleep 12
+          time.sleep(5.5)
           PY
 
   javascript:
