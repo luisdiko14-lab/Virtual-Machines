@@ -3,7 +3,7 @@
 import json, os, re, socket, time, shutil, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, quote
 from helper import (MAX_JSON_BODY, content_length, event_snapshot, guest_snapshot,
                     read_json, record_event, safe_filename, set_guest_state,
                     tail_text, validate_guest_payload)
@@ -328,9 +328,15 @@ class Handler(BaseHTTPRequestHandler):
                 record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "control", "detail": action})
                 return self.send_json(200, {"ok": True, "message": action + " requested."})
             if action == "deliver":
-                name = Path(str(data.get("name", ""))).name
-                if not name or not (TRANSFER_DIR / name).is_file(): raise ValueError("Choose a staged file.")
-                command = "Invoke-WebRequest -UseBasicParsing -Uri 'http://10.0.2.2:8765/api/download/" + name + "' -Headers @{Authorization='Bearer " + TOKEN + "'} -OutFile (Join-Path $env:USERPROFILE 'Downloads\\" + name + "')"
+                name = safe_filename(str(data.get("name", "")))
+                if not (TRANSFER_DIR / name).is_file():
+                    raise ValueError("Choose a staged file.")
+                public_url = os.environ.get("PUBLIC_WINDOWS_URL", "").strip().rstrip("/")
+                parsed_url = urlparse(public_url)
+                if parsed_url.scheme != "https" or not parsed_url.netloc or parsed_url.username or parsed_url.password or parsed_url.query or parsed_url.fragment:
+                    raise RuntimeError("The public Windows tunnel URL is missing or invalid; restart the workflow so the tunnel URL is available to the control panel.")
+                download_url = public_url + "/api/download/" + quote(name, safe="")
+                command = "Invoke-WebRequest -UseBasicParsing -Uri '" + download_url + "' -Headers @{Authorization='Bearer " + TOKEN + "'} -OutFile (Join-Path $env:USERPROFILE 'Downloads\\" + name + "')"
             elif action == "resolution":
                 width, height = int(data.get("width", 1280)), int(data.get("height", 720))
                 if (width, height) not in ((1280, 720), (1920, 1080)): raise ValueError("Unsupported resolution.")
