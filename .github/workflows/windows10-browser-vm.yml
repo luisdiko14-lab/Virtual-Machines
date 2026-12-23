@@ -247,15 +247,25 @@ jobs:
               )
 
           requested = int(os.environ["RAM_MB"])
-          if requested > safe_budget_mb:
-              raise SystemExit(
-                  f"Requested {requested} MiB ({requested / 1024:.1f} GiB) cannot be "
-                  f"allocated in full. Runner memory: {effective_mb} MiB; host reserve: "
-                  f"{reserve_mb} MiB; maximum safe VM memory: {safe_budget_mb} MiB. "
-                  "Choose a lower RAM option or use a larger runner."
-              )
-          # Never silently downgrade the VM: QEMU -m must equal the dispatch value.
           effective_vm_mb = requested
+          if requested > safe_budget_mb:
+              # On the standard free runner, automatically fall back from 14.1 GiB
+              # to 14 GiB only when the full 14 GiB allocation is safe.
+              if requested == 14438 and safe_budget_mb >= 14336:
+                  effective_vm_mb = 14336
+                  print(
+                      f"::warning::14.1 GiB (14438 MiB) exceeds this runner's safe "
+                      f"budget of {safe_budget_mb} MiB. Automatically reducing VM RAM "
+                      "to 14 GiB (14336 MiB)."
+                  )
+              else:
+                  raise SystemExit(
+                      f"Requested {requested} MiB ({requested / 1024:.1f} GiB) cannot be "
+                      f"allocated in full. Runner memory: {effective_mb} MiB; host reserve: "
+                      f"{reserve_mb} MiB; maximum safe VM memory: {safe_budget_mb} MiB. "
+                      "The automatic fallback is only 14 GiB; choose a lower RAM option "
+                      "or use a runner with more memory."
+                  )
           print(effective_vm_mb)
           PY
           )"
