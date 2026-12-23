@@ -248,7 +248,7 @@ def validate_control_center(workflow: str) -> None:
         "file upload endpoint": "/api/upload",
         "file download endpoint": "/api/download/",
         "guest file delivery": 'action in ("deliver", "deliver_hostonly")',
-        "reliable workstation lock action": "Start-Process -FilePath ($env:WINDIR+",
+        "reliable workstation lock action": "Start-Process -FilePath rundll32.exe -ArgumentList",
         "storage manager endpoint": "/api/storage",
         "diagnostics endpoint": "/api/diagnostics",
         "resolution action": 'action == "resolution"',
