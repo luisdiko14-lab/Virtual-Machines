@@ -252,7 +252,7 @@ def validate_control_center(workflow: str) -> None:
         "storage manager endpoint": "/api/storage",
         "diagnostics endpoint": "/api/diagnostics",
         "resolution action": 'action == "resolution"',
-        "approved app launcher": "APP_COMMANDS",
+        "approved app launcher": "APP_COMMANDS",\n        "Settings launcher uses executable path rather than a URI scheme": "C:\\\\Windows\\\\ImmersiveControlPanel\\\\SystemSettings.exe",
         "app launch action": 'action == "app"',
         "QEMU reset action": '"system_reset"',
         "QEMU ISO eject action": '"eject ide1-cd0"',
@@ -295,6 +295,10 @@ def validate_control_center(workflow: str) -> None:
         "folder picker": "webkitdirectory",
         "folder sync handler": "syncFolder()",
         "folder sync progress": "sync-progress",
+        "folder sync unique destination names": "String(i+1).padStart(4,'0')",
+        "folder sync bounded unique filenames": "100-prefix.length-ext.length",
+        "folder sync delivers renamed staged files": "name:entry.name",
+
     }.items():
         if token not in panel:
             fail(f"Control Center dashboard is missing {label}")
@@ -358,6 +362,12 @@ def validate_control_center(workflow: str) -> None:
     for label, token in server_contracts.items():
         if token not in server:
             fail(f"Control Center server is missing or changed {label}")
+    upload_handler = server.split('        if path == "/api/upload":', 1)[1].split('        if path != "/api/command":', 1)[0]
+    if "target.unlink(missing_ok=True)" in upload_handler:
+        fail("failed staged uploads must not delete an existing completed file")
+    if 'APP_COMMANDS = ' not in server or '"settings":"ms-settings:"' in server:
+        fail("Settings launcher must use the direct SystemSettings.exe path without a colon URI")
+
     for label, token in {
         "guest CPU sampling": "Win32_Processor",
         "guest OS memory sampling": "Win32_OperatingSystem",
