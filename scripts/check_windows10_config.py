@@ -252,6 +252,8 @@ def validate_control_center(workflow: str) -> None:
         "storage manager endpoint": "/api/storage",
         "diagnostics endpoint": "/api/diagnostics",
         "resolution action": 'action == "resolution"',
+        "approved app launcher": "APP_COMMANDS",
+        "app launch action": 'action == "app"',
         "QEMU reset action": '"system_reset"',
         "QEMU ISO eject action": '"eject ide1-cd0"',
         "event log": "EVENTS",
@@ -287,6 +289,12 @@ def validate_control_center(workflow: str) -> None:
         "diagnostic download": "windows-vm-diagnostics.json",
         "activity timeline": "refreshEvents",
         "resolution controls": "setResolution",
+        "Windows app launcher UI": "Windows App Launcher",
+        "app launcher handler": "launchApp(app)",
+        "folder sync UI": "Folder Sync to Windows",
+        "folder picker": "webkitdirectory",
+        "folder sync handler": "syncFolder()",
+        "folder sync progress": "sync-progress",
     }.items():
         if token not in panel:
             fail(f"Control Center dashboard is missing {label}")
