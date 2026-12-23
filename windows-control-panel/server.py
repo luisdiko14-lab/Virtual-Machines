@@ -45,7 +45,7 @@ ACTIONS = {
     "performance": "powercfg.exe /setactive SCHEME_MIN",
     "balanced": "powercfg.exe /setactive SCHEME_BALANCED",
 }
-APP_COMMANDS = {"notepad":"notepad.exe","calculator":"calc.exe","paint":"mspaint.exe","taskmgr":"taskmgr.exe","explorer":"explorer.exe","settings":"ms-settings:","cmd":"cmd.exe","powershell":"powershell.exe"}
+APP_COMMANDS = {"notepad":"notepad.exe","calculator":"calc.exe","paint":"mspaint.exe","taskmgr":"taskmgr.exe","explorer":"explorer.exe","settings":"C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe","cmd":"cmd.exe","powershell":"powershell.exe"}
 
 def _read_monitor_prompt(sock, timeout=8):
     """Read QEMU HMP output until its next prompt."""
@@ -311,7 +311,6 @@ class Handler(BaseHTTPRequestHandler):
                 record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "upload", "detail": name})
                 return self.send_json(200, {"ok": True, "name": name, "size": length})
             except Exception as e:
-                target.unlink(missing_ok=True)
                 return self.send_json(500, {"error": str(e)})
         if path != "/api/command":
             return self.send_json(404, {"error": "Not found"})
