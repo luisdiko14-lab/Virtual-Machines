@@ -327,6 +327,7 @@ def validate_control_center(workflow: str) -> None:
         "guest download gateway uses public tunnel": 'os.environ.get("PUBLIC_WINDOWS_URL", "")',
         "guest download URL validation": "parsed_url.scheme != \"https\"",
         "encoded guest download filename": "quote(name, safe=\"\")",
+        "guest URL avoids literal colon key": "'https'+[char]58+'//'",
         "guest download authorization": "Authorization='Bearer ",
         "supported resolution allow-list": "(1280, 720), (1920, 1080)",
         "guest monitoring bootstrap": "/api/guest-bootstrap/",
