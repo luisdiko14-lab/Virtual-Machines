@@ -36,7 +36,7 @@ KEYS = {
 ACTIONS = {
     "restart": "Restart-Computer -Force",
     "shutdown": "Stop-Computer -Force",
-    "lock": "Start-Process -FilePath ($env:WINDIR+'\\System32\\rundll32.exe') -ArgumentList 'user32.dll,LockWorkStation'",
+    "lock": "Start-Process -FilePath rundll32.exe -ArgumentList 'user32.dll,LockWorkStation'",
     "taskmgr": "Start-Process taskmgr.exe",
     "explorer": "Start-Process explorer.exe",
     "ipconfig": "ipconfig /all",
