@@ -335,8 +335,11 @@ class Handler(BaseHTTPRequestHandler):
                 parsed_url = urlparse(public_url)
                 if parsed_url.scheme != "https" or not parsed_url.netloc or parsed_url.username or parsed_url.password or parsed_url.query or parsed_url.fragment:
                     raise RuntimeError("The public Windows tunnel URL is missing or invalid; restart the workflow so the tunnel URL is available to the control panel.")
-                download_url = public_url + "/api/download/" + quote(name, safe="")
-                command = "Invoke-WebRequest -UseBasicParsing -Uri '" + download_url + "' -Headers @{Authorization='Bearer " + TOKEN + "'} -OutFile (Join-Path $env:USERPROFILE 'Downloads\\" + name + "')"
+                # Avoid typing a literal colon through QEMU's keyboard map:
+                # PowerShell constructs https: from the character code instead.
+                download_target = parsed_url.netloc + "/api/download/" + quote(name, safe="")
+                uri_expression = "('https'+[char]58+'//'+'" + download_target + "')"
+                command = "Invoke-WebRequest -UseBasicParsing -Uri " + uri_expression + " -Headers @{Authorization='Bearer " + TOKEN + "'} -OutFile (Join-Path $env:USERPROFILE 'Downloads\\" + name + "')"
             elif action == "resolution":
                 width, height = int(data.get("width", 1280)), int(data.get("height", 720))
                 if (width, height) not in ((1280, 720), (1920, 1080)): raise ValueError("Unsupported resolution.")
