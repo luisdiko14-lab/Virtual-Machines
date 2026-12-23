@@ -62,7 +62,33 @@ const TOKEN='__PANEL_TOKEN__';
 async function send(data){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),35000);try{const r=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},body:JSON.stringify(data),signal:controller.signal});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}catch(e){if(e.name==='AbortError')throw Error('The VM did not respond within 35 seconds. Check the VM connection and try again.');throw e}finally{clearTimeout(timer)}}
 function say(s){document.getElementById('result').textContent=s}
 async function launchApp(app){const out=document.getElementById('app-status');out.textContent='Launching '+app+'…';try{const r=await send({action:'app',app});out.textContent='✓ '+r.message}catch(e){out.textContent='⚠ '+e.message}}
-async function syncFolder(){const files=Array.from(document.getElementById('sync-folder').files||[]),out=document.getElementById('sync-status'),bar=document.getElementById('sync-progress');if(!files.length){out.textContent='Choose a folder first.';return}const total=files.reduce((n,f)=>n+f.size,0);if(total>64*1024*1024){out.textContent='Folder exceeds the 64 MiB total limit.';return}if(!files.every(f=>/^[A-Za-z0-9._ ()+-]{1,100}$/.test(f.name))){out.textContent='Unsupported filename; use simple ASCII filenames.';return}let done=0;bar.value=0;try{for(const f of files){const u=await fetch('/api/upload',{method:'POST',headers:{'Authorization':'Bearer '+TOKEN,'X-File-Name':f.name},body:f});const j=await u.json();if(!u.ok)throw Error(j.error||'Upload failed');done+=f.size;bar.value=Math.round(done/Math.max(1,total)*50);out.textContent='Staged '+f.name}for(const f of files){const r=await send({action:'deliver',name:f.name});done+=f.size;bar.value=50+Math.round((done-total)/Math.max(1,total)*50);out.textContent='Sending '+f.name+' to Windows'}bar.value=100;out.textContent='✓ '+files.length+' files copied into Windows Downloads. Folder structure is flattened.'}catch(e){out.textContent='⚠ '+e.message}}
+async function syncFolder(){
+ const files=Array.from(document.getElementById('sync-folder').files||[]),out=document.getElementById('sync-status'),bar=document.getElementById('sync-progress');
+ if(!files.length){out.textContent='Choose a folder first.';return}
+ const total=files.reduce((n,f)=>n+f.size,0);
+ if(total>64*1024*1024){out.textContent='Folder exceeds the 64 MiB total limit.';return}
+ const entries=files.map((file,index)=>{
+  const prefix='folder'+String(index+1).padStart(4,'0')+'_';
+  const dot=file.name.lastIndexOf('.'),ext=dot>0?file.name.slice(dot):'',stem=dot>0?file.name.slice(0,dot):file.name;
+  const room=100-prefix.length-ext.length;
+  if(room<1)throw Error('A filename extension is too long to create a safe unique destination name.');
+  return {file,name:prefix+stem.slice(0,room)+ext};
+ });
+ if(!entries.every(x=>/^[A-Za-z0-9._ ()+-]{1,100}$/.test(x.name))){out.textContent='Unsupported filename; use simple ASCII filenames.';return}
+ let staged=0,delivered=0;bar.value=0;
+ try{
+  for(const entry of entries){
+   const u=await fetch('/api/upload',{method:'POST',headers:{'Authorization':'Bearer '+TOKEN,'X-File-Name':entry.name},body:entry.file});
+   const j=await u.json();if(!u.ok)throw Error(j.error||'Upload failed');
+   staged+=entry.file.size;bar.value=Math.round(staged/Math.max(1,total)*50);out.textContent='Staged '+entry.name;
+  }
+  for(const entry of entries){
+   const r=await send({action:'deliver',name:entry.name});
+   delivered+=entry.file.size;bar.value=50+Math.round(delivered/Math.max(1,total)*50);out.textContent='Sending '+entry.name+' to Windows';
+  }
+  bar.value=100;out.textContent='✓ '+entries.length+' files copied into Windows Downloads with unique names. Folder structure is flattened.';
+ }catch(e){out.textContent='⚠ '+e.message}
+}
 async function runCommand(){const command=document.getElementById('command').value.trim();if(!command)return say('Enter a PowerShell command first.');say('Sending command to Windows…');try{const r=await send({command});say('✓ '+r.message)}catch(e){say('⚠ '+e.message)}}
 async function action(name,confirmText){if(confirmText&&!confirm(confirmText))return;say('Sending '+name+' to Windows…');try{const r=await send({action:name});say('✓ '+r.message)}catch(e){say('⚠ '+e.message)}}
 async function checkStatus(){try{const r=await getApi('/api/status');document.getElementById('monitor').textContent=r.qemu?'Connected':'Unavailable';const badge=document.getElementById('session-indicator');badge.textContent=r.qemu?'● VM ONLINE':'● VM OFFLINE';badge.style.color=r.qemu?'var(--green)':'var(--red)'}catch(e){document.getElementById('monitor').textContent='Unavailable';const badge=document.getElementById('session-indicator');badge.textContent='● API OFFLINE';badge.style.color='var(--red)'}}
