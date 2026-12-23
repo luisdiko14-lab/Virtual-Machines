@@ -252,7 +252,8 @@ def validate_control_center(workflow: str) -> None:
         "storage manager endpoint": "/api/storage",
         "diagnostics endpoint": "/api/diagnostics",
         "resolution action": 'action == "resolution"',
-        "approved app launcher": "APP_COMMANDS",\n        "Settings launcher uses executable path rather than a URI scheme": "C:\\\\Windows\\\\ImmersiveControlPanel\\\\SystemSettings.exe",
+        "approved app launcher": "APP_COMMANDS",
+        "Settings launcher uses executable path rather than a URI scheme": "C:\\\\Windows\\\\ImmersiveControlPanel\\\\SystemSettings.exe",
         "app launch action": 'action == "app"',
         "QEMU reset action": '"system_reset"',
         "QEMU ISO eject action": '"eject ide1-cd0"',
@@ -295,7 +296,7 @@ def validate_control_center(workflow: str) -> None:
         "folder picker": "webkitdirectory",
         "folder sync handler": "syncFolder()",
         "folder sync progress": "sync-progress",
-        "folder sync unique destination names": "String(i+1).padStart(4,'0')",
+        "folder sync unique destination names": "String(index+1).padStart(4,'0')",
         "folder sync bounded unique filenames": "100-prefix.length-ext.length",
         "folder sync delivers renamed staged files": "name:entry.name",
 
