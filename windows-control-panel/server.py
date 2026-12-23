@@ -36,7 +36,7 @@ KEYS = {
 ACTIONS = {
     "restart": "Restart-Computer -Force",
     "shutdown": "Stop-Computer -Force",
-    "lock": "rundll32.exe user32.dll,LockWorkStation",
+    "lock": "Start-Process -FilePath ($env:WINDIR+'\\System32\\rundll32.exe') -ArgumentList 'user32.dll,LockWorkStation'",
     "taskmgr": "Start-Process taskmgr.exe",
     "explorer": "Start-Process explorer.exe",
     "ipconfig": "ipconfig /all",
@@ -327,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
                     _monitor_command(sock, monitor_command)
                 record_event(EVENTS, {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), "kind": "control", "detail": action})
                 return self.send_json(200, {"ok": True, "message": action + " requested."})
-            if action == "deliver":
+            if action in ("deliver", "deliver_hostonly"):
                 name = safe_filename(str(data.get("name", "")))
                 if not (TRANSFER_DIR / name).is_file():
                     raise ValueError("Choose a staged file.")
@@ -335,8 +335,8 @@ class Handler(BaseHTTPRequestHandler):
                 parsed_url = urlparse(public_url)
                 if parsed_url.scheme != "https" or not parsed_url.netloc or parsed_url.username or parsed_url.password or parsed_url.query or parsed_url.fragment:
                     raise RuntimeError("The public Windows tunnel URL is missing or invalid; restart the workflow so the tunnel URL is available to the control panel.")
-                # Avoid typing a literal colon through QEMU's keyboard map:
-                # PowerShell constructs https: from the character code instead.
+                # Type only the hostname/path. PowerShell builds https:// with
+                # character codes, avoiding QEMU's broken colon-key mapping.
                 download_target = parsed_url.netloc + "/api/download/" + quote(name, safe="")
                 uri_expression = "('https'+[char]58+'//'+'" + download_target + "')"
                 command = "Invoke-WebRequest -UseBasicParsing -Uri " + uri_expression + " -Headers @{Authorization='Bearer " + TOKEN + "'} -OutFile (Join-Path $env:USERPROFILE 'Downloads\\" + name + "')"
