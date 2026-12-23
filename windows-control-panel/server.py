@@ -45,6 +45,7 @@ ACTIONS = {
     "performance": "powercfg.exe /setactive SCHEME_MIN",
     "balanced": "powercfg.exe /setactive SCHEME_BALANCED",
 }
+APP_COMMANDS = {"notepad":"notepad.exe","calculator":"calc.exe","paint":"mspaint.exe","taskmgr":"taskmgr.exe","explorer":"explorer.exe","settings":"ms-settings:","cmd":"cmd.exe","powershell":"powershell.exe"}
 
 def _read_monitor_prompt(sock, timeout=8):
     """Read QEMU HMP output until its next prompt."""
@@ -340,6 +341,10 @@ class Handler(BaseHTTPRequestHandler):
                 download_target = parsed_url.netloc + "/api/download/" + quote(name, safe="")
                 uri_expression = "('https'+[char]58+'//'+'" + download_target + "')"
                 command = "Invoke-WebRequest -UseBasicParsing -Uri " + uri_expression + " -Headers @{Authorization='Bearer " + TOKEN + "'} -OutFile (Join-Path $env:USERPROFILE 'Downloads\\" + name + "')"
+            elif action == "app":
+                app = str(data.get("app", ""))
+                if app not in APP_COMMANDS: raise ValueError("Choose an application from the approved launcher list.")
+                command = "Start-Process -FilePath '" + APP_COMMANDS[app] + "'"
             elif action == "resolution":
                 width, height = int(data.get("width", 1280)), int(data.get("height", 720))
                 if (width, height) not in ((1280, 720), (1920, 1080)): raise ValueError("Unsupported resolution.")
