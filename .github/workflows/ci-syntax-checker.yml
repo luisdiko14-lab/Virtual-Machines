@@ -89,7 +89,7 @@ jobs:
                   print(f'Python syntax error in {path}: {exc}', file=sys.stderr)
                   raise SystemExit(1)
           print(f'Python syntax passed for {len(files)} file(s).')
-          time.sleep(5.5)
+          time.sleep(20.5)
           PY
 
   javascript:
